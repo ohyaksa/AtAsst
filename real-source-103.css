@@ -26,3 +26,13 @@
 #panel .real-name.is-absent{background:#fee2e2;color:#b91c1c}
 #panel .real-name[aria-pressed=true]{outline:2px solid #145344;outline-offset:1px}
 @media(max-width:360px){#panel .real-person{grid-template-columns:minmax(0,1fr) minmax(0,1.9fr)}#panel .real-person .trial-radios label{font-size:10px}}
+
+/* 112: dedicated name-selection dialog, existing 30 / 10 / 60 grid preserved */
+#panel dialog.real-picker{position:fixed;inset:0;box-sizing:border-box;width:min(100% - 16px,680px);max-width:calc(100% - 16px);height:min(90dvh,850px);max-height:calc(100dvh - 16px);margin:auto;border:1px solid #b7d1c3;border-radius:16px;padding:12px;overflow:auto;overscroll-behavior:contain;box-shadow:0 12px 40px #123b3144;color:#123b31;z-index:100}
+#panel dialog.real-picker::backdrop{background:#123b3170}
+#panel .real-picker-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;position:sticky;top:-12px;z-index:2;background:#f5faf7;padding:8px 0 10px;border-bottom:1px solid #c8ddd5;margin-bottom:8px}
+#panel .real-picker-bar h3{margin:0;font-size:17px;overflow-wrap:anywhere}
+#panel .real-picker-bar button{flex-shrink:0;min-width:66px;background:#145344;color:white}
+#panel .real-name-list button{min-height:44px}
+#panel .real-gender-col:nth-child(2) .real-name-list{gap:5px}
+#panel .real-name{font-size:clamp(12px,3.8vw,16px)}
