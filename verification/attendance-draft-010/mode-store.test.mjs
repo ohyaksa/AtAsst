@@ -50,3 +50,15 @@ test('realtime remote update, dirty protection, explicit recovery and listener c
   await assert.rejects(b.save(2),/DRAFT_NOT_READY/);b.clear();assert.equal(b.current().connected,false);
  }finally{b.clear();}
 });
+
+test('trusted today pointer, exact schedule and source binding, read-only rules',async()=>{
+ const day='2026-12-06',type='WEEKEND';
+ await env.withSecurityRulesDisabled(async ctx=>{const d=ctx.firestore();await sdk.updateDoc(sdk.doc(d,rp),{state:'OPEN'});await sdk.updateDoc(sdk.doc(d,mp),{meeting_date:day,meeting_type:type});await sdk.setDoc(sdk.doc(d,'attendanceMeetingDays',day),{date:day,meeting_type:type,source_sha256:sourceSha,meeting_id:m,revision_id:r});});
+ assert.deepEqual(await store.resolveToday(day,type,binding),{meetingId:m,revisionId:r});
+ await assert.rejects(store.resolveToday(day,'OTHER',binding),/TODAY_POINTER_MISSING_OR_MISMATCH/);
+ await assert.rejects(store.resolveToday('2026-12-07',type,binding),/TODAY_POINTER_MISSING_OR_MISMATCH/);
+ await assert.rejects(store.resolveToday(day,type,{...binding,sourceSha:'b'.repeat(64)}),/TODAY_POINTER_MISSING_OR_MISMATCH/);
+ await assertFails(sdk.setDoc(sdk.doc(db('mode-master'),'attendanceMeetingDays','2026-12-07'),{date:'2026-12-07'}));
+ let ui;const bridge=createDraftUIBridge({store,source:()=>({source,sourceSha}),capture:()=>ui,restore:(n,x)=>{ui={mode:n,values:new Map(x.values),counts:[...x.counts]};}});
+ try{await bridge.openToday(day,type,1);assert.equal(bridge.current().mode,1);ui.counts[0]++;await assert.rejects(bridge.openToday(day,type,2),/UNSAVED_INPUT_OR_BUSY/);assert.equal(ui.mode,1);}finally{bridge.clear();}
+});

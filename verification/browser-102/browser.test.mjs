@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const {chromium}=await import(pathToFileURL(join(process.env.RUNNER_TEMP,'atasst-browser-102/node_modules/playwright/index.mjs')).href);
-const allowed=new Set(['index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js']);
+const allowed=new Set(['index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','atasst-haptic.js']);
 const server=createServer(async(req,res)=>{const p=new URL(req.url,'http://localhost').pathname.slice(1)||'index.html';if(!allowed.has(p)){res.writeHead(404);res.end();return;}try{const file=await readFile(p);res.writeHead(200,{'Content-Type':p.endsWith('.css')?'text/css':p.endsWith('.js')?'application/javascript':'text/html; charset=utf-8'});res.end(file);}catch{res.writeHead(500);res.end();}});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin='http://127.0.0.1:'+server.address().port;
@@ -22,7 +22,8 @@ async function expectPulse(page,action,expected,label){
 try{
  // Pure coordinate contract checks only: no personal records or database writes.
  await import('../../real-source-103.js');
- const {seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle}=globalThis.AtRealSource103;
+ const {seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle,todayFromSource}=globalThis.AtRealSource103;
+ const day='2026-12-06';assert.deepEqual(todayFromSource({meeting_dates:[{date:day,meeting_type:'A'},{date:day,meeting_type:'A'}]},day),{state:'ONE',date:day,types:['A']});assert.equal(todayFromSource({meeting_dates:[]},day).state,'NONE');assert.equal(todayFromSource({meeting_dates:[{date:day,meeting_type:'A'},{date:day,meeting_type:'B'}]},day).state,'AMBIGUOUS');pass('today selection exact date and ambiguity guard');
  const coordinates=[{seat_id:'r2c2',kind:'left',source_row:2,source_col:2},{seat_id:'r1c3',kind:'left',source_row:1,source_col:3},{seat_id:'r1c1',kind:'left',source_row:1,source_col:1},{seat_id:'r2c1',kind:'left',source_row:2,source_col:1},{seat_id:'r1c2',kind:'left',source_row:1,source_col:2},{seat_id:'other',kind:'right',source_row:1,source_col:1}];
  const seq=seatSequence(coordinates,'r1c2');
  assert.deepEqual(seq,['r1c2','r1c3','r2c1','r2c2']);pass('seat order starts at selected seat, right then next row, same zone');
@@ -56,7 +57,7 @@ try{
    const schema='atasst-private-source-v1',payload_json=JSON.stringify({schema,people,seats,vehicles:[],appointments:[],meeting_dates:[]});
    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload_json))),b=>b.toString(16).padStart(2,'0')).join('');
    const ops=AtRealSource103.create({make,button,refresh:()=>{},authorized:()=>true,read:async()=>({schema,payload_json,sha256}),vibrate:step=>navigator.vibrate(step>0?[40]:[40,60,40])});
-   await ops.load();globalThis.atTestRender=n=>{panel.replaceChildren();ops.renderMode(panel,n);};globalThis.atTestRender(2);
+   await ops.load();globalThis.atTestOps=ops;globalThis.atTestRender=n=>{ops.rememberView();panel.replaceChildren();ops.renderMode(panel,n);};globalThis.atTestRender(2);
   });
   for(const width of [320,390,430]){
    await page.setViewportSize({width,height:780});
@@ -67,48 +68,65 @@ try{
   assert.deepEqual(groupInfo,[{id:'g1',counts:[['남자',2],['여자',3]]},{id:'g2',counts:[['남자',1],['여자',1]]},{id:'g3',counts:[['남자',23],['여자',22]]}]);pass('mode2 group-first paired gender columns');
   const alignment=await page.locator('.real-mode2-group').evaluateAll(groups=>groups.map(g=>({top:g.getBoundingClientRect().top,bottom:g.getBoundingClientRect().bottom,starts:[...g.querySelectorAll('.real-mode2-col .real-mode2-person:first-of-type')].map(e=>e.getBoundingClientRect().top)})));
   assert.equal(alignment.length,3);for(let i=0;i<alignment.length;i++){const g=alignment[i];assert.equal(g.starts.length,2);assert(Math.abs(g.starts[0]-g.starts[1])<1);if(i>0)assert(g.top>=alignment[i-1].bottom);}pass('mode2 next group begins after both columns finish');
+  assert.equal(await page.locator('.real-group-jump button').count(),3);await expectPulse(page,()=>page.locator('.real-group-jump button').filter({hasText:'G2'}).tap(),[[25]],'mode2 group jump haptic');
   await page.setViewportSize({width:390,height:780});
   const row=page.locator('.real-mode2-person').filter({has:page.locator('.real-mode2-name').filter({hasText:/^가나다$/})});
   const face=row.locator('label').filter({hasText:'대면'}),zoom=row.locator('label').filter({hasText:'줌'}),name=row.locator('.real-mode2-name');
   await expectPulse(page,()=>face.tap(),[[50]],'haptic mode2 initial in-person');
-  await expectPulse(page,()=>zoom.tap(),[[100,60,100]],'haptic mode2 changed status warning');
-  await expectPulse(page,()=>name.tap(),[[100,60,100]],'haptic mode2 existing status to absent warning');
+  await expectPulse(page,()=>zoom.tap(),[[150,80,150]],'haptic mode2 changed status warning');
+  await expectPulse(page,()=>name.tap(),[[150,80,150]],'haptic mode2 existing status to absent warning');
   assert.equal(await name.evaluate(b=>getComputedStyle(b).textDecorationLine),'line-through');
-  await expectPulse(page,()=>name.tap(),[[100,60,100]],'haptic mode2 absent removal warning');
+  await expectPulse(page,()=>name.tap(),[[150,80,150]],'haptic mode2 absent removal warning');
   await expectPulse(page,()=>name.tap(),[[130]],'haptic mode2 initial absent');
   await expectPulse(page,()=>page.locator('.real-mode2-person').filter({has:page.locator('.real-mode2-name').filter({hasText:/^라마바$/})}).locator('label').filter({hasText:'줌'}).tap(),[[45,65,45]],'haptic mode2 initial zoom');
   page.once('dialog',d=>d.dismiss());
-  await expectPulse(page,()=>page.getByRole('button',{name:'카운팅 완료하기',exact:true}).tap(),[[100,60,100]],'haptic mode2 incomplete completion cancel');
+  await expectPulse(page,()=>page.getByRole('button',{name:'카운팅 완료하기',exact:true}).tap(),[[150,80,150]],'haptic mode2 incomplete completion cancel');
   assert.equal(await page.locator('.real-mode2-person[data-status="UNSELECTED"]').count(),50);
   page.once('dialog',d=>d.accept());
-  await expectPulse(page,()=>page.getByRole('button',{name:'카운팅 완료하기',exact:true}).tap(),[[100,60,100],[50]],'haptic mode2 incomplete completion consent');
+  await expectPulse(page,()=>page.getByRole('button',{name:'카운팅 완료하기',exact:true}).tap(),[[150,80,150],[50]],'haptic mode2 incomplete completion consent');
   assert.equal(await page.locator('.real-mode2-person[data-status="UNSELECTED"]').count(),0);
   await page.evaluate(()=>atTestRender(3));
   const first=page.locator('[data-seat-id="s0"]'),second=page.locator('[data-seat-id="s1"]');
-  const initial=await first.boundingBox();await expectPulse(page,()=>first.tap(),[],'haptic audit mode3 empty seat open is silent');
+  const initial=await first.boundingBox();await expectPulse(page,()=>first.tap(),[[25]],'haptic mode3 empty seat selection');
   assert.equal(await page.locator('.real-inline-picker').count(),1);assert.equal(await page.locator('dialog.real-picker').count(),0);
   for(const width of [320,360,390,430]){
    await page.setViewportSize({width,height:780});
    const grid=await page.locator('.real-inline-picker .real-name-list').evaluateAll(lists=>lists.map(l=>({cols:getComputedStyle(l).gridTemplateColumns.split(' ').length,buttons:[...l.querySelectorAll('button')].slice(0,l.closest('.real-gender-col').querySelector('h4').textContent==='남자'?2:3).map(b=>{const r=b.getBoundingClientRect();return {top:r.top,left:r.left,right:r.right,width:r.width,height:r.height};})})));
    assert.deepEqual(grid.map(g=>g.cols),[2,3]);
-   for(const g of grid){assert.equal(g.buttons.length,g.cols);assert(g.buttons.every(b=>b.width>0&&b.height===28&&Math.abs(b.top-g.buttons[0].top)<1));for(let i=1;i<g.buttons.length;i++)assert(g.buttons[i-1].right<=g.buttons[i].left+1);}
+   for(const g of grid){assert.equal(g.buttons.length,g.cols);assert(g.buttons.every(b=>b.width>0&&b.height===30&&Math.abs(b.top-g.buttons[0].top)<1));for(let i=1;i<g.buttons.length;i++)assert(g.buttons[i-1].right<=g.buttons[i].left+1);}
    pass('mode3 two male and three female buttons per row '+width+'px');
   }
   await page.setViewportSize({width:390,height:780});
   const hall=await page.locator('.real-hall').boundingBox(),picker=await page.locator('.real-inline-picker').boundingBox();assert(hall.height>0&&picker.height>0&&hall.y+hall.height<=picker.y+1);pass('mode3 simultaneous non-modal panels');
-  await expectPulse(page,()=>page.locator('.real-inline-picker .real-name').filter({hasText:'가나다'}).tap(),[[35]],'haptic mode3 assignment');assert.equal(await first.innerText(),'가나다');assert(await first.evaluate(e=>e.classList.contains('occupied')));const after=await first.boundingBox();assert.equal(initial.width,after.width);assert.equal(initial.height,after.height);pass('mode3 immediate name and fixed seat dimensions');
-  await expectPulse(page,()=>page.locator('.real-inline-picker .real-name').filter({hasText:'사아자차카타'}).tap(),[[35]],'haptic mode3 second assignment');assert.equal(await second.innerText(),'사아자차카타');assert.equal((await second.boundingBox()).height,initial.height);pass('mode3 sequential long name without resizing');
-  await expectPulse(page,()=>page.locator('.real-inline-picker .real-name').filter({hasText:'가나다'}).tap(),[[100,60,100]],'haptic mode3 repeated person warning');
+  await expectPulse(page,()=>page.locator('.real-inline-picker .real-name').filter({hasText:'가나다'}).tap(),[[50]],'haptic mode3 assignment');assert.equal(await first.innerText(),'가나다');assert(await first.evaluate(e=>e.classList.contains('occupied')));const after=await first.boundingBox();assert.equal(initial.width,after.width);assert.equal(initial.height,after.height);pass('mode3 immediate name and fixed seat dimensions');
+  await expectPulse(page,()=>page.locator('.real-inline-picker .real-name').filter({hasText:'사아자차카타'}).tap(),[[50]],'haptic mode3 second assignment');assert.equal(await second.innerText(),'사아자차카타');assert.equal((await second.boundingBox()).height,initial.height);pass('mode3 sequential long name without resizing');
+  await expectPulse(page,()=>page.locator('.real-inline-picker .real-name').filter({hasText:'가나다'}).tap(),[[150,80,150]],'haptic mode3 repeated person warning');
   assert.equal(await first.innerText(),'가나다');await page.locator('.real-conflict').getByRole('button',{name:'취소'}).tap();
   await page.setViewportSize({width:320,height:780});
   const compact=await page.locator('.real-inline-picker .real-name').evaluateAll(es=>({minWidth:Math.min(...es.map(e=>e.getBoundingClientRect().width)),minHeight:Math.min(...es.map(e=>e.getBoundingClientRect().height)),clipped:es.filter(e=>e.scrollHeight>e.clientHeight+1).length}));console.log('AUDIT mode3 320px '+JSON.stringify(compact));
   await page.setViewportSize({width:390,height:780});
+  const preserved=await page.evaluate(()=>{
+   const hall=document.querySelector('.real-hall'),pick=document.querySelector('.real-inline-picker');
+   hall.scrollTop=90;pick.scrollTop=90;const before=[hall.scrollTop,pick.scrollTop];
+   const state=atTestOps.captureDraft(3);state.values.set('p1','ZOOM');atTestOps.restoreDraft(3,state);
+   return {same:hall===document.querySelector('.real-hall')&&pick===document.querySelector('.real-inline-picker'),before,after:[hall.scrollTop,pick.scrollTop],zoom:atTestOps.captureDraft(3).values.get('p1')};
+  });
+  assert(preserved.same&&preserved.zoom==='ZOOM');assert.deepEqual(preserved.after,preserved.before);pass('mode3 realtime update preserves picker and scroll');
+  await page.evaluate(()=>{atTestRender(2);atTestRender(3);});
+  assert.equal(await page.locator('.real-inline-picker').count(),1);assert.equal(await first.innerText(),'가나다');pass('mode3 mode roundtrip preserves picker and assignments');
   const scrollPanels=await page.locator('.real-hall,.real-inline-picker').evaluateAll(es=>es.map(e=>({height:e.clientHeight,scroll:e.scrollHeight,overflow:getComputedStyle(e).overflowY,overscroll:getComputedStyle(e).overscrollBehaviorY})));
   assert(scrollPanels.every(e=>e.scroll>e.height&&e.overflow==='auto'&&e.overscroll==='auto'));pass('mode3 both panels have native vertical scroll');
   for(const selector of ['.real-hall','.real-inline-picker']){
    const el=page.locator(selector);await el.evaluate(e=>e.scrollTop=0);const r=await el.boundingBox();await page.mouse.move(r.x+r.width/2,r.y+r.height/2);await page.mouse.wheel(0,180);await page.waitForFunction(sel=>document.querySelector(sel).scrollTop>0,selector);await el.evaluate(e=>e.scrollTop=0);pass('mode3 scroll gesture '+selector);
   }
   await page.locator('.real-inline-picker button').filter({hasText:'완료'}).click();assert.equal(await page.locator('.real-inline-picker').count(),0);assert.equal(await first.innerText(),'가나다');pass('mode3 close preserves assignments');
+  await page.evaluate(()=>{const panel=document.querySelector('#panel');panel.replaceChildren();AtHaptic.render(panel);});
+  for(const [kind,p] of Object.entries({select:[25],plus:[40],minus:[40,60,40],success:[50],zoom:[45,65,45],absent:[130],saved:[80],warning:[150,80,150],failure:[150,80,150,80,150]})){
+   await expectPulse(page,()=>page.locator('[data-haptic="'+kind+'"]').tap(),[p],'settings haptic '+kind);
+   assert((await page.locator('#at-haptic-result').innerText()).includes('진동 요청 수락'));
+  }
+  await page.evaluate(()=>Object.defineProperty(navigator,'vibrate',{configurable:true,value:()=>false}));await page.locator('[data-haptic="select"]').tap();assert((await page.locator('#at-haptic-result').innerText()).includes('요청 거부'));pass('settings vibration rejection');
+  await page.evaluate(()=>Object.defineProperty(navigator,'vibrate',{configurable:true,value:undefined}));await page.locator('[data-haptic="select"]').tap();assert((await page.locator('#at-haptic-result').innerText()).includes('미지원'));pass('settings unsupported vibration');
   await context.close();
  }
  for(const file of ['index.html','integrated-demo-099.html']){
@@ -134,9 +152,9 @@ try{
   if(file==='index.html'){
    const minus=cards.first().locator('[data-step="-1"]');
    await expectPulse(page,()=>minus.click(),[[40,60,40]],'haptic mode1 minus');
-   await expectPulse(page,()=>minus.click(),[[100,60,100]],'haptic mode1 zero-limit warning');
-   await expectPulse(page,()=>plus.click(),[[40]],'haptic mode1 plus');
-   await expectPulse(page,()=>page.getByRole('button',{name:'숫자 초기화',exact:true}).click(),[[100,60,100]],'haptic mode1 reset warning');
+   await expectPulse(page,()=>minus.click(),[[150,80,150]],'haptic mode1 zero-limit warning');
+   await expectPulse(page,()=>plus.click(),[[40]],'haptic mode1 plus');assert((await page.locator('#at-save-status').innerText()).includes('미저장 입력'));pass('mode1 unsaved status visible');
+   await expectPulse(page,()=>page.getByRole('button',{name:'숫자 초기화',exact:true}).click(),[[150,80,150]],'haptic mode1 reset warning');
    await page.evaluate(()=>Object.defineProperty(navigator,'vibrate',{configurable:true,value:undefined}));
    await plus.click();assert.equal(await cards.first().locator('input').inputValue(),'1');pass('mode1 input works without vibration API');
   }
