@@ -41,7 +41,15 @@
  function monthEnd(day){const [y,m,d]=day.split("-").map(Number),last=new Date(Date.UTC(y,m+1,0)).getUTCDate();return new Date(Date.UTC(y,m,Math.min(d,last))).toISOString().slice(0,10);}
  function appointmentPlan(source,day,month=null){const key=x=>JSON.stringify([x.date,x.meeting_type||""]),end=monthEnd(day);const dates=new Map([...source.meeting_dates,...source.appointments].filter(x=>month?x.date.startsWith(month+"-"):x.date>=day&&x.date<=end).map(x=>[key(x),x]));const ordered=[...dates.values()].sort((a,b)=>a.date.localeCompare(b.date)||String(a.meeting_type).localeCompare(String(b.meeting_type)));const type=x=>x.meeting_type==="평일 집회"?"weekday":["공개 강연","주말 집회","공개 강연 및 파수대 연구"].includes(x.meeting_type)?"weekend":null;const first=new Set(["weekday","weekend"].map(k=>ordered.find(x=>x.date>=day&&type(x)===k)).filter(Boolean).map(key));return ordered.map(d=>({date:d.date,meeting_type:d.meeting_type,open:first.has(key(d)),rows:source.appointments.filter(a=>key(a)===key(d))}));}
  function todayFromSource(source,day){const types=[...new Set((source?.meeting_dates??[]).filter(x=>x.date===day&&typeof x.meeting_type==="string"&&x.meeting_type.trim()).map(x=>x.meeting_type.trim()))];return {state:types.length===1?"ONE":types.length>1?"AMBIGUOUS":"NONE",date:day,types};}
- function create({make,button,refresh,authorized,read,vibrate,onInput=()=>{}}){
+ // Display projection only: original independent input maps stay unchanged on mode entry.
+ function projectModes(two,three,enabled=true){
+  const m2=new Map(two),m3=new Map(three);
+  if(enabled){for(const [p,v] of two)if(!three.has(p))m3.set(p,v);
+   for(const [p,v] of three)m2.set(p,v==="ZOOM"||v==="ABSENT"?v:"IN_PERSON");}
+  return {two:m2,three:m3};
+ }
+ function modePriority(modes){return [3,2,1].find(n=>modes.includes(n))??null;}
+ function create({make,button,refresh,authorized,read,vibrate,onInput=()=>{},linked=()=>false,allowLinkedEdit=()=>true}){
   let source=null,sourceSha=null,epoch=0,state="idle",mode2=new Map(),mode3=new Map(),temp=[0,0],picker=null,query="",vehicleQuery="",vehicleSearched=false,mode2Query="",mode2Pending=false,mode2Done=false,undo3=null,view3=null,view3Snapshot=null,live3=null,live2=null;
   const clear=()=>{epoch++;source=null;sourceSha=null;state="idle";mode2.clear();mode3.clear();temp=[0,0];picker=null;query="";vehicleQuery="";vehicleSearched=false;mode2Query="";mode2Pending=false;mode2Done=false;undo3=null;view3=null;view3Snapshot=null;live3=null;live2=null;};
   const msg=(s)=>make("p",s,"hint");
@@ -53,7 +61,20 @@
   function gate(parent){if(!authorized()){parent.append(msg("실제 개인정보는 등록된 관리자 로그인 후에만 조회할 수 있습니다."));return false;}if(state==="ready"&&source)return true;parent.append(msg(({idle:"로그인 후 실제 원본 명단을 자동으로 불러옵니다.",loading:"서버 원본 확인 중",denied:"Firebase 원본 읽기 권한이 아직 활성화되지 않았습니다.",missing:"Firebase에 이관 원본이 아직 등록되지 않았습니다.",error:"원본 검증 실패 · 데이터 표시 차단"})[state]));const b=button(state==="loading"?"확인 중":"서버 자료 다시 확인",load);b.disabled=state==="loading";parent.append(b);return false;}
   function summary(parent,arr){const t=make("div",undefined,"at-mode1-total");t.setAttribute("aria-live","polite");t.append(make("strong","대면 "+arr[0]+"명"),make("strong","줌 "+arr[1]+"명"),make("strong","총 참석 "+(arr[0]+arr[1])+"명"));parent.append(t);return t;}
   function counters(parent,values,labels,onchange){const grid=make("div",undefined,"at-mode1-grid at-temp-grid");for(let i=0;i<labels.length;i++){const label=labels[i],card=make("div",undefined,"at-count-card"),title=make("strong",label,"at-count-label"),input=make("input",undefined,"at-count-value"),steps=make("div",undefined,"at-count-steps");input.type="number";input.inputMode="numeric";input.min="0";input.max="9999";input.step="1";input.value=values[i];input.setAttribute("aria-label",label);const set=n=>{if(!allowed())return;values[i]=n;input.value=String(n);onchange();};input.oninput=()=>{if(/^\d+$/.test(input.value)&&Number(input.value)<=9999)set(Number(input.value));};input.onchange=()=>{if(!/^\d+$/.test(input.value)||Number(input.value)>9999)warn();input.value=values[i];};for(const delta of [-1,1]){const b=button(delta===1?"+":"−",()=>{if(!allowed())return;const n=Math.max(0,Math.min(9999,values[i]+delta));if(n===values[i]){warn();root.AtMode1Feedback?.finish(b,"limit");return;}set(n);vibrate(delta);root.AtMode1Feedback?.finish(b,"success");});b.className="at-round-step";b.dataset.step=String(delta);b.setAttribute("aria-label",label+(delta===1?" 증가":" 감소"));root.AtMode1Feedback?.bind(b);steps.append(b);}card.append(title,input,steps);grid.append(card);}parent.append(grid);}
+  const projection=()=>projectModes(mode2,mode3,linked());
+  // An explicit lower-priority change requires confirmation. Connected cross-mode mutations stay
+  // blocked until there is an atomic server operation for both independent records.
+  function setMode2(pid,value){
+   const upper=mode3.get(pid),upperStatus=upper==="ZOOM"||upper==="ABSENT"?upper:upper?"IN_PERSON":null;
+   if(linked()&&upperStatus&&value!==upperStatus){
+    warn();if(!allowLinkedEdit()){root.alert("서버 연결 중에는 모드 3에서 우선 기록을 수정해 주세요.");return false;}
+    if(!root.confirm("모드 3에 우선 기록이 있습니다. 기존 좌석 또는 참석 상태를 해제하고 모드 2에서 변경할까요?"))return false;
+    mode3.delete(pid);undo3=null;onInput(3);
+   }
+   if(value==null)mode2.delete(pid);else mode2.set(pid,value);return true;
+  }
   function renderMode2(parent){if(!gate(parent))return;
+   const shown=()=>projection().two;
    parent.append(msg("이름 터치: 미참석 / 다시 터치: 미선택"));
    const total=make("div"),tools=make("div",undefined,"real-quickbar"),search=make("input"),pending=make("button","미선택만");
    search.type="search";search.placeholder="이름 검색";search.value=mode2Query;search.setAttribute("aria-label","모드 2 이름 검색");
@@ -63,12 +84,12 @@
    finishStatus.setAttribute("aria-live","polite");
    const finish=button("카운팅 완료하기",()=>{
     if(!allowed()||mode2Done)return;
-    const missing=mode2Unselected(source.people,mode2);
+    const missing=mode2Unselected(source.people,shown());
     if(missing.length){warn();if(!root.confirm("아직 대면·줌 버튼을 선택하지 않고 미참석도 선택하지 않은 성원이 "+missing.length+"명입니다.\n이 성원들을 모두 미참석으로 처리하고 카운팅을 완료하시겠습니까?"))return;}
-    const result=mode2Complete(source.people,mode2,true);if(!result)return;mode2=result;mode2Done=true;
+    for(const id of missing)mode2.set(id,"ABSENT");mode2Done=true;
     mode2Query="";search.value="";mode2Pending=false;pending.setAttribute("aria-pressed","false");names();totals();pulse("success");onInput();
    });
-   function totals(){const a=[...mode2.values()];const f=a.filter(x=>x==="IN_PERSON").length,z=a.filter(x=>x==="ZOOM").length;const missing=mode2Unselected(source.people,mode2).length;
+   function totals(){const a=[...shown().values()];const f=a.filter(x=>x==="IN_PERSON").length,z=a.filter(x=>x==="ZOOM").length;const missing=mode2Unselected(source.people,shown()).length;
     total.replaceChildren();summary(total,[f+temp[0],z+temp[1]]);total.append(msg("정규 대면 "+f+"명 · 줌 "+z+"명 · 미참석 "+a.filter(x=>x==="ABSENT").length+"명 · 미선택 "+missing+"명"));
     finish.textContent=mode2Done?"카운팅 완료":"카운팅 완료하기";finish.disabled=mode2Done;finishStatus.textContent=mode2Done?"화면 집계 완료 · 수정 시 완료 상태 해제 · 서버 저장 아님":"미선택 "+missing+"명 · 완료 시 미참석 확인";
    }
@@ -79,7 +100,7 @@
     else{svg.dataset.symbol="video-meeting";shape("rect",{x:2,y:2.5,width:20,height:15,rx:2});shape("circle",{cx:12,cy:7.5,r:2.2});shape("path",{d:"M7.5 14.5v-.5a4.5 4.5 0 0 1 9 0v.5M12 17.5v4M7.5 21.5h9"});}
     return svg;
    }
-   function syncRow(p,row,name,inputs){const current=mode2.get(p.person_id);row.dataset.status=current||"UNSELECTED";name.classList.toggle("is-absent",current==="ABSENT");name.setAttribute("aria-pressed",String(current==="ABSENT"));name.setAttribute("aria-label",p.display_name+(current==="ABSENT"?" · 미참석, 터치하여 해제":" · 미참석 지정"));for(const i of inputs){const selected=i.dataset.status===current;i.setAttribute("aria-pressed",String(selected));if(!i.querySelector(".real-switch-cap")){const cap=make("span",undefined,"real-switch-cap");cap.append(attendanceIcon(i.dataset.status));i.replaceChildren(cap);}}}
+   function syncRow(p,row,name,inputs){const current=shown().get(p.person_id);row.dataset.origin=linked()&&mode3.has(p.person_id)?"mode3":"mode2";row.dataset.status=current||"UNSELECTED";name.classList.toggle("is-absent",current==="ABSENT");name.setAttribute("aria-pressed",String(current==="ABSENT"));name.setAttribute("aria-label",p.display_name+(current==="ABSENT"?" · 미참석, 터치하여 해제":" · 미참석 지정"));for(const i of inputs){const selected=i.dataset.status===current;i.setAttribute("aria-pressed",String(selected));if(!i.querySelector(".real-switch-cap")){const cap=make("span",undefined,"real-switch-cap");cap.append(attendanceIcon(i.dataset.status));i.replaceChildren(cap);}}}
    function legendRow(){
     const legend=make("div",undefined,"real-mode2-key");legend.setAttribute("aria-label","버튼 설명: 사람 아이콘 대면, 모니터 아이콘 줌, 이름 터치 미참석");
     const absence=make("span",undefined,"real-mode2-key-absence");absence.append(make("span","이름 터치"),make("span","미참석"));legend.append(absence);
@@ -87,10 +108,10 @@
     for(const [s,l] of [["IN_PERSON","대면"],["ZOOM","줌"]]){const cell=make("span",undefined,"real-mode2-key-icon");cell.dataset.status=s;cell.append(attendanceIcon(s),make("span",l));controls.append(cell);}
     legend.append(controls);return legend;
    }
-   function changed(p,row,name,inputs){mode2Done=false;syncRow(p,row,name,inputs);totals();if(mode2Pending&&mode2.has(p.person_id))names();onInput();}
+   function changed(p,row,name,inputs){mode2Done=false;syncRow(p,row,name,inputs);totals();if(mode2Pending&&shown().has(p.person_id))names();onInput();}
    function names(){
     list.replaceChildren();jump.replaceChildren();const groups=new Map();
-    for(const p of source.people){if(!p.display_name.includes(mode2Query)||(mode2Pending&&mode2.has(p.person_id)))continue;if(!groups.has(p.group_id))groups.set(p.group_id,[]);groups.get(p.group_id).push(p);}
+    for(const p of source.people){if(!p.display_name.includes(mode2Query)||(mode2Pending&&shown().has(p.person_id)))continue;if(!groups.has(p.group_id))groups.set(p.group_id,[]);groups.get(p.group_id).push(p);}
     for(const [k,people] of [...groups].sort((a,b)=>a[0].localeCompare(b[0],"ko",{numeric:true}))){
      const field=make("fieldset",undefined,"real-group real-mode2-group");field.dataset.groupId=k;field.append(make("legend",people[0].group_name));jump.append(button(people[0].group_name,()=>{pulse("select");field.scrollIntoView({block:"start",behavior:"auto"});}));
      const columns=make("div",undefined,"real-mode2-grid");
@@ -100,10 +121,10 @@
       const members=people.filter(p=>p.gender===gender).sort(sort);
       for(const p of members){
        const row=make("div",undefined,"trial-person real-person real-mode2-person"),radios=make("div",undefined,"trial-radios"),inputs=[];
-       const name=button(p.display_name,()=>{if(!allowed())return;const old=mode2.get(p.person_id);mode2NameToggle(mode2,p.person_id);if(old)warn();else pulse("absent");changed(p,row,name,inputs);});
+       const name=button(p.display_name,()=>{if(!allowed())return;const old=shown().get(p.person_id);if(!setMode2(p.person_id,old==="ABSENT"?null:"ABSENT"))return;if(old)warn();else pulse("absent");changed(p,row,name,inputs);});
        name.className="real-mode2-name";row.append(name);
        for(const [s,l] of [["IN_PERSON","대면"],["ZOOM","줌"]]){
-        const i=button(l,()=>{if(!allowed())return;const old=mode2.get(p.person_id);if(old===s){pulse("select");return;}mode2.set(p.person_id,s);if(old)warn();else pulse(s==="IN_PERSON"?"success":"zoom");changed(p,row,name,inputs);});
+        const i=button(l,()=>{if(!allowed())return;const old=shown().get(p.person_id);if(old===s){pulse("select");return;}if(!setMode2(p.person_id,s))return;if(old)warn();else pulse(s==="IN_PERSON"?"success":"zoom");changed(p,row,name,inputs);});
         i.className="real-attendance-button";i.dataset.status=s;i.setAttribute("aria-label",p.display_name+" "+l);
         const release=()=>{delete i.dataset.press;};
         i.addEventListener("pointerdown",e=>{if(e.isPrimary&&e.button===0)i.dataset.press="down";});
@@ -123,20 +144,21 @@
   }
   const zoneLabels={stage:"연단",podium:"연탁",auxpodium:"보조 연탁",left:"왼쪽 청중석",center:"가운데 청중석",right:"오른쪽 청중석",sound:"음향",mic:"마이크",attendant:"안내",eldersOther:"나머지 공간"};
   function renderMode3(parent){if(!gate(parent))return;
+   const shown=()=>projection().three;
    
    const byId=new Map(source.people.map(p=>[p.person_id,p])), bySeat=new Map(source.seats.map(s=>[s.seat_id,s]));
    const occupant=pos=>[...mode3].find(([,v])=>v===pos)?.[0];
-   const posLabel=pos=>pos==="ZOOM"?"줌 참석":pos==="ABSENT"?"미참석":bySeat.get(pos)?.label||"대면";
+   const posLabel=pos=>pos==="ZOOM"?"줌 참석":pos==="ABSENT"?"미참석":pos==="IN_PERSON"?"대면 · 좌석 미배정":bySeat.get(pos)?.label||"대면";
    const total=make("div",undefined,"real-mode3-summary"), actions=make("div",undefined,"real-quickbar real-mode3-actions"), hall=make("div",undefined,"real-hall"), seatButtons=new Map(), zones=new Map();
    const zoom=button("줌 참석",()=>open("ZOOM")),absent=button("미참석",()=>open("ABSENT")),undo=button("실행 취소",()=>{if(!allowed()||!undo3)return;if(activeClose)activeClose();mode3=new Map(undo3);undo3=null;warn();sync();onInput();});
    actions.append(zoom,absent,undo);parent.append(total,actions);
    const jump=make("div",undefined,"real-zone-jump"),workspace=make("div",undefined,"real-mode3-workspace"),statusLists=make("div",undefined,"real-mode3-status-lists");workspace.append(hall);parent.append(jump,workspace,statusLists);
    let activeClose=null,activeRefresh=null,pickerSnapshot=null;
    function revealSeat(id){const b=seatButtons.get(id);if(!b)return;const r=b.getBoundingClientRect(),h=hall.getBoundingClientRect();if(r.left<h.left+4)hall.scrollLeft+=r.left-h.left-4;else if(r.right>h.right-4)hall.scrollLeft+=r.right-h.right+4;if(r.top<h.top+4)hall.scrollTop+=r.top-h.top-4;else if(r.bottom>h.bottom-4)hall.scrollTop+=r.bottom-h.bottom+4;}
-   function sync(){const a=[...mode3.values()];total.replaceChildren();summary(total,[a.filter(x=>x!=="ZOOM"&&x!=="ABSENT").length,a.filter(x=>x==="ZOOM").length]);total.append(msg("미참석 "+a.filter(x=>x==="ABSENT").length+"명 · 미선택 "+(source.people.length-a.length)+"명"));
+   function sync(){const a=[...shown().values()];total.replaceChildren();summary(total,[a.filter(x=>x!=="ZOOM"&&x!=="ABSENT").length,a.filter(x=>x==="ZOOM").length]);total.append(msg("좌석 미배정 "+a.filter(x=>x==="IN_PERSON").length+"명 · 미참석 "+a.filter(x=>x==="ABSENT").length+"명 · 미선택 "+(source.people.length-a.length)+"명"));
     zoom.textContent="줌 "+a.filter(x=>x==="ZOOM").length+"명";absent.textContent="미참석 "+a.filter(x=>x==="ABSENT").length+"명";undo.disabled=!undo3;
     statusLists.replaceChildren();for(const [status,label] of [["ZOOM","줌 참석"],["ABSENT","미참석"]]){
-     const members=source.people.filter(p=>mode3.get(p.person_id)===status).sort(sort),section=make("section",undefined,"real-mode3-status-list");section.dataset.status=status;
+     const members=source.people.filter(p=>shown().get(p.person_id)===status).sort(sort),section=make("section",undefined,"real-mode3-status-list");section.dataset.status=status;
      section.append(make("h4",label+" "+members.length+"명"));const names=make("div",undefined,"real-status-names");for(const p of members)names.append(make("span",p.display_name));if(!members.length)names.append(msg("없음"));section.append(names);statusLists.append(section);
     }
     for(const [id,b] of seatButtons){const person=byId.get(occupant(id)),s=bySeat.get(id);b.replaceChildren();if(person){const name=make("span",person.display_name,"real-seat-name");const chars=Array.from(person.display_name).length;const width=37*s.source_col_span+4*(s.source_col_span-1)-4;name.style.fontSize=Math.min(12,Math.max(7,Math.floor(width*2.7/Math.max(1,chars))))+"px";b.append(name);}b.classList.toggle("occupied",!!person);b.title=person?person.display_name:s.label;b.setAttribute("aria-label",s.label+(person?" "+person.display_name:" 빈 위치"));}}
@@ -154,7 +176,7 @@
     const closePicker=()=>{picker=null;query="";activeClose=null;activeRefresh=null;pickerSnapshot=null;pick.remove();workspace.classList.remove("has-picker");for(const b of seatButtons.values()){b.classList.remove("next-seat","start-seat");}};activeClose=closePicker;
     const bar=make("div",undefined,"real-picker-bar"),title=make("h3",selectedSeat?zoneLabels[selectedSeat.kind]+" · 연속 배정":posLabel(pos)+" · 이름 선택");
     title.id="real-picker-title";const done=button("완료",()=>{pulse("select");closePicker();});bar.append(title,done);
-    const search=make("input"),pending=button("미선택만",()=>{onlyPending=!onlyPending;pending.setAttribute("aria-pressed",String(onlyPending));clearWarning();renderNames();});
+    const search=make("input"),pending=button("미배정·미선택",()=>{onlyPending=!onlyPending;pending.setAttribute("aria-pressed",String(onlyPending));clearWarning();renderNames();});
     search.type="search";search.placeholder="이름 검색";search.setAttribute("aria-label","이름 검색");search.value=query;pending.setAttribute("aria-pressed",String(onlyPending));
     const filter=make("div",undefined,"real-quickbar");filter.append(search,pending);
     const notice=make("div",undefined,"real-conflict");notice.hidden=true;notice.setAttribute("role","alert");
@@ -169,14 +191,14 @@
      const id=selectedSeat?occupant(pos):null,n=next();for(const [sid,b] of seatButtons){b.classList.toggle("start-seat",!!selectedSeat&&sid===pos);b.classList.toggle("next-seat",!!n&&sid===n.id);}
      if(selectedSeat){const available=sequence.slice(cursor).filter(s=>!occupant(s)).length;
       selectedInfo.textContent="이번 배정 "+selectedCount+"명 · "+(n?"다음 빈 좌석 "+posLabel(n.id)+" · 남은 "+available+"석":"이 구역의 남은 빈 좌석 없음");
-     }else{selectedInfo.textContent=posLabel(pos)+" "+[...mode3.values()].filter(v=>v===pos).length+"명 · 여러 이름 연속 선택";}
+     }else{selectedInfo.textContent=posLabel(pos)+" "+[...shown().values()].filter(v=>v===pos).length+"명 · 여러 이름 연속 선택";}
      correction.replaceChildren();
      if(selectedSeat&&id){const clear=button("선택 좌석 해제",()=>{const current=occupant(pos);if(!current)return;confirmChange(byId.get(current).display_name+"의 기존 좌석을 해제할까요?",()=>{if(occupant(pos)!==current){alertOnly("좌석 상태가 변경되었습니다.");return;}commit(current,true);},"해제 적용");});correction.append(clear);}
      const undoLocal=button("직전 취소",()=>{if(!allowed()||!pick.isConnected||!localUndo)return;const old=localUndo;mode3=new Map(old.map);cursor=old.cursor;selectedCount=old.selectedCount;localUndo=null;undo3=null;warn();sync();clearWarning();currentInfo();refreshNames();onInput();});undoLocal.disabled=!localUndo;correction.append(undoLocal);
     }
     function commit(pid,remove=false,expectedTarget=null){
      if(!allowed()||!pick.isConnected)return;
-     if(remove){if(!mode3.has(pid))return;snapshot();mode3.delete(pid);}
+     if(remove){if(!shown().has(pid))return;if(!mode3.has(pid)){alertOnly("모드 2에서 가져온 상태입니다. 모드 2에서 변경해 주세요.");return;}snapshot();mode3.delete(pid);}
      else if(selectedSeat){
       const target=next();if(!target){alertOnly("이 구역의 남은 빈 좌석이 없습니다. 다른 구역을 선택하세요.");return;}
       if(expectedTarget!==null&&target.id!==expectedTarget){alertOnly("다음 좌석이 변경되었습니다. 다시 선택하세요.");return;}
@@ -186,22 +208,24 @@
      }else{snapshot();mode3.set(pid,pos);}
      pulse("success");sync();clearWarning();currentInfo();refreshNames();onInput();if(selectedSeat){const target=next();if(target)revealSeat(target.id);}
     }
-    function choose(p){if(!allowed()||!pick.isConnected)return;const old=mode3.get(p.person_id);
+    function choose(p){if(!allowed()||!pick.isConnected)return;const old=shown().get(p.person_id);
      if(selectedSeat){
       const target=next();
       if(old&&bySeat.get(old)?.kind===selectedSeat.kind){confirmChange(p.display_name+" · 이미 "+posLabel(old)+"에 배정됨. 기존 배정을 해제할까요?",()=>commit(p.person_id,true),"선택 해제");return;}
       if(!target){alertOnly("이 구역의 남은 빈 좌석이 없습니다. 다른 구역을 선택하세요.");return;}
-      if(old){confirmChange(p.display_name+" · 기존 "+posLabel(old)+" → "+posLabel(target.id)+"로 변경할까요?",()=>commit(p.person_id,false,target.id),"변경 적용");return;}
+      if(old&&old!=="IN_PERSON"){confirmChange(p.display_name+" · 기존 "+posLabel(old)+" → "+posLabel(target.id)+"로 변경할까요?",()=>commit(p.person_id,false,target.id),"변경 적용");return;}
       commit(p.person_id,false,target.id);return;
      }
      if(old===pos){confirmChange(p.display_name+"의 "+posLabel(pos)+" 선택을 해제할까요?",()=>commit(p.person_id,true),"선택 해제");return;}
      if(old){confirmChange(p.display_name+" · 기존 "+posLabel(old)+" — 변경할까요?",()=>commit(p.person_id),"변경 적용");return;}
      commit(p.person_id);
     }
-    function styleName(p,b){const current=mode3.get(p.person_id);b.className="real-name"+(current==="ZOOM"?" is-zoom":current==="ABSENT"?" is-absent":current?" is-inperson":"");b.setAttribute("aria-pressed",String(selectedSeat?bySeat.get(current)?.kind===selectedSeat.kind:current===pos));b.setAttribute("aria-label",p.display_name+(current?" · "+posLabel(current):" · 미선택"));b.title=current?posLabel(current):"";}
-    function renderNames(){body.replaceChildren();nameButtons.clear();for(const gender of ["남자","여자"]){const col=make("section",undefined,"real-gender-col");col.dataset.gender=gender;col.append(make("h4",gender));const names=make("div",undefined,"real-name-list");names.style.gridTemplateColumns="repeat("+(gender==="남자"?2:3)+",minmax(0,1fr))";const filtered=source.people.filter(p=>p.gender===gender&&p.display_name.includes(query)&&(!onlyPending||!mode3.has(p.person_id))).sort(sort);
-     for(const p of filtered){const b=button(p.display_name,()=>choose(p));styleName(p,b);nameButtons.set(p.person_id,b);names.append(b);}if(!filtered.length)names.append(msg("해당 이름 없음"));col.append(names);body.append(col);}}
-    function refreshNames(){if(onlyPending){renderNames();return;}for(const [pid,b] of nameButtons)styleName(byId.get(pid),b);}
+    function stateOf(pid,values){const v=values.get(pid);return v==="IN_PERSON"?"pending":v==="ZOOM"?"zoom":v==="ABSENT"?"absent":v?"seat":"none";}
+    function marker(state){const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox","0 0 16 16");svg.setAttribute("aria-hidden","true");svg.setAttribute("fill","none");svg.setAttribute("stroke","currentColor");svg.setAttribute("stroke-width","1.5");svg.setAttribute("stroke-linecap","round");svg.setAttribute("stroke-linejoin","round");const path=document.createElementNS(svg.namespaceURI,"path");path.setAttribute("d",({pending:"M8 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12M8 4v4l3 2",seat:"M3 2v8h10V6H3M5 10v4M11 10v4",zoom:"M1 2h14v10H1zM8 12v3M5 15h6M8 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4M5 11a3 3 0 0 1 6 0",absent:"m4 4 8 8m0-8-8 8"})[state]||"");svg.append(path);return svg;}
+    function styleName(p,b,values){const current=values.get(p.person_id),st=stateOf(p.person_id,values);b.className="real-name real-name-3d"+(st==="seat"?" is-inperson":st==="zoom"?" is-zoom":st==="absent"?" is-absent":st==="pending"?" is-pending":"");b.dataset.nameState=st;b.dataset.gender=p.gender;b.dataset.personId=p.person_id;b.dataset.origin=mode3.has(p.person_id)?"mode3":current?"mode2":"none";b.setAttribute("aria-pressed",String(["seat","zoom","absent"].includes(st)));b.setAttribute("aria-label",p.display_name+(current?" · "+posLabel(current):" · 미선택"));b.title=current?posLabel(current):"미선택";const stripe=make("span",undefined,"real-name-gender");if(st!=="none")stripe.append(marker(st));const name=make("span",p.display_name,"real-name-text");b.replaceChildren(stripe,name);}
+    function renderNames(){const top=pick.scrollTop,values=shown();body.replaceChildren();nameButtons.clear();const rank=p=>({pending:0,none:1,seat:2,zoom:3,absent:4})[stateOf(p.person_id,values)];for(const gender of ["남자","여자"]){const col=make("section",undefined,"real-gender-col");col.dataset.gender=gender;col.append(make("h4",gender));const names=make("div",undefined,"real-name-list");names.style.gridTemplateColumns="repeat("+(gender==="남자"?2:3)+",minmax(0,1fr))";const filtered=source.people.filter(p=>p.gender===gender&&p.display_name.includes(query)&&(!onlyPending||["none","pending"].includes(stateOf(p.person_id,values)))).sort((a,b)=>linked()?rank(a)-rank(b)||sort(a,b):sort(a,b));
+     for(const p of filtered){const b=button("",()=>choose(p));styleName(p,b,values);nameButtons.set(p.person_id,b);names.append(b);}if(!filtered.length)names.append(msg("해당 이름 없음"));col.append(names);body.append(col);}pick.scrollTop=top;}
+    function refreshNames(){if(linked()||onlyPending){renderNames();return;}const values=shown();for(const [pid,b] of nameButtons)styleName(byId.get(pid),b,values);}
     search.oninput=()=>{query=search.value.trim();clearWarning();renderNames();};pick.addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();closePicker();}});
     const pickerTools=make("div",undefined,"real-picker-tools");pickerTools.append(filter,selectedInfo,correction,notice);pick.append(bar,pickerTools,body);workspace.append(pick);workspace.classList.add("has-picker");currentInfo();renderNames();
     pickerSnapshot=()=>({pos,query,cursor,selectedCount,onlyPending,top:pick.scrollTop});
@@ -247,11 +271,11 @@
   }
   function draftSource(){if(!allowed())throw Error("SOURCE_UNAVAILABLE");return {source,sourceSha};}
   function captureDraft(n){if(!allowed())throw Error("SOURCE_UNAVAILABLE");if(n===2)return {mode:2,values:new Map(mode2),counts:[...temp]};if(n===3)return {mode:3,values:new Map(mode3)};throw Error("INVALID_MODE");}
-  function restoreDraft(n,data){if(!allowed()||data.mode!==n)throw Error("SOURCE_UNAVAILABLE");if(n===2){mode2=new Map(data.values);temp.splice(0,2,...data.counts);mode2Done=false;return live2?.()??false;}if(n===3){mode3=new Map(data.values);undo3=null;return live3?.()??false;}throw Error("INVALID_MODE");}
+  function restoreDraft(n,data){if(!allowed()||data.mode!==n)throw Error("SOURCE_UNAVAILABLE");if(n===2){mode2=new Map(data.values);temp.splice(0,2,...data.counts);mode2Done=false;const a=live2?.()??false;return linked()?(live3?.()??a):a;}if(n===3){mode3=new Map(data.values);undo3=null;const a=live3?.()??false;return linked()?(live2?.()??a):a;}throw Error("INVALID_MODE");}
   function rememberView(){const v=view3Snapshot?.();if(v)view3=v;view3Snapshot=null;live2=null;live3=null;}
   function hasInput(){return mode2.size>0||mode3.size>0||temp.some(Boolean);}
   function todayMeeting(day){return allowed()?todayFromSource(source,day):{state:"UNAVAILABLE",date:day,types:[]};}
   return {clear,load,renderMode:(parent,n)=>n===2?renderMode2(parent):renderMode3(parent),renderPage,draftSource,captureDraft,restoreDraft,rememberView,hasInput,todayMeeting};
  }
- root.AtRealSource103=Object.freeze({create,decode,PATH,seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle,todayFromSource,appointmentRole,appointmentPlan,monthEnd});
+ root.AtRealSource103=Object.freeze({create,decode,PATH,seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle,todayFromSource,appointmentRole,appointmentPlan,monthEnd,projectModes,modePriority});
 })(globalThis);
