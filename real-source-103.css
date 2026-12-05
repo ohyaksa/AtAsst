@@ -141,3 +141,26 @@
 #panel .real-inline-picker .real-gender-col[data-gender="남자"] .real-name-list{grid-template-columns:repeat(2,minmax(0,1fr))}
 #panel .real-inline-picker .real-gender-col[data-gender="여자"] .real-name-list{grid-template-columns:repeat(3,minmax(0,1fr))}
 #panel .real-inline-picker .real-name-list .real-name{touch-action:pan-y;font-size:clamp(10px,3vw,13px);height:28px;min-height:28px}
+
+/* 1207-014 compact controls; fixed seat geometry preserved */
+#at-save-status{position:sticky;top:var(--at-nav-height,56px);z-index:9;font-size:12px;line-height:1.25;padding:5px 7px;margin:0;background:#eef5ef;border-bottom:1px solid #c8ddd5;color:#145344;font-weight:700}
+#at-save-status[data-state="warning"]{color:#8b410c;background:#fff4df}
+#panel .at-today{margin:3px 0;font-size:12px;color:#145344}
+#panel .real-group-jump{display:flex;gap:4px;overflow-x:auto;position:sticky;top:var(--at-sticky-height,88px);background:#f5faf7;z-index:6;padding:4px 0}
+#panel .real-group-jump button{flex:0 0 auto;min-height:32px;padding:3px 8px;font-size:12px;white-space:nowrap}
+#panel .real-mode2-group{scroll-margin-top:calc(var(--at-sticky-height,88px) + 44px)}
+#panel .real-mode2-person .real-mode2-name,#panel .real-mode2-person .trial-radios label{min-height:44px}
+#panel .real-mode3-summary .at-mode1-total{margin:4px 0;padding:5px;font-size:12px}
+#panel .real-mode3-summary p{margin:2px 0;font-size:11px}
+#panel .real-mode3-actions,#panel .real-zone-jump{margin:3px 0;gap:3px}
+#panel .real-mode3-actions button,#panel .real-zone-jump button{min-height:32px;padding:3px;font-size:12px}
+#panel .real-mode3-workspace{scroll-margin-top:var(--at-sticky-height,88px)}
+#panel .real-mode3-workspace.has-picker{height:min(calc(100dvh - var(--at-sticky-height,88px) - 12px),760px);grid-template-rows:minmax(95px,1.2fr) minmax(105px,1fr)}
+#panel .real-mode3-workspace:not(.has-picker) .real-hall{max-height:calc(100dvh - var(--at-sticky-height,88px) - 80px);overflow:auto;touch-action:pan-x pan-y}
+#panel .real-inline-picker .real-name-list .real-name{height:30px;min-height:30px}
+#panel .real-inline-picker .real-name-list{gap:3px}
+.at-haptic-test{padding:8px;border:1px solid #c8ddd5;border-radius:10px;margin:8px 0}
+.at-haptic-test h3{margin:2px 0}
+.at-haptic-buttons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.at-haptic-buttons button{min-height:44px;padding:4px;font-size:12px}
+@media(min-width:700px),(orientation:landscape) and (min-width:500px){#panel .real-mode3-workspace.has-picker{grid-template-rows:minmax(0,1fr)}}
