@@ -87,7 +87,7 @@ function kstDate(){return new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Seoul"
 
 let rosterLab=sampleRoster(),rosterNotice="",settingsEpoch=0,settingsCheck=null,sourceRead=null,sourceStateRead=null,sourceSave=null,draftBridge=null;
 const nav=document.getElementById("nav"), panel=document.getElementById("panel"), state=document.getElementById("session");
-function setVerified(value) {if(verified&&!value)counts.fill(0);pendingModes.clear();viewPositions.clear();renderedKey=null;draftBridge?.clear();ops?.clear();intake?.clear();verified=value;mode=value?2:1;selectedModes=[mode];trialOn=false;trial=newTrial();rosterLab=sampleRoster();rosterNotice="";settingsEpoch++;page="attendance";render();}
+function setVerified(value) {if(verified&&!value)counts.fill(0);pendingModes.clear();if(value&&counts.some(Boolean))pendingModes.add(1);viewPositions.clear();renderedKey=null;draftBridge?.clear();ops?.clear();intake?.clear();verified=value;mode=value?2:1;selectedModes=[mode];trialOn=false;trial=newTrial();rosterLab=sampleRoster();rosterNotice="";settingsEpoch++;page="attendance";render();}
 function vibrate(step){globalThis.AtHaptic?.play(step>0?"plus":"minus");}
 function warnVibration(){globalThis.AtHaptic?.play("warning");}
 function make(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
@@ -147,7 +147,7 @@ function canLeave(nextPage,nextMode){const s=draftBridge?.current();if(s?.busy||
 function updateSaveStatus(message){
  const el=document.getElementById("at-save-status");if(!el)return;const s=draftBridge?.current();
  const text=message||(s?.blocked?"저장 차단 · 서버 재확인 필요":s?.offline?"연결 미확인 · 입력 유지":s?.busy?"서버 확인 중":s?.remotePending?"다른 기기 변경 · 내 입력 유지":unsavedInput()?"미저장 입력 · "+(s?.connected?"임시 저장 필요":"서버 저장 미연결"):s?.connected?"서버 확인 완료 · 임시 기록":"화면 집계 · 서버 저장 미연결");
- el.textContent=text;el.dataset.state=/미저장|차단|미확인|다른 기기|미연결/.test(text)?"warning":"ok";
+ el.textContent=text;el.dataset.state=/미저장|차단|미확인|다른 기기|미연결/.test(text)?"warning":"ok";measureSticky();
 }
 function measureSticky(){const nh=nav.getBoundingClientRect().height,sh=document.getElementById("at-save-status")?.getBoundingClientRect().height??0;document.documentElement.style.setProperty("--at-nav-height",nh+"px");document.documentElement.style.setProperty("--at-sticky-height",(nh+sh)+"px");}
 window.addEventListener("resize",measureSticky);
