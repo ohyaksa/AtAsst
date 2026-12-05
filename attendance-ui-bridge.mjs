@@ -1,25 +1,67 @@
-/* UI bridge; callers must explicitly connect a pre-provisioned OPEN meeting. */
+/* Guarded UI bridge. Only confirmed server state is restored. No private roster or draft data is written to browser storage. */
 import {bindingFromSource,planChanges} from './attendance-mode-store.mjs';
-export function createDraftUIBridge({store,source,capture,restore,operationId=()=>crypto.randomUUID()}){
- let session=null,baseline=null,busy=false,blocked=false,epoch=0;
- function clear(){epoch++;session=null;baseline=null;blocked=false;busy=false;}
- function current(){return {connected:!!session,mode:baseline?.mode??null,busy,blocked};}
+const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const sameMap=(a,b)=>a.size===b.size&&[...a].every(([k,v])=>b.get(k)===v&&b.has(k));
+function sameBaseline(a,b){return a.mode===b.mode&&a.countRevision===b.countRevision&&eq(a.counts,b.counts)&&sameMap(a.values,b.values)&&sameMap(a.revisions,b.revisions);}
+function dirtyState(b,u){
+ if(!b||!u||b.mode!==u.mode)return true;
+ return (b.mode!==3&&!eq(b.counts,u.counts))||(b.mode!==1&&!sameMap(b.values,u.values));
+}
+export function createDraftUIBridge({store,source,capture,restore,operationId=()=>crypto.randomUUID(),notify=()=>{}}){
+ let session=null,baseline=null,busy=false,blocked=false,offline=false,remotePending=false,epoch=0,unsubscribe=null,refreshing=false,queued=false;
+ function stop(){if(unsubscribe){unsubscribe();unsubscribe=null;}}
+ function clear(){epoch++;stop();session=null;baseline=null;blocked=false;offline=false;remotePending=false;busy=false;refreshing=false;queued=false;}
+ function dirty(){if(!baseline)return false;try{return dirtyState(baseline,capture(baseline.mode));}catch{return true;}}
+ function current(){return {connected:!!session,mode:baseline?.mode??null,busy,blocked,offline,remotePending,dirty:dirty()};}
+ function emit(){notify(current());}
  function guard(e){if(e!==epoch)throw Error('STALE_UI_SESSION');}
+ function start(c,n,e){
+  if(typeof store.watch!=='function')return;
+  unsubscribe=store.watch(c,n,{
+   onChange:()=>{if(e!==epoch)return;offline=false;queued=true;void reconcile(e);},
+   onOffline:()=>{if(e!==epoch)return;offline=true;emit();},
+   onError:()=>{if(e!==epoch)return;blocked=true;offline=true;emit();}
+  });
+ }
+ async function reconcile(e){
+  if(e!==epoch||busy||refreshing||!queued||!session||!baseline||blocked)return;
+  queued=false;refreshing=true;const c=session,n=baseline.mode;
+  try{
+   const next=await store.load(c,n);guard(e);
+   if(sameBaseline(baseline,next)){remotePending=false;}
+   else if(dirty()){remotePending=true;} // preserve all unsaved local edits; explicit save still uses CAS.
+   else{baseline=next;restore(n,next);remotePending=false;}
+  }catch(err){if(e===epoch){offline=true;if(['REVISION_NOT_OPEN','SOURCE_BINDING_MISMATCH','STALE_SESSION','permission-denied','STALE_ACTIVE_REVISION'].includes(err.code??err.message))blocked=true;}}
+  finally{if(e===epoch){refreshing=false;emit();if(queued&&!busy&&!blocked)void reconcile(e);}}
+ }
  async function open(meetingId,revisionId,n){
-  if(busy)throw Error('UI_BUSY');const e=++epoch;busy=true;session=null;baseline=null;blocked=false;
+  if(busy)throw Error('UI_BUSY');if(dirty())throw Error('UNSAVED_INPUT');
+  clear();const e=epoch;busy=true;
   try{const {source:raw,sourceSha}=source(),binding=bindingFromSource(raw,sourceSha);
    const c=await store.connect(meetingId,revisionId,binding);guard(e);const b=await store.load(c,n);guard(e);restore(n,b);session=c;baseline=b;return current();
-  }finally{if(e===epoch)busy=false;}
+  }finally{if(e===epoch){busy=false;if(session)start(session,n,e);emit();}}
+ }
+ // Explicit reload/discard required; failures leave local data in place until a verified server read succeeds.
+ async function reload({discard=false}={}){
+  if(busy||!session||!baseline)throw Error('DRAFT_NOT_READY');
+  if(dirty()&&!discard)throw Error('UNSAVED_INPUT');
+  stop();const e=++epoch,c=session,n=baseline.mode;busy=true;refreshing=false;queued=false;
+  try{const next=await store.load(c,n);guard(e);baseline=next;restore(n,next);blocked=false;offline=false;remotePending=false;}
+  catch(err){if(e===epoch){blocked=true;offline=true;}throw err;}
+  finally{if(e===epoch){busy=false;if(!blocked)start(c,n,e);emit();}}
  }
  async function save(n){
-  if(busy||blocked||!session||baseline?.mode!==n)throw Error('DRAFT_NOT_READY');
-  const e=epoch,c=session,b=baseline;busy=true;let saved=0;
-  try{const changes=planChanges(b,capture(n),c.binding);
+  if(busy||blocked||offline||!session||baseline?.mode!==n)throw Error('DRAFT_NOT_READY');
+  const e=epoch,c=session,b=baseline;busy=true;let saved=0;emit();
+  try{
+   const initial=capture(n),changes=planChanges(b,initial,c.binding);
    for(const change of changes){guard(e);await store.save(c,n,{...change,operationId:operationId()});guard(e);saved++;}
-   // Re-read after all writes. Never mark a partial or ambiguous commit as complete.
-   const next=await store.load(c,n);guard(e);baseline=next;restore(n,next);return {saved};
+   const next=await store.load(c,n);guard(e);
+   // Caller locks UI during save. Additional unexpected changes are not overwritten.
+   if(dirtyState({...initial,values:initial.values??new Map()},capture(n)))throw Error('LOCAL_CHANGED_DURING_SAVE');
+   baseline=next;restore(n,next);remotePending=false;return {saved};
   }catch(err){if(e===epoch)blocked=true;throw Object.assign(new Error(err.message),{code:err.code??'SAVE_FAILED',saved});}
-  finally{if(e===epoch)busy=false;}
+  finally{if(e===epoch){busy=false;emit();if(queued&&!blocked)void reconcile(e);}}
  }
- return Object.freeze({clear,current,open,save});
+ return Object.freeze({clear,current,dirty,open,save,reload});
 }

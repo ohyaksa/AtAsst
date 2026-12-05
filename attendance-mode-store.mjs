@@ -24,7 +24,7 @@ export function normalizeObservation(mode,personId,value,b){
  check(b.seatIds.includes(value),'SEAT_NOT_IN_SOURCE');return {status:'IN_PERSON',position_id:value};
 }
 export function createObservationStore({db,sdk,getUid,sessionValid}){
- const {doc,collection,runTransaction,getDocFromServer,getDocsFromServer,serverTimestamp}=sdk;
+ const {doc,collection,runTransaction,getDocFromServer,getDocsFromServer,serverTimestamp,onSnapshot}=sdk;
  const actor=()=>{const uid=getUid();check(id(uid)&&sessionValid(uid),'NOT_AUTHORIZED');return uid;};
  const guard=uid=>check(getUid()===uid&&sessionValid(uid),'STALE_SESSION');
  const path=c=>['attendanceMeetings',c.meetingId,'attendanceRevisions',c.revisionId];
@@ -87,7 +87,27 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
   });
   guard(c.uid);const x=read(await getDocFromServer(ref));guard(c.uid);check(x&&x.revision===result&&x.operation_id===operationId,'COMMIT_UNKNOWN');return result;
  }
- return Object.freeze({connect,load,save});
+ // Watch only the selected mode and its two control documents. Never expose cached/pending data.
+ function watch(c,n,{onChange,onOffline,onError}){
+  check(modes.includes(n)&&typeof onSnapshot==='function','WATCH_UNAVAILABLE');guard(c.uid);
+  let active=true;const stops=[],ready=new Set(),targets=[meeting(c),root(c),modeRef(c,n)];
+  if(n!==1)targets.push(collection(db,...modePath(c,n),'items'));
+  function close(){if(!active)return;active=false;for(const stop of stops)stop();}
+  function fail(err){if(!active)return;close();onError?.(err);}
+  try{targets.forEach((target,i)=>{
+   const stop=onSnapshot(target,{includeMetadataChanges:true},snap=>{
+    if(!active)return;try{
+     guard(c.uid);
+     if(snap.metadata.fromCache||snap.metadata.hasPendingWrites){ready.delete(i);onOffline?.();return;}
+     if(i===0){const m=read(snap);check(m&&m.meeting_id===c.meetingId&&m.active_revision_id===c.revisionId&&!m.pending_revision_id,'STALE_ACTIVE_REVISION');}
+     if(i===1){const v=read(snap);check(v&&v.meeting_id===c.meetingId&&v.state==='OPEN','REVISION_NOT_OPEN');validateBinding(c.binding,v);}
+     ready.add(i);if(ready.size===targets.length)onChange?.();
+    }catch(err){fail(err);}
+   },fail);stops.push(stop);if(!active)stop();
+  });}catch(err){fail(err);}
+  return close;
+ }
+ return Object.freeze({connect,load,save,watch});
 }
 // Capture and diff independent UI states. The adapter never fills unchecked persons automatically.
 export function planChanges(baseline,current,binding){

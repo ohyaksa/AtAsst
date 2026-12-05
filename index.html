@@ -140,18 +140,21 @@ function renderSettingsCandidate(){
  const locked=trialButton("실제 명단 등록 (잠금)",()=>{});locked.disabled=true;lab.append(locked);const link=demoMenuLink("settings");lab.append(link);panel.append(lab);
 }
 let draftMeeting="",draftRevision="",draftMessage="";
+window.addEventListener("beforeunload",e=>{if(draftBridge?.dirty()){e.preventDefault();e.returnValue="";}});
 function renderDraftControls(parent,n){
  const wrap=make("div",undefined,"trial-result"),meeting=make("input"),revision=make("input"),statusLine=make("p",draftMessage,"hint");
  meeting.placeholder="승인된 집회 ID";revision.placeholder="승인된 OPEN Revision ID";meeting.value=draftMeeting;revision.value=draftRevision;
- meeting.oninput=()=>{draftMeeting=meeting.value.trim();draftBridge.clear();save.disabled=true;};
- revision.oninput=()=>{draftRevision=revision.value.trim();draftBridge.clear();save.disabled=true;};
+ meeting.oninput=()=>{if(draftBridge.dirty()){meeting.value=draftMeeting;warnVibration();return;}draftMeeting=meeting.value.trim();draftBridge.clear();save.disabled=true;};
+ revision.oninput=()=>{if(draftBridge.dirty()){revision.value=draftRevision;warnVibration();return;}draftRevision=revision.value.trim();draftBridge.clear();save.disabled=true;};
  const state=draftBridge.current(),setBusy=v=>{parent.inert=v;nav.inert=v;};
+ statusLine.id="at-draft-sync-status";
  const open=trialButton("서버 임시기록 불러오기",async()=>{if(!verified||draftBridge.current().busy)return;if(!confirm("현재 화면 입력을 서버의 임시 기록으로 교체합니다. 계속할까요?"))return;
   setBusy(true);try{await draftBridge.open(draftMeeting,draftRevision,n);draftMessage="서버 임시 기록 확인 · 모드 "+n;}catch(e){warnVibration();draftMessage="연결 차단: "+e.message;}finally{setBusy(false);if(verified)render();}
  });
  const save=trialButton("모드 "+n+" 임시 저장",async()=>{if(!verified||draftBridge.current().mode!==n)return;setBusy(true);try{const r=await draftBridge.save(n);draftMessage="서버 임시 저장 확인 · "+r.saved+"건 · 공식 확정 아님";}catch(e){warnVibration();draftMessage="저장 중단 · 확인된 "+(e.saved??0)+"건 · "+e.message+" · 서버 재조회 필요";}finally{setBusy(false);if(verified)render();}});
- save.disabled=state.mode!==n||state.blocked||state.busy;open.disabled=state.busy;
- wrap.append(make("strong","개발 브랜치 전용 저장 연결"),meeting,revision,open,save,statusLine);parent.append(wrap);
+ const reload=trialButton("서버 기록 다시 확인",async()=>{if(!verified||draftBridge.current().busy)return;const discard=draftBridge.dirty();if(discard&&!confirm("미저장 입력을 버리고 서버 기록을 불러올까요?"))return;setBusy(true);try{await draftBridge.reload({discard});draftMessage="서버 기록 재확인 완료";}catch(e){warnVibration();draftMessage="재확인 차단: "+e.message;}finally{setBusy(false);if(verified)render();}});
+ save.id="at-draft-save";save.disabled=state.mode!==n||state.blocked||state.busy||state.offline;open.disabled=state.busy;reload.disabled=!state.connected||state.busy;
+ wrap.append(make("strong","개발 브랜치 전용 저장 연결"),meeting,revision,open,save,reload,statusLine);parent.append(wrap);
 }
 function render(){
  document.body.classList.toggle("at-verified",verified);
@@ -317,7 +320,7 @@ try {
  if(DRAFT_CANDIDATE_UI_ENABLED){
   const [{createObservationStore},{createDraftUIBridge}]=await Promise.all([import("./attendance-mode-store.mjs"),import("./attendance-ui-bridge.mjs")]);
   const store=createObservationStore({db,sdk:dbSdk,getUid:()=>approvedUid,sessionValid:uid=>verified&&uid===approvedUid&&auth.currentUser?.uid===uid});
-  draftBridge=createDraftUIBridge({store,source:()=>ops.draftSource(),capture:n=>n===1?{mode:1,counts:[...counts]}:ops.captureDraft(n),restore:(n,b)=>{if(n===1)counts.splice(0,6,...b.counts);else ops.restoreDraft(n,b);}});
+  draftBridge=createDraftUIBridge({store,source:()=>ops.draftSource(),capture:n=>n===1?{mode:1,counts:[...counts]}:ops.captureDraft(n),restore:(n,b)=>{if(n===1)counts.splice(0,6,...b.counts);else ops.restoreDraft(n,b);if(verified&&page==="attendance"&&mode===n)render();},notify:s=>{if(!verified)return;const line=document.getElementById("at-draft-sync-status"),save=document.getElementById("at-draft-save");if(line)line.textContent=s.blocked?"저장 차단 · 서버 재확인 필요":s.offline?"연결 미확인 · 입력 유지":s.remotePending?"다른 기기 변경 · 내 입력 유지 · 저장 전 충돌 확인":s.busy?"서버 확인 중":s.connected?"서버 연결 확인 · 임시 기록":"서버 미연결";if(save)save.disabled=s.mode!==mode||s.busy||s.blocked||s.offline;if(s.remotePending||s.blocked)warnVibration();}});
  }
  const checkedServer=async ref=>{const snap=await dbSdk.getDocFromServer(ref);if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)throw Error("UNVERIFIED_SOURCE");return snap;};
  sourceStateRead=async()=>{
@@ -448,7 +451,7 @@ try {
   finally{old="";next="";approvedUid=null;setVerified(false);busy=false;controls();}
  });
  logout.addEventListener("click",async()=>{
-  if(busy)return;busy=true;approvedUid=null;setVerified(false);controls();
+  if(busy)return;if(draftBridge?.dirty()&&!confirm("저장하지 않은 참석 입력이 있습니다. 로그아웃할까요?"))return;busy=true;approvedUid=null;setVerified(false);controls();
   try{await authSdk.signOut(auth);show("로그아웃: PASS\nGoogle 로그인 대기");}
   catch(e){show("로그아웃 실패: "+errorCode(e)+"\n페이지를 닫으세요.");}
   finally{busy=false;controls();}

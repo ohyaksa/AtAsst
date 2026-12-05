@@ -24,6 +24,29 @@ test('mode2 and mode3 independent for same person',async()=>{await save(2,'p0','
 test('mode3 duplicate and unknown seat rejected, explicit release',async()=>{await assert.rejects(save(3,'p1','a',0,'clash'),/SEAT_OCCUPIED/);await assert.rejects(save(3,'p1','unknown',0,'unknown'),/SEAT_NOT_IN_SOURCE/);await save(3,'p0',null,1,'release');await save(3,'p1','a',0,'claim');assert.equal((await store.load(c,3)).values.get('p1'),'a');});
 test('different users distinct persons and same seat conflict',async()=>{const other=makeStore('mode-other'),d=await other.connect(m,r,binding);const pair=await Promise.allSettled([save(3,'p2','b',0,'race1'),other.save(d,3,{personId:'p3',value:'b',expectedRevision:0,operationId:'race2'})]);assert.equal(pair.filter(x=>x.status==='fulfilled').length,1);await other.save(d,2,{personId:'p3',value:'ABSENT',expectedRevision:0,operationId:'m2-other'});});
 test('unselected delta never changes unedited people',async()=>{const b=await store.load(c,2),v=new Map(b.values);v.delete('p0');const plan=planChanges(b,{mode:2,values:v,counts:b.counts},binding);assert.deepEqual(plan,[{personId:'p0',expectedRevision:1,value:null}]);await store.save(c,2,{...plan[0],operationId:'m2-clear'});assert.equal((await store.load(c,2)).values.get('p3'),'ABSENT');});
-test('UI bridge mode1/2/3 save and restore',async()=>{let ui,seq=0;const bridge=createDraftUIBridge({store,source:()=>({source,sourceSha}),capture:()=>ui,restore:(n,b)=>{ui={mode:n,values:new Map(b.values),counts:[...b.counts]};},operationId:()=> 'bridge-'+(++seq)});await bridge.open(m,r,1);ui.counts[0]=9;assert.equal((await bridge.save(1)).saved,1);assert.equal(ui.counts[0],9);await bridge.open(m,r,2);ui.values.set('p4','IN_PERSON');await bridge.save(2);await bridge.open(m,r,3);ui.values.set('p4','c');await bridge.save(3);await bridge.open(m,r,2);assert.equal(ui.values.get('p4'),'IN_PERSON');await bridge.open(m,r,3);assert.equal(ui.values.get('p4'),'c');});
+test('UI bridge mode1/2/3 save and restore',async()=>{let ui,seq=0;const bridge=createDraftUIBridge({store,source:()=>({source,sourceSha}),capture:()=>ui,restore:(n,b)=>{ui={mode:n,values:new Map(b.values),counts:[...b.counts]};},operationId:()=> 'bridge-'+(++seq)});await bridge.open(m,r,1);ui.counts[0]=9;assert.equal((await bridge.save(1)).saved,1);assert.equal(ui.counts[0],9);await bridge.open(m,r,2);ui.values.set('p4','IN_PERSON');await bridge.save(2);await bridge.open(m,r,3);ui.values.set('p4','c');await bridge.save(3);await bridge.open(m,r,2);assert.equal(ui.values.get('p4'),'IN_PERSON');await bridge.open(m,r,3);assert.equal(ui.values.get('p4'),'c');bridge.clear();});
 test('direct unknown participant or unpaired lock denied; nonmaster denied',async()=>{const d=db('mode-master');await assertFails(sdk.setDoc(sdk.doc(d,rp+'/modeObservations/mode2/items/unknown'),{person_id:'unknown',status:'ZOOM',position_id:null,source_sha256:sourceSha,revision:1,operation_id:'direct',updated_by:'mode-master',updated_at:sdk.serverTimestamp()}));await assertFails(sdk.setDoc(sdk.doc(d,rp+'/modeObservations/mode3/seatLocks/c'),{person_id:'p9',position_id:'c',source_sha256:sourceSha,updated_by:'mode-master',updated_at:sdk.serverTimestamp()}));await assert.rejects(makeStore('mode-admin').connect(m,r,binding));});
 test('CLOSED cannot write independent observations',async()=>{await env.withSecurityRulesDisabled(ctx=>sdk.updateDoc(sdk.doc(ctx.firestore(),rp),{state:'CLOSED'}));await assert.rejects(save(2,'p9','ZOOM',0,'closed'));});
+
+// A listener may report cache/permission state; only a verified server reload may restore UI.
+test('realtime remote update, dirty protection, explicit recovery and listener cleanup',async()=>{
+ await env.withSecurityRulesDisabled(ctx=>sdk.updateDoc(sdk.doc(ctx.firestore(),rp),{state:'OPEN'}));
+ let ui,seq=0,lastState;const b=createDraftUIBridge({store,source:()=>({source,sourceSha}),capture:()=>ui,restore:(n,x)=>{ui={mode:n,values:new Map(x.values),counts:[...x.counts]};},operationId:()=> 'live-'+(++seq),notify:s=>{lastState=s;}});
+ const wait=async predicate=>{for(let i=0;i<150;i++){if(predicate())return;await new Promise(r=>setTimeout(r,40));}throw Error('WATCH_TIMEOUT');};
+ try{
+  await b.open(m,r,2);
+  const other=makeStore('mode-other'),d=await other.connect(m,r,binding);
+  await other.save(d,2,{personId:'p10',value:'ZOOM',expectedRevision:0,operationId:'live-remote-1'});
+  await wait(()=>ui.values.get('p10')==='ZOOM');
+  ui.values.set('p11','IN_PERSON');
+  await other.save(d,2,{personId:'p12',value:'ABSENT',expectedRevision:0,operationId:'live-remote-2'});
+  await wait(()=>lastState?.remotePending===true);
+  assert.equal(ui.values.get('p11'),'IN_PERSON');assert.equal(ui.values.has('p12'),false);
+  await assert.rejects(b.open(m,r,3),/UNSAVED_INPUT/);await assert.rejects(b.reload(),/UNSAVED_INPUT/);
+  assert.equal((await b.save(2)).saved,1);await wait(()=>ui.values.get('p12')==='ABSENT');
+  assert.equal(ui.values.get('p11'),'IN_PERSON');
+  ui.values.set('p13','ZOOM');await b.reload({discard:true});assert(!ui.values.has('p13'));
+  await env.withSecurityRulesDisabled(ctx=>sdk.updateDoc(sdk.doc(ctx.firestore(),rp),{state:'CLOSED'}));await wait(()=>lastState?.blocked===true);
+  await assert.rejects(b.save(2),/DRAFT_NOT_READY/);b.clear();assert.equal(b.current().connected,false);
+ }finally{b.clear();}
+});
