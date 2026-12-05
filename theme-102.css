@@ -1,0 +1,32 @@
+/* AtAsst 102 shared theme — visual treatment only; mode 1 feedback is unchanged. */
+:root{--at-panel:#f8fcfa;--at-ink:#123b31;--at-border:#c8ddd5;--at-shadow:0 3px 0 #c7d9d0,0 6px 12px #123b3112;--at-green:linear-gradient(150deg,#20765d,#10493c)}
+body{background:linear-gradient(150deg,#eef6f1,#f5f8f6);color:#182522}
+main>header,.app-shell .topbar{border-color:var(--at-border);background:linear-gradient(145deg,#fff,#e9f4ee);box-shadow:0 3px 12px #123b3110}
+main>#panel,.app-shell .panel{border:1px solid var(--at-border);border-radius:15px;background:var(--at-panel);box-shadow:var(--at-shadow)}
+#nav,.app-shell .main-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;overflow:visible;border-bottom:0;padding:6px 0;position:static;background:transparent}
+#nav>button,.app-shell .main-nav>.nav-button{min-width:0;width:100%;min-height:46px;padding:8px 3px;border:1px solid var(--at-border);border-radius:10px;background:linear-gradient(#fff,#e7f2ed);color:var(--at-ink);font-weight:750;font-size:clamp(10px,3.3vw,14px);white-space:nowrap;box-shadow:0 2px 0 #b8cec2,0 4px 6px #123b3114;justify-content:center;text-align:center}
+.app-shell .nav-button>span{display:none}
+#nav>button[aria-pressed=true],.app-shell .nav-button.active{background:var(--at-green);color:#fff;border-color:#105440;box-shadow:inset 0 1px 1px #ffffff55,0 2px 0 #0a4033}
+#nav>button:disabled,.app-shell .nav-button:disabled{opacity:.42;box-shadow:none;cursor:default}
+#panel .modes>button,.app-shell .mode-tabs>button,#panel .demo-menu-link,.app-shell .button:not(.at-round-step),#panel button:not(.at-round-step){border-radius:10px;min-height:44px;box-shadow:0 2px 0 #c0d3c9,0 3px 6px #123b3112;transition:transform 85ms ease,box-shadow 85ms ease}
+#panel .modes>button[aria-pressed=true],.app-shell .button.primary{background:var(--at-green);color:#fff;border-color:#105440}
+#nav>button:not(:disabled):active,.app-shell .nav-button:not(:disabled):active,#panel button:not(.at-round-step):not(:disabled):active,.app-shell .button:not(.at-round-step):not(:disabled):active{transform:translateY(2px);box-shadow:inset 0 2px 5px #123b3133}
+#panel .trial-person,.app-shell .mode-person,.app-shell .roster-card{border:1px solid var(--at-border);background:linear-gradient(150deg,#fff,#edf5f1);border-radius:10px;padding:8px;margin:5px 0;box-shadow:0 2px 3px #123b310d}
+#panel .trial-radios,.app-shell .mode-radio{gap:4px}
+#panel .trial-radios label,.app-shell .mode-radio label{--state-ink:#1d4ed8;--state-fill:#dbeafe;display:flex;align-items:center;justify-content:center;gap:3px;min-height:44px;min-width:0;border:1px solid #c7d5ce;border-radius:9px;background:linear-gradient(#fff,#edf4f0);color:var(--state-ink);font-weight:750;box-shadow:0 2px 0 #c6d6cd;cursor:pointer;transition:transform 85ms ease,box-shadow 85ms ease;white-space:nowrap;padding:4px}
+#panel .trial-radios label:has(input[value="ZOOM"]),.app-shell .mode-radio label:has(input[value="ZOOM"]){--state-ink:#6d28d9;--state-fill:#ede9fe;color:var(--state-ink)}
+#panel .trial-radios label:has(input[value="ABSENT"]),.app-shell .mode-radio label:has(input[value="ABSENT"]){--state-ink:#b91c1c;--state-fill:#fee2e2;color:var(--state-ink)}
+#panel .trial-radios label:has(input:checked),.app-shell .mode-radio label:has(input:checked){border-color:var(--state-ink);background:var(--state-fill);box-shadow:inset 0 0 0 1px var(--state-ink),0 2px 0 #b9ccc1}
+#panel .trial-radios label:active,.app-shell .mode-radio label:active{transform:translateY(2px);box-shadow:inset 0 2px 4px #123b3133}
+#panel .trial-radios input,.app-shell .mode-radio input{accent-color:var(--state-ink);flex-shrink:0}
+.app-shell .mode-group{border:1px solid var(--at-border);border-radius:12px}
+.app-shell .mc-zone{box-shadow:0 3px 0 #b7cbbf,0 5px 8px #123b3112;border-radius:12px}
+.app-shell .mc-seat:not(.occupied){background:linear-gradient(#fff,#ecf4ef);box-shadow:0 2px 0 #becfc5;font-weight:700}
+.app-shell .mc-seat.occupied{box-shadow:inset 0 2px 4px #123b3126;border:1px solid var(--ztext)}
+.app-shell .mc-seat:not(:disabled):active,.app-shell .mc-zone-action:not(:disabled):active{transform:translateY(2px);box-shadow:inset 0 2px 4px #123b3133}
+.app-shell .mc-zone-action{box-shadow:0 2px 0 #baccc1;min-height:44px}
+.app-shell .summary-table th{background:#e4f0e9;color:var(--at-ink)}
+.app-shell .roster-form input,.app-shell .roster-form select,#panel select:not(.at-count-value){border:1px solid #bfcfc7;border-radius:9px;min-height:44px;background:#fff}
+#panel button:focus-visible,.app-shell button:focus-visible,#nav>button:focus-visible,.app-shell input:focus-visible,#panel input:focus-visible{outline:3px solid #1a6297;outline-offset:2px}
+@media(max-width:440px){#nav,.app-shell .main-nav{gap:4px}.app-shell .mode-person{padding:5px 3px;gap:3px}#panel .trial-radios label,.app-shell .mode-radio label{font-size:11px;gap:2px;padding:3px}.app-shell .mode-radio input{width:14px;height:14px;flex-basis:14px}}
+@media(prefers-reduced-motion:reduce){#panel button,.app-shell .button,.app-shell .mode-radio label,#panel .trial-radios label{transition:none}}
