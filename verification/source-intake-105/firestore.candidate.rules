@@ -1,0 +1,33 @@
+// 105 private intake candidate; NOT deployed. Payload semantic validation is client-side; do not treat these as operational records.
+// Based on the previously verified live master-only rules. Review the actual deployed rules before use.
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function personPath(id) {return /databases/$(database)/documents/people/$(id);}
+  function validPerson(id, uid) {return id is string && id.size() > 0 && id.matches('^[^/]+$') && exists(personPath(id)) && get(personPath(id)).data.user_account_uid == uid && get(personPath(id)).data.is_active == true;}
+  function eligibleMaster(uid, account) {return request.auth != null && request.auth.uid == uid && request.auth.token.firebase.sign_in_provider == 'google.com' && account.role == 'MASTER_ADMIN' && account.account_status == 'ACTIVE' && validPerson(account.person_id, uid);}
+  function master() {return request.auth != null && eligibleMaster(request.auth.uid,get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data);}
+  match /userAccounts/{uid} {allow get: if eligibleMaster(uid, resource.data); allow list,create,update,delete: if false;}
+  match /migrationSources/seatattend-v0292-103 {allow get: if master(); allow list,create,update,delete: if false;}
+  function sha(v) { return v is string && v.matches('^[0-9a-f]{64} {allow read,write: if false;}
+ }
+}
+); }
+  function statePath() {return /databases/$(database)/documents/sourceImportState/current;}
+  function batchPath(v) {return /databases/$(database)/documents/sourceImportBatches/$(v);}
+  function pointer(p) {return p.keys().hasAll(['sha256','revision','updated_by','updated_at']) && p.keys().hasOnly(['sha256','revision','updated_by','updated_at']) && sha(p.sha256) && p.revision is int && p.revision >= 1 && p.updated_by == request.auth.uid && p.updated_at == request.time;}
+  function nextPointer(p) {return pointer(p) && !exists(batchPath(p.sha256)) && existsAfter(batchPath(p.sha256)) && getAfter(batchPath(p.sha256)).data.sha256 == p.sha256 && getAfter(batchPath(p.sha256)).data.created_by == request.auth.uid && getAfter(batchPath(p.sha256)).data.created_at == request.time;}
+  match /sourceImportState/current {
+   allow get: if master();
+   allow create: if master() && nextPointer(request.resource.data) && request.resource.data.revision == 1;
+   allow update: if master() && nextPointer(request.resource.data) && resource.data.revision is int && request.resource.data.revision == resource.data.revision + 1;
+   allow list,delete: if false;
+  }
+  match /sourceImportBatches/{digest} {
+   allow get: if master() && sha(digest);
+   allow create: if master() && sha(digest) && request.resource.data.keys().hasAll(['schema','sha256','payload_json','created_by','created_at']) && request.resource.data.keys().hasOnly(['schema','sha256','payload_json','created_by','created_at']) && request.resource.data.schema == 'atasst-private-source-v1' && request.resource.data.sha256 == digest && request.resource.data.payload_json is string && request.resource.data.payload_json.size() > 0 && request.resource.data.payload_json.size() <= 262143 && request.resource.data.created_by == request.auth.uid && request.resource.data.created_at == request.time && existsAfter(statePath()) && getAfter(statePath()).data.sha256 == digest && getAfter(statePath()).data.updated_by == request.auth.uid && getAfter(statePath()).data.updated_at == request.time;
+   allow list,update,delete: if false;
+  }
+  match /{document=**} {allow read,write: if false;}
+ }
+}
