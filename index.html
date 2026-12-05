@@ -9,7 +9,7 @@ const counts=Array(6).fill(0);
 let verified=false, mode=1, page="attendance";
 const nav=document.getElementById("nav"), panel=document.getElementById("panel"), state=document.getElementById("session");
 function setVerified(value) {verified=value;mode=value?2:1;page="attendance";render();}
-function vibrate(step){try{navigator.vibrate?.(step>0?50:[45,65,45]);}catch{}}
+function vibrate(step){try{navigator.vibrate?.(step>0?[40]:[40,60,40]);}catch{}}
 function render(){
  state.textContent=verified?"MASTER_ADMIN · 본인 서버 조회 확인":"비로그인 · 로컬 집계";
  nav.replaceChildren();
