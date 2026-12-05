@@ -274,3 +274,7 @@
 #panel .real-guide-cell{min-width:0;display:flex;gap:4px;align-items:baseline;font-size:12px;overflow-wrap:anywhere}
 #panel .real-guide-cell strong{flex:none;font-size:11px}
 #panel .real-appointment-meeting p{white-space:pre-wrap;margin:5px 0;font-size:13px}
+
+#panel .at-split-excel{margin:6px 0;padding:7px;border:1px solid #b9d2c6;border-radius:8px;background:#f7fbf9}
+#panel .at-split-excel h4{margin:0 0 5px;color:#145344;font-size:13px}
+#panel .at-split-excel input{max-width:100%;margin-top:5px}

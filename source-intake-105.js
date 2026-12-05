@@ -8,6 +8,12 @@ const SPECS=[
  ["좌석","seats",["seat_id","kind","label","source_col","source_row","source_col_span"]],
  ["출처","source_files",["name","sha256"]]];
 const COLS_KO={person_id:"성원 ID",display_name:"성명",gender:"성별",group_id:"집단 ID",group_name:"집단명",source_group_history:"원본 소속 이력(JSON)",source_attendee_type:"원본 참석자 유형",plate_last4:"차량번호 끝 4자리",manufacturer:"제조사",model:"차종",source_date:"자료 기준일",date:"집회일",meeting_type:"집회 종류",weekday:"요일",source_row:"원본 행 번호",assignment_text:"임명 내용",source_column:"원본 열 번호",seat_id:"좌석 ID",kind:"구역",label:"좌석명",source_col:"좌석 열",source_col_span:"좌석 너비",name:"출처 파일명",sha256:"출처 SHA-256"};
+const PARTS=Object.freeze([
+ {id:"roster",label:"01 회중명단·차량 배정",filename:"01_회중명단_차량배정.xlsx",keys:["people","vehicles"]},
+ {id:"program",label:"02 프로 임명표",filename:"02_프로_임명표.xlsx",keys:["appointments"]},
+ {id:"guides",label:"03 안내인 임명표",filename:"03_안내인_임명표.xlsx",keys:["appointments"]},
+ {id:"other",label:"04 기타 자료",filename:"04_기타_자료.xlsx",keys:["meeting_dates","seats","source_files"]}
+].map(Object.freeze));
 const LIMIT=262143, SCHEMA="atasst-private-source-v1", numberFields=new Set(["source_row","source_column","source_col","source_col_span"]);
 const req=(v,msg)=>{if(!v)throw Error(msg);};
 const utf=new TextDecoder("utf-8",{fatal:true});
@@ -27,7 +33,7 @@ async function unzipXlsx(buf){
  if(z.method===8){req(typeof DecompressionStream==="function","이 브라우저의 XLSX 압축 해제 미지원");const reader=new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();const parts=[];let n=0;try{for(;;){const a=await reader.read();if(a.done)break;n+=a.value.length;req(n<=z.plain,"압축 해제 크기 오류");parts.push(a.value);}}finally{await reader.cancel().catch(()=>{});}raw=new Uint8Array(n);let at=0;for(const a of parts){raw.set(a,at);at+=a.length;}}
  req(raw.length===z.plain,"ZIP 데이터 길이 오류");return utf.decode(raw);};
 }
-async function readXlsx(buf){
+async function readXlsx(buf,partId=null){
  const get=await unzipXlsx(buf),book=xml(await get("xl/workbook.xml")),rels=xml(await get("xl/_rels/workbook.xml.rels"));const rel=new Map();
  for(const x of tags(rels,"Relationship")){req(attr(x,"TargetMode")!=="External","외부 연결 금지");let path=attr(x,"Target");req(path,"관계 오류");path=path.startsWith("/")?path.slice(1):"xl/"+path;req(!path.includes(".."),"관계 경로 오류");rel.set(attr(x,"Id"),{path,type:attr(x,"Type")});}
  const sharedRel=[...rel.values()].find(x=>x.type?.endsWith("/sharedStrings"));
@@ -42,8 +48,11 @@ async function readXlsx(buf){
   return [...rows].sort((a,b)=>a[0]-b[0]).map(([n,values])=>({n,values}));
  }
  const data={schema:SCHEMA,source_note:"AtAsst 엑셀 입력 후보"};
- const guide=await table("안내");const note=guide.find(r=>r.values[0]==="source_note");if(note)data.source_note=note.values[1]||data.source_note;
- for(const [name,key,cols] of SPECS){const rows=await table(name);const head=rows.find(r=>r.n===1)?.values||[];req(cols.every((c,i)=>head[i]===c)&&head.slice(cols.length).every(v=>!v),"열 이름 또는 순서 불일치: "+name);data[key]=[];
+ const guide=await table("안내");const meta=Object.fromEntries(guide.map(r=>r.values.slice(0,2)));const part=PARTS.find(x=>x.id===partId);
+ if(partId){req(part&&meta.schema==="atasst-split-xlsx-v1"&&meta.part===part.id&&/^[a-f0-9]{64}$/.test(meta.part_sha256||""),"파일 종류 또는 백업 기준 불일치");req(sheets.size===part.keys.length+1&&[...sheets.keys()].every(n=>n==="안내"||SPECS.some(([name,key])=>name===n&&part.keys.includes(key))),"다른 종류의 시트 포함 금지");data.part=part.id;data.part_sha256=meta.part_sha256;}
+ else req(!meta.part,"분리 파일은 지정된 메뉴에서 불러오세요");
+ if(typeof meta.source_note==="string")data.source_note=meta.source_note;
+ for(const [name,key,cols] of SPECS.filter(x=>!part||part.keys.includes(x[1]))){const rows=await table(name);const head=rows.find(r=>r.n===1)?.values||[];req(cols.every((c,i)=>head[i]===c)&&head.slice(cols.length).every(v=>!v),"열 이름 또는 순서 불일치: "+name);data[key]=[];
  for(const {n,values} of rows.filter(r=>r.n>1)){if(!values.some(v=>v!==""&&v!==undefined))continue;req(values.slice(cols.length).every(v=>!v),"추가 열: "+name+" "+n);const obj={};for(const [i,c] of cols.entries())obj[c]=values[i]??"";data[key].push(obj);}}
  return data;
 }
@@ -58,11 +67,62 @@ function canonical(input){
  return out;
 }
 async function envelope(input){const data=canonical(input),payload_json=JSON.stringify(data),bytes=new TextEncoder().encode(payload_json);req(bytes.length<=LIMIT,"원본 크기 제한 256KiB");const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");const doc={schema:SCHEMA,sha256,payload_json};await root.AtRealSource103.decode(doc);return doc;}
+
+function appointmentClass(x){
+ const lines=String(x.assignment_text??"").split(/\r?\n/).filter(v=>v.trim());const matched=lines.filter(v=>root.AtRealSource103.appointmentRole(v));
+ req(!matched.length||matched.length===lines.length&&lines.length===1,"안내·프로 복합 임명 셀은 분리 편집 필요");
+ return matched.length?"guides":"program";
+}
+function partData(input,id){
+ const part=PARTS.find(x=>x.id===id);req(part,"알 수 없는 파일 종류");
+ const out={};if(id==="other")out.source_note=text(input.source_note);
+ for(const k of part.keys){req(Array.isArray(input[k]),"필수 자료 없음: "+k);out[k]=k==="appointments"?input[k].filter(x=>appointmentClass(x)===id):input[k];}
+ return out;
+}
+async function digestPart(input,id){const data=partData(input,id),bytes=new TextEncoder().encode(JSON.stringify(data));return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");}
+async function mergePart(base,imported,id){
+ const p=PARTS.find(x=>x.id===id);req(p&&imported.part===id,"파일 종류 불일치");
+ req(await digestPart(base,id)===imported.part_sha256,"해당 자료가 백업 이후 변경됨 · 최신 파일에서 다시 편집하세요");
+ const old=partData(base,id),next=JSON.parse(JSON.stringify(base));
+ for(const k of p.keys){req(Array.isArray(imported[k]),"필수 시트 누락");req(imported[k].length>=old[k].length,"기존 "+k+" 행 감소 · 삭제는 별도 승인 필요");
+  if(k==="appointments"){
+   req(imported[k].every(x=>appointmentClass(x)===id),"프로·안내 임명 파일 종류 오류");let at=0;
+   next[k]=base[k].map(x=>appointmentClass(x)===id?imported[k][at++]:x);next[k].push(...imported[k].slice(at));
+  }else next[k]=imported[k];
+ }
+ if(id==="other")next.source_note=imported.source_note;
+ const normalized=canonical(next);await envelope(normalized);return normalized;
+}
+// Minimal XLSX writer: standard OOXML, uncompressed ZIP, all cells are literal text, never formulas.
+const enc=new TextEncoder(),escapeXml=v=>String(v??"").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("\r","&#13;");
+const crcTable=Array.from({length:256},(_,n)=>{let c=n;for(let i=0;i<8;i++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0;});
+function crc32(a){let c=0xffffffff;for(const v of a)c=crcTable[(c^v)&255]^(c>>>8);return (c^0xffffffff)>>>0;}
+function zipStore(files){
+ const local=[],central=[];let offset=0,centralLen=0;
+ for(const [name,value] of files){const n=enc.encode(name),data=enc.encode(value),crc=crc32(data),a=new Uint8Array(30+n.length),v=new DataView(a.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,0x800,true);v.setUint16(12,33,true);v.setUint32(14,crc,true);v.setUint32(18,data.length,true);v.setUint32(22,data.length,true);v.setUint16(26,n.length,true);a.set(n,30);local.push(a,data);
+ const z=new Uint8Array(46+n.length),w=new DataView(z.buffer);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,0x800,true);w.setUint16(14,33,true);w.setUint32(16,crc,true);w.setUint32(20,data.length,true);w.setUint32(24,data.length,true);w.setUint16(28,n.length,true);w.setUint32(42,offset,true);z.set(n,46);central.push(z);centralLen+=z.length;offset+=a.length+data.length;}
+ const end=new Uint8Array(22),e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,centralLen,true);e.setUint32(16,offset,true);return new Blob([...local,...central,end],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+}
+function colLetter(i){let s="";for(i++;i;i=Math.floor((i-1)/26))s=String.fromCharCode(65+(i-1)%26)+s;return s;}
+async function exportPart(input,id){
+ const data=partData(input,id),part=PARTS.find(x=>x.id===id),hash=await digestPart(input,id);
+ const sheets=[["안내",[["schema","atasst-split-xlsx-v1"],["part",id],["part_sha256",hash],["source_note",id==="other"?data.source_note:""],["주의","개인정보 포함 · 비공개 보관 · 기준 해시는 수정하지 마세요."]]]];
+ for(const [name,key,cols] of SPECS.filter(x=>part.keys.includes(x[1])))sheets.push([name,[cols,...data[key].map(r=>cols.map(k=>text(r[k])))]]);
+ const ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main",rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships",pkg="http://schemas.openxmlformats.org/package/2006/relationships";
+ const files=[["[Content_Types].xml",'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'+sheets.map((_,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join("")+'</Types>'],
+ ["_rels/.rels",'<Relationships xmlns="'+pkg+'"><Relationship Id="rId1" Type="'+rel+'/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+ ["xl/workbook.xml",'<workbook xmlns="'+ns+'" xmlns:r="'+rel+'"><sheets>'+sheets.map(([name],i)=>'<sheet name="'+escapeXml(name)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join("")+'</sheets></workbook>'],
+ ["xl/_rels/workbook.xml.rels",'<Relationships xmlns="'+pkg+'">'+sheets.map((_,i)=>'<Relationship Id="rId'+(i+1)+'" Type="'+rel+'/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join("")+'</Relationships>']];
+ for(const [i,[name,rows]] of sheets.entries())files.push(["xl/worksheets/sheet"+(i+1)+".xml",'<worksheet xmlns="'+ns+'"><sheetData>'+rows.map((row,r)=>'<row r="'+(r+1)+'">'+row.map((value,c)=>'<c r="'+colLetter(c)+(r+1)+'" t="inlineStr"><is><t xml:space="preserve">'+escapeXml(value)+'</t></is></c>').join("")+'</row>').join("")+'</sheetData></worksheet>']);
+ return zipStore(files);
+}
 function create({make,button,authorized,refresh,readState,save,afterSave}){
  let draft=null,base=null,notice="",busy=false,tab=0,epoch=0,fileName="",validation="대기",serverStatus="서버 확인 대기",knownBase=null,origin="";
  function clear(){epoch++;draft=null;base=null;notice="";busy=false;tab=0;fileName="";validation="대기";serverStatus="서버 확인 대기";knownBase=null;origin="";}
  const msg=s=>make("p",s,"hint");const active=e=>authorized()&&epoch===e;
  async function readBase(recheck=false){const e=epoch;try{const r=await readState();if(!active(e))return;if(recheck&&knownBase&&(knownBase.revision!==r.revision||knownBase.sha256!==r.sha256)){base=null;serverStatus="서버 자료가 변경됨 · 현재 DB 불러오기 후 다시 편집하세요.";return;}base=r;knownBase={revision:r.revision,sha256:r.sha256};serverStatus=r.data?"서버 연결 완료 · 현재 버전 "+r.revision:"서버 연결 완료 · 최초 등록 가능";}catch(err){if(!active(e))return;base=null;serverStatus=err?.code==="permission-denied"?"Firebase 등록/조회 권한 미적용 · 저장 잠금":"서버 기준 조회 실패 · 저장 잠금";}}
+ async function backupPart(id){if(!authorized()||busy)return;const e=epoch;busy=true;refresh();try{const server=await readState();if(!active(e))return;req(server?.data,"현재 서버 자료 없음");const blob=await exportPart(server.data,id);if(!active(e))return;const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=PARTS.find(p=>p.id===id).filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);notice="현재 서버 버전 "+server.revision+" 백업 요청 완료 · 기기 다운로드 확인";}catch(err){if(active(e))notice="백업 실패: "+String(err.message).slice(0,150);}finally{if(active(e)){busy=false;refresh();}}}
+ async function choosePart(file,id){if(!authorized()||busy||!file)return;if(draft&&!confirm("현재 편집표를 서버 자료와 선택한 파일로 교체할까요? 미저장 변경은 사라집니다."))return;const e=epoch;busy=true;notice="분리 Excel 검증 중";refresh();try{req(/\.xlsx$/i.test(file.name)&&file.size<=8*1024*1024,".xlsx 파일만 허용");const server=await readState();if(!active(e))return;req(server?.data,"현재 서버 자료 필요 · 최초 등록은 고급 메뉴 이용");const candidate=await readXlsx(await file.arrayBuffer(),id);const next=await mergePart(server.data,candidate,id);if(!active(e))return;base=server;knownBase={revision:server.revision,sha256:server.sha256};draft=next;origin="excel";tab=SPECS.findIndex(x=>x[1]===PARTS.find(p=>p.id===id).keys[0]);fileName=file.name;validation="PASS";serverStatus="서버 연결 완료 · 현재 버전 "+server.revision;notice="선택한 범위만 반영한 편집표 · 다른 자료 유지 · 저장 전 확인";}catch(err){if(active(e))notice="분리 파일 검증 실패: "+String(err.message).slice(0,150);}finally{if(active(e)){busy=false;refresh();}}}
  async function choose(file){if(!authorized()||busy||!file)return;if(draft&&!confirm("현재 편집표를 Excel 자료로 교체할까요? 아직 저장하지 않은 변경은 사라집니다."))return;const e=epoch;busy=true;notice="엑셀 읽는 중";refresh();try{req(/\.xlsx$/i.test(file.name)&&file.size<=8*1024*1024,".xlsx 파일(8MB 이하)만 허용");const candidate=await readXlsx(await file.arrayBuffer());await envelope(candidate);if(!active(e))return;draft=candidate;origin="excel";fileName=file.name;validation="PASS";tab=0;knownBase=null;await readBase();if(active(e))notice="엑셀 불러오기 완료 · 자료를 확인하고 등록하세요.";}catch(err){if(active(e))notice="읽기/검증 실패: "+String(err.message).slice(0,150);}finally{if(active(e)){busy=false;refresh();}}}
  function blank(){return Object.assign({schema:SCHEMA,source_note:"프로그램 직접 입력"},Object.fromEntries(SPECS.map(x=>[x[1],[]])));}
  async function loadCurrent(key,{ask=true}={}){
@@ -90,10 +150,11 @@ function create({make,button,authorized,refresh,readState,save,afterSave}){
  }
  function render(parent,scope="excel"){if(!authorized())return;const scoped=scope!=="excel",target=SPECS.findIndex(x=>x[1]===scope);if(scoped&&target<0)return;if(scoped)tab=target;
  const box=make("section",undefined,"at-import");box.append(make("h3",scoped?"기존 자료 조회·수정":"1. 작업 방법 선택"));
- box.append(msg(scoped?"성원 ID 등 기존 식별자는 변경하지 마세요. 편집한 내용은 저장하기 전까지 서버에 반영되지 않습니다.":"Excel은 전체 자료의 새 버전 등록용입니다. 기존 자료에 단순 추가하려면 개별 관리 메뉴를 이용하세요."));
+ box.append(msg(scoped?"성원 ID 등 기존 식별자는 변경하지 마세요. 편집한 내용은 저장하기 전까지 서버에 반영되지 않습니다.":"4종 Excel 파일은 현재 서버 자료를 기준으로 각각 백업·편집할 수 있습니다. 선택한 자료만 반영하며 다른 범위는 보존합니다."));
  const actions=make("div",undefined,"modes");const read=button("기존 자료 조회·수정",()=>loadCurrent(scoped?scope:null));read.disabled=busy;actions.append(read);box.append(actions);
- if(!scoped){const file=make("input");file.type="file";file.accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";file.disabled=busy;file.setAttribute("aria-label","Excel 자료 불러오기");file.onchange=()=>choose(file.files?.[0]);box.append(make("label","Excel 자료 불러오기"),file);
- const advanced=make("details");advanced.append(make("summary","고급 · 최초 전체 자료 등록"));const start=button("신규 전체 자료 작성",startNew);start.disabled=busy;advanced.append(msg("기존 서버 자료가 있는 경우 빈 표 작성은 차단됩니다."),start);box.append(advanced);}
+ if(!scoped){
+ for(const part of PARTS){const section=make("section",undefined,"at-split-excel");section.dataset.part=part.id;section.append(make("h4",part.label));const backup=button("Excel 백업",()=>backupPart(part.id));backup.disabled=busy;const file=make("input");file.type="file";file.accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";file.disabled=busy;file.setAttribute("aria-label",part.label+" 불러오기");file.onchange=()=>choosePart(file.files?.[0],part.id);section.append(backup,file);box.append(section);}
+ const advanced=make("details");advanced.append(make("summary","고급 · 최초 전체 자료 등록"));const file=make("input");file.type="file";file.accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";file.disabled=busy;file.setAttribute("aria-label","기존 통합 Excel 호환 불러오기");file.onchange=()=>choose(file.files?.[0]);advanced.append(msg("기존 통합 Excel 파일 호환용 · 일상 작업은 위 4종 사용"),file);const start=button("신규 전체 자료 작성",startNew);start.disabled=busy;advanced.append(msg("기존 서버 자료가 있는 경우 빈 표 작성은 차단됩니다."),start);box.append(advanced);}
  if(fileName)box.append(msg("현재 편집 자료: "+fileName));
  const server=make("div",undefined,"at-intake-status");server.append(make("strong","서버 상태: "+serverStatus));if(draft&&!base){const again=button("입력 내용 유지 · 서버 다시 확인",async()=>{if(busy||!authorized())return;const e=epoch;busy=true;refresh();await readBase(true);if(active(e)){busy=false;refresh();}});again.disabled=busy;server.append(again);}box.append(server);
  if(scoped&&draft&&origin!=="current"){box.append(msg("Excel 또는 신규 전체 자료 편집 중입니다. 기존 자료를 조회하거나 Excel 자료 관리에서 편집을 계속하세요."));parent.append(box);return;}
@@ -104,5 +165,5 @@ function create({make,button,authorized,refresh,readState,save,afterSave}){
  const result=make("p",notice||"파일을 선택하거나 현재 DB를 불러오세요.","at-intake-status");result.setAttribute("role","status");box.append(result);parent.append(box);}
  return {clear,render,openSection,isBusy:()=>busy};
 }
-root.AtSourceIntake105=Object.freeze({readXlsx,canonical,envelope,create,SPECS});
+root.AtSourceIntake105=Object.freeze({readXlsx,canonical,envelope,create,SPECS,PARTS,partData,digestPart,mergePart,exportPart});
 })(globalThis);
