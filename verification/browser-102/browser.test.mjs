@@ -53,7 +53,7 @@ try{
    const button=(text,fn)=>{const e=make('button',text);e.type='button';e.onclick=fn;return e;};
    const people=['남자','여자','남자','여자','여자','남자','여자'].map((gender,i)=>({person_id:'p'+i,display_name:['가나다','라마바','사아자차카타','파하가','나다라','마바사','아자차'][i],gender,group_id:i<5?'g1':'g2',group_name:i<5?'G1':'G2'}));
    for(let i=0;i<45;i++)people.push({person_id:'extra'+i,display_name:'테스트'+String(i).padStart(2,'0'),gender:i%2?'여자':'남자',group_id:'g3',group_name:'G3'});
-   const seats=[['left',1,1],['left',1,2],['left',2,1],['center',1,1],['right',1,1],...Array.from({length:20},(_,i)=>['left',i+3,1])].map(([kind,source_row,source_col],i)=>({seat_id:'s'+i,kind,source_row,source_col,source_col_span:1,label:'S'+i}));
+   const seats=[['left',1,1],['left',1,2],['left',2,1],['center',1,1],['right',1,1],['sound',17,1],['mic',19,2],['attendant',21,3],['eldersOther',25,1],['eldersOther',26,2],...Array.from({length:20},(_,i)=>['left',i+3,1])].map(([kind,source_row,source_col],i)=>({seat_id:'s'+i,kind,source_row,source_col,source_col_span:1,label:'S'+i}));
    const schema='atasst-private-source-v1',payload_json=JSON.stringify({schema,people,seats,vehicles:[],appointments:[],meeting_dates:[]});
    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload_json))),b=>b.toString(16).padStart(2,'0')).join('');
    const ops=AtRealSource103.create({make,button,refresh:()=>{},authorized:()=>true,read:async()=>({schema,payload_json,sha256}),vibrate:step=>navigator.vibrate(step>0?[40]:[40,60,40])});
@@ -61,31 +61,34 @@ try{
   });
   for(const width of [320,390,430]){
    await page.setViewportSize({width,height:780});
-   const geo=await page.locator('.real-mode2-person').first().evaluate(row=>{const n=row.querySelector('.real-mode2-name').getBoundingClientRect(),r=[...row.querySelectorAll('.trial-radios label')].map(x=>x.getBoundingClientRect());return {same:Math.abs(n.top-r[0].top)<2&&Math.abs(r[0].top-r[1].top)<2,ordered:n.right<=r[0].left+1&&r[0].right<=r[1].left+1};});
+   const geo=await page.locator('.real-mode2-person').first().evaluate(row=>{const n=row.querySelector('.real-mode2-name').getBoundingClientRect(),r=[...row.querySelectorAll('.real-attendance-button')].map(x=>x.getBoundingClientRect());return {same:Math.abs(n.top-r[0].top)<2&&Math.abs(r[0].top-r[1].top)<2,ordered:n.right<=r[0].left+1&&r[0].right<=r[1].left+1};});
    assert(geo.same&&geo.ordered);pass('mode2 one-line controls '+width+'px');
   }
   const groupInfo=await page.locator('.real-mode2-group').evaluateAll(groups=>groups.map(g=>({id:g.dataset.groupId,counts:[...g.querySelectorAll('.real-mode2-col')].map(c=>[c.dataset.gender,c.querySelectorAll('.real-mode2-person').length])})));
   assert.deepEqual(groupInfo,[{id:'g1',counts:[['남자',2],['여자',3]]},{id:'g2',counts:[['남자',1],['여자',1]]},{id:'g3',counts:[['남자',23],['여자',22]]}]);pass('mode2 group-first paired gender columns');
   const alignment=await page.locator('.real-mode2-group').evaluateAll(groups=>groups.map(g=>({top:g.getBoundingClientRect().top,bottom:g.getBoundingClientRect().bottom,starts:[...g.querySelectorAll('.real-mode2-col .real-mode2-person:first-of-type')].map(e=>e.getBoundingClientRect().top)})));
   assert.equal(alignment.length,3);for(let i=0;i<alignment.length;i++){const g=alignment[i];assert.equal(g.starts.length,2);assert(Math.abs(g.starts[0]-g.starts[1])<1);if(i>0)assert(g.top>=alignment[i-1].bottom);}pass('mode2 next group begins after both columns finish');
+  assert.equal(await page.locator('.real-mode2-col h3').count(),0);assert.equal(await page.locator('.real-mode2-person input[type=radio]').count(),0);assert.equal(await page.locator('.real-attendance-button').first().evaluate(e=>e.getBoundingClientRect().height),35);pass('mode2 compact ordinary buttons and hidden gender headings');
   assert.equal(await page.locator('.real-group-jump button').count(),3);await expectPulse(page,()=>page.locator('.real-group-jump button').filter({hasText:'G2'}).tap(),[[25]],'mode2 group jump haptic');
   await page.setViewportSize({width:390,height:780});
   const row=page.locator('.real-mode2-person').filter({has:page.locator('.real-mode2-name').filter({hasText:/^가나다$/})});
-  const face=row.locator('label').filter({hasText:'대면'}),zoom=row.locator('label').filter({hasText:'줌'}),name=row.locator('.real-mode2-name');
+  const face=row.locator('.real-attendance-button').filter({hasText:'대면'}),zoom=row.locator('.real-attendance-button').filter({hasText:'줌'}),name=row.locator('.real-mode2-name');
   await expectPulse(page,()=>face.tap(),[[50]],'haptic mode2 initial in-person');
   await expectPulse(page,()=>zoom.tap(),[[150,80,150]],'haptic mode2 changed status warning');
   await expectPulse(page,()=>name.tap(),[[150,80,150]],'haptic mode2 existing status to absent warning');
   assert.equal(await name.evaluate(b=>getComputedStyle(b).textDecorationLine),'line-through');
   await expectPulse(page,()=>name.tap(),[[150,80,150]],'haptic mode2 absent removal warning');
   await expectPulse(page,()=>name.tap(),[[130]],'haptic mode2 initial absent');
-  await expectPulse(page,()=>page.locator('.real-mode2-person').filter({has:page.locator('.real-mode2-name').filter({hasText:/^라마바$/})}).locator('label').filter({hasText:'줌'}).tap(),[[45,65,45]],'haptic mode2 initial zoom');
+  await expectPulse(page,()=>page.locator('.real-mode2-person').filter({has:page.locator('.real-mode2-name').filter({hasText:/^라마바$/})}).locator('.real-attendance-button').filter({hasText:'줌'}).tap(),[[45,65,45]],'haptic mode2 initial zoom');
   page.once('dialog',d=>d.dismiss());
   await expectPulse(page,()=>page.getByRole('button',{name:'카운팅 완료하기',exact:true}).tap(),[[150,80,150]],'haptic mode2 incomplete completion cancel');
   assert.equal(await page.locator('.real-mode2-person[data-status="UNSELECTED"]').count(),50);
   page.once('dialog',d=>d.accept());
   await expectPulse(page,()=>page.getByRole('button',{name:'카운팅 완료하기',exact:true}).tap(),[[150,80,150],[50]],'haptic mode2 incomplete completion consent');
   assert.equal(await page.locator('.real-mode2-person[data-status="UNSELECTED"]').count(),0);
+  const colors=await page.locator('.real-mode2-col').evaluateAll(es=>es.slice(0,2).map(e=>getComputedStyle(e.querySelector('.real-mode2-name.is-absent')).backgroundColor));assert.notEqual(colors[0],colors[1]);pass('mode2 different male and female absence colors');
   await page.evaluate(()=>atTestRender(3));
+  const other=await page.locator('.real-other-row .real-seat').evaluateAll(es=>es.map(e=>e.getBoundingClientRect().top));assert.equal(other.length,5);assert(other.every(y=>Math.abs(y-other[0])<1));pass('mode3 special zone seats share same display row');
   const first=page.locator('[data-seat-id="s0"]'),second=page.locator('[data-seat-id="s1"]');
   const initial=await first.boundingBox();await expectPulse(page,()=>first.tap(),[[25]],'haptic mode3 empty seat selection');
   assert.equal(await page.locator('.real-inline-picker').count(),1);assert.equal(await page.locator('dialog.real-picker').count(),0);
@@ -108,10 +111,10 @@ try{
   const preserved=await page.evaluate(()=>{
    const hall=document.querySelector('.real-hall'),pick=document.querySelector('.real-inline-picker');
    hall.scrollTop=90;pick.scrollTop=90;const before=[hall.scrollTop,pick.scrollTop];
-   const state=atTestOps.captureDraft(3);state.values.set('p1','ZOOM');atTestOps.restoreDraft(3,state);
+   const state=atTestOps.captureDraft(3);state.values.set('p1','ZOOM');state.values.set('p3','ABSENT');atTestOps.restoreDraft(3,state);
    return {same:hall===document.querySelector('.real-hall')&&pick===document.querySelector('.real-inline-picker'),before,after:[hall.scrollTop,pick.scrollTop],zoom:atTestOps.captureDraft(3).values.get('p1')};
   });
-  assert(preserved.same&&preserved.zoom==='ZOOM');assert.deepEqual(preserved.after,preserved.before);pass('mode3 realtime update preserves picker and scroll');
+  assert(preserved.same&&preserved.zoom==='ZOOM');assert.deepEqual(preserved.after,preserved.before);pass('mode3 realtime update preserves picker and scroll');assert((await page.locator('.real-mode3-status-list[data-status="ZOOM"]').innerText()).includes('라마바'));assert((await page.locator('.real-mode3-status-list[data-status="ABSENT"]').innerText()).includes('파하가'));pass('mode3 bottom status names update');
   await page.evaluate(()=>{atTestRender(2);atTestRender(3);});
   assert.equal(await page.locator('.real-inline-picker').count(),1);assert.equal(await first.innerText(),'가나다');pass('mode3 mode roundtrip preserves picker and assignments');
   const scrollPanels=await page.locator('.real-hall,.real-inline-picker').evaluateAll(es=>es.map(e=>({height:e.clientHeight,scroll:e.scrollHeight,overflow:getComputedStyle(e).overflowY,overscroll:getComputedStyle(e).overscrollBehaviorY})));
