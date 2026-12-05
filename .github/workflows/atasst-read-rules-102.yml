@@ -1,0 +1,42 @@
+name: AtAsst isolated read-only Rules candidate
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'verification/release-read-102/**'
+      - '.github/workflows/atasst-read-rules-102.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: verification/release-read-102
+    env:
+      CI: 'true'
+      ATASST_RELEASE_READ_CONFIRM: demo-atasst-release-read-102
+      FIREBASE_CLI_DISABLE_USAGE_REPORTING: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Generate candidate lock and install
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+      - name: Verify isolated emulator rules
+        run: npm run test:emulator
+      - name: Preserve dependency lock for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-dependency-lock-102
+          path: verification/release-read-102/package-lock.json
+          if-no-files-found: ignore
