@@ -73,10 +73,10 @@
     const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");svg.setAttribute("fill","none");svg.setAttribute("stroke","currentColor");svg.setAttribute("stroke-width","2");svg.setAttribute("stroke-linecap","round");svg.setAttribute("stroke-linejoin","round");svg.classList.add("real-attendance-icon");
     const shape=(tag,attrs)=>{const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);svg.append(e);};
     if(status==="IN_PERSON"){shape("circle",{cx:12,cy:7,r:3});shape("path",{d:"M5 21v-2a7 7 0 0 1 14 0v2"});}
-    else{shape("rect",{x:2,y:5,width:14,height:14,rx:3});shape("path",{d:"m16 10 6-4v12l-6-4"});}
+    else{svg.dataset.symbol="video-meeting";shape("rect",{x:2,y:2.5,width:20,height:15,rx:2});shape("circle",{cx:12,cy:7.5,r:2.2});shape("path",{d:"M7.5 14.5v-.5a4.5 4.5 0 0 1 9 0v.5M12 17.5v4M7.5 21.5h9"});}
     return svg;
    }
-   function syncRow(p,row,name,inputs){const current=mode2.get(p.person_id);row.dataset.status=current||"UNSELECTED";name.classList.toggle("is-absent",current==="ABSENT");name.setAttribute("aria-pressed",String(current==="ABSENT"));name.setAttribute("aria-label",p.display_name+(current==="ABSENT"?" · 미참석, 터치하여 해제":" · 미참석 지정"));for(const i of inputs){const selected=i.dataset.status===current;i.setAttribute("aria-pressed",String(selected));i.replaceChildren(selected?attendanceIcon(i.dataset.status):document.createTextNode(i.dataset.status==="IN_PERSON"?"대면":"줌"));}}
+   function syncRow(p,row,name,inputs){const current=mode2.get(p.person_id);row.dataset.status=current||"UNSELECTED";name.classList.toggle("is-absent",current==="ABSENT");name.setAttribute("aria-pressed",String(current==="ABSENT"));name.setAttribute("aria-label",p.display_name+(current==="ABSENT"?" · 미참석, 터치하여 해제":" · 미참석 지정"));for(const i of inputs){const selected=i.dataset.status===current;i.setAttribute("aria-pressed",String(selected));const cap=make("span",undefined,"real-switch-cap");cap.append(selected?attendanceIcon(i.dataset.status):document.createTextNode(i.dataset.status==="IN_PERSON"?"대면":"줌"));i.replaceChildren(cap);}}
    function changed(p,row,name,inputs){mode2Done=false;syncRow(p,row,name,inputs);totals();if(mode2Pending&&mode2.has(p.person_id))names();onInput();}
    function names(){
     list.replaceChildren();jump.replaceChildren();const groups=new Map();
