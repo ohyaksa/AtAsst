@@ -1,0 +1,28 @@
+name: AtAsst isolated browser UI 102
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'index.html'
+      - 'integrated-demo-099.html'
+      - 'mode1-ui-100.*'
+      - 'theme-102.css'
+      - 'verification/browser-102/**'
+      - '.github/workflows/atasst-browser-102.yml'
+permissions:
+  contents: read
+jobs:
+  browser-ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned browser test runner
+        run: |
+          npm install --prefix "$RUNNER_TEMP/atasst-browser-102" playwright@1.51.1 --no-audit --no-fund
+          "$RUNNER_TEMP/atasst-browser-102/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Test exact checked-out UI without network access to Firebase
+        run: node verification/browser-102/browser.test.mjs
