@@ -1,9 +1,10 @@
-<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>AtAsst · 실제 인증 통합 089</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f2f6f4;color:#182522;font:16px system-ui,sans-serif}main{max-width:850px;margin:auto;padding:14px}header,section{background:white;border:1px solid #dce6e0;border-radius:14px;padding:14px;margin:10px 0}h1{font-size:23px;margin:0}h2{font-size:19px}button,input{font:inherit}button{border:1px solid #145344;border-radius:8px;background:white;color:#145344;padding:10px;min-height:44px;cursor:pointer}button[aria-pressed=true],#login{background:#145344;color:white}button:disabled{opacity:.4;cursor:default}nav,.modes,.auth-buttons,.links{display:flex;flex-wrap:wrap;gap:7px}nav button{flex:1;white-space:nowrap;font-size:14px}.auth-buttons button{flex:1}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 system-ui;background:#edf4ef;padding:10px;border-radius:8px}.counts{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}.counter{grid-column:span 2;border:1px solid #dce6e0;border-radius:10px;padding:8px;text-align:center}.counter:nth-child(1){grid-row:1;grid-column:3/span 2}.counter:nth-child(2){grid-row:2;grid-column:1/span 2}.counter:nth-child(3){grid-row:2;grid-column:3/span 2}.counter:nth-child(4){grid-row:2;grid-column:5/span 2}.counter:nth-child(5){grid-row:3;grid-column:1/span 3}.counter:nth-child(6){grid-row:3;grid-column:4/span 3}.counter label{display:block;font-size:13px;font-weight:700}.counter input{display:block;width:100%;margin:9px 0;text-align:center;font-size:24px;padding:7px 0;border:1px solid #c4d5ca;border-radius:8px}.steps{display:flex;gap:8px}.steps button{flex:1;font-size:23px;padding:4px;min-width:0}.steps button:first-child{color:#9b3535;border-color:#dcbcbc}.total{font-weight:750;text-align:center}.hint,footer{font-size:12px;color:#586862;line-height:1.6}.warning{font-size:13px;background:#fff4df;padding:9px;border-radius:8px;line-height:1.5}.links a{color:#145344;font-size:14px;padding:7px 0}#session{font-weight:700;color:#145344}.admin-test{margin-top:12px;padding:10px;border:1px solid #dce6e0;border-radius:9px}.admin-test summary{font-size:14px;font-weight:700;color:#145344;cursor:pointer}.admin-test label{display:block;margin:10px 0;font-size:13px}.admin-test input{display:block;width:100%;padding:10px;border:1px solid #c4d5ca;border-radius:8px;margin-top:4px}.admin-test button{width:100%}.admin-test pre{margin-bottom:0}</style></head><body><main><header><h1>Attendant Assistant</h1><p class="hint">AtAsst v0.3 DEV.10 · 실제 인증 통합 089</p><p id="session">비로그인 · 로컬 집계</p><div class="auth-buttons"><button id="login" disabled>Google 로그인</button><button id="logout" disabled>로그아웃</button></div><pre id="status" role="status" aria-live="polite">Firebase 초기화 중 · 보호 기능 차단</pre><p class="warning">등록된 MASTER_ADMIN Google 계정만 사용하세요. 다른 계정은 인증 사용자로 생성될 수 있습니다. 실제 업무 저장은 아직 잠겨 있습니다.</p><details class="admin-test" id="admin-test"><summary>ADMIN 성명 로그인 시험 (가상 계정 전용)</summary><p class="hint">앞서 등록한 가상관리자 계정만 시험합니다. 인증 후 데이터 조회 차단을 확인하고 자동 로그아웃합니다. 비밀번호 변경·권한 활성화·업무 저장은 하지 않습니다.</p><label>성명<input id="admin-name" value="가상관리자" autocomplete="off" maxlength="80" disabled></label><label>현재 비밀번호<input id="admin-password" type="password" autocomplete="current-password" maxlength="128" disabled></label><button id="admin-login" type="button" disabled>ADMIN 인증 및 접근 차단 시험</button><pre id="admin-status" role="status" aria-live="polite">Firebase 초기화 대기</pre></details></header><nav id="nav" aria-label="주 메뉴"></nav><section id="panel"></section><footer><div class="links"><a href="./demo.html">기존 5개 메뉴 가상 데이터 시험판</a><a href="./auth-check.html">독립 인증 진단</a></div>실제 로그인과 가상 역할은 별개입니다. 새로고침 시 인증 세션과 로컬 숫자 초기화 · Spark 무료 운영 후보</footer></main><script type="module">
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>AtAsst · 실제 인증 통합 090</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6f4;color:#182522;font:16px system-ui,sans-serif}main{max-width:850px;margin:auto;padding:14px}header,section{background:white;border:1px solid #dce6e0;border-radius:14px;padding:14px;margin:10px 0}h1{font-size:23px;margin:0}h2{font-size:19px}button,input{font:inherit}button{border:1px solid #145344;border-radius:8px;background:white;color:#145344;padding:10px;min-height:44px;cursor:pointer}button[aria-pressed=true],#login{background:#145344;color:white}button:disabled{opacity:.4;cursor:default}nav,.modes,.auth-buttons,.links{display:flex;flex-wrap:wrap;gap:7px}nav button{flex:1;white-space:nowrap;font-size:14px}.auth-buttons button{flex:1}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 system-ui;background:#edf4ef;padding:10px;border-radius:8px}.counts{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}.counter{grid-column:span 2;border:1px solid #dce6e0;border-radius:10px;padding:8px;text-align:center}.counter:nth-child(1){grid-row:1;grid-column:3/span 2}.counter:nth-child(2){grid-row:2;grid-column:1/span 2}.counter:nth-child(3){grid-row:2;grid-column:3/span 2}.counter:nth-child(4){grid-row:2;grid-column:5/span 2}.counter:nth-child(5){grid-row:3;grid-column:1/span 3}.counter:nth-child(6){grid-row:3;grid-column:4/span 3}.counter label{display:block;font-size:13px;font-weight:700}.counter input{display:block;width:100%;margin:9px 0;text-align:center;font-size:24px;padding:7px 0;border:1px solid #c4d5ca;border-radius:8px}.steps{display:flex;gap:8px}.steps button{flex:1;font-size:23px;padding:4px;min-width:0}.steps button:first-child{color:#9b3535;border-color:#dcbcbc}.total{font-weight:750;text-align:center}.hint,footer{font-size:12px;color:#586862;line-height:1.6}.warning{font-size:13px;background:#fff4df;padding:9px;border-radius:8px;line-height:1.5}.links a{color:#145344;font-size:14px;padding:7px 0}#session{font-weight:700;color:#145344}.admin-test{margin-top:12px;padding:10px;border:1px solid #dce6e0;border-radius:9px}.admin-test summary{font-size:14px;font-weight:700;color:#145344;cursor:pointer}.admin-test label{display:block;margin:10px 0;font-size:13px}.admin-test input{display:block;width:100%;padding:10px;border:1px solid #c4d5ca;border-radius:8px;margin-top:4px}.admin-test button{width:100%}.admin-test pre{margin-bottom:0}</style></head><body><main><header><h1>Attendant Assistant</h1><p class="hint">AtAsst v0.3 DEV.10 · 실제 인증 통합 090</p><p id="session">비로그인 · 로컬 집계</p><div class="auth-buttons"><button id="login" disabled>Google 로그인</button><button id="logout" disabled>로그아웃</button></div><pre id="status" role="status" aria-live="polite">Firebase 초기화 중 · 보호 기능 차단</pre><p class="warning">등록된 MASTER_ADMIN Google 계정만 사용하세요. 다른 계정은 인증 사용자로 생성될 수 있습니다. 실제 업무 저장은 아직 잠겨 있습니다.</p><details class="admin-test" id="admin-test"><summary>ADMIN 성명 로그인 시험 (가상 계정 전용)</summary><p class="hint">앞서 등록한 가상관리자 계정만 시험합니다. 기본 인증 시험은 비밀번호를 변경하지 않습니다. 아래 별도 변경 시험은 가상 계정의 비밀번호를 실제로 변경하며, 권한 활성화와 업무 저장은 하지 않습니다.</p><label>성명<input id="admin-name" value="가상관리자" autocomplete="off" maxlength="80" disabled></label><label>현재 비밀번호<input id="admin-password" type="password" autocomplete="current-password" maxlength="128" disabled></label><button id="admin-login" type="button" disabled>ADMIN 인증 및 접근 차단 시험</button><pre id="admin-status" role="status" aria-live="polite">Firebase 초기화 대기</pre><details id="password-test"><summary>비밀번호 변경 시험 (선택)</summary><p class="hint">위 현재 비밀번호와 아래 새 비밀번호를 입력하세요. 변경된 비밀번호는 직접 보관하세요. 변경 후 오류가 나면 반복 실행하지 마세요.</p><label>새 비밀번호 (12자 이상)<input id="admin-new" type="password" autocomplete="new-password" maxlength="128" disabled></label><label>새 비밀번호 확인<input id="admin-confirm" type="password" autocomplete="new-password" maxlength="128" disabled></label><button id="admin-change" type="button" disabled>가상 계정 비밀번호 변경 및 검증</button><pre id="password-status" role="status" aria-live="polite">시험 대기</pre></details></details></header><nav id="nav" aria-label="주 메뉴"></nav><section id="panel"></section><footer><div class="links"><a href="./demo.html">기존 5개 메뉴 가상 데이터 시험판</a><a href="./auth-check.html">독립 인증 진단</a></div>실제 로그인과 가상 역할은 별개입니다. 새로고침 시 인증 세션과 로컬 숫자 초기화 · Spark 무료 운영 후보</footer></main><script type="module">
 const login = document.getElementById("login");
 const logout = document.getElementById("logout");
 const status = document.getElementById("status");
 const adminName=document.getElementById("admin-name"), adminPassword=document.getElementById("admin-password"), adminLogin=document.getElementById("admin-login"), adminStatus=document.getElementById("admin-status"), adminDetails=document.getElementById("admin-test");
+const adminNew=document.getElementById("admin-new"),adminConfirm=document.getElementById("admin-confirm"),adminChange=document.getElementById("admin-change"),passwordStatus=document.getElementById("password-status");
 const TEST_NAME="가상관리자",TEST_UID="kygwqhI23Pa3x50NoWWwMsXbJtR2",TEST_PERSON="person-test-admin-001";
 const adminShow=text=>{adminStatus.textContent=text;};
 async function candidateAlias(name) {
@@ -55,6 +56,55 @@ function validConfig(c) {
 function approved(user,token,data) {
  return !!user && token?.signInProvider === "google.com" && data?.role === "MASTER_ADMIN" && data?.account_status === "ACTIVE" && typeof data.person_id === "string" && data.person_id.length>0 && !data.person_id.includes("/");
 }
+async function runPasswordTest({auth,authSdk,db,dbSdk,name,oldPassword,newPassword,emit=()=>{}}){
+ const report=[];let stage="성명 변환",change="NOT_STARTED",passed=false;
+ const add=t=>{report.push(t);emit(report.join("\n"));};
+ const fail=m=>{throw Error(m);};
+ async function exactLogin(alias,password){
+  const cred=await authSdk.signInWithEmailAndPassword(auth,alias,password);
+  const user=cred.user;
+  const token=await authSdk.getIdTokenResult(user,true);
+  if(user.uid!==TEST_UID||auth.currentUser?.uid!==TEST_UID||token.signInProvider!=="password")fail("시험 계정 불일치");
+  return user;
+ }
+ async function denied(path){
+  try{await dbSdk.getDocFromServer(dbSdk.doc(db,...path));}
+  catch(e){if(e?.code==="permission-denied")return;throw e;}
+  fail("예상하지 않은 조회 허용");
+ }
+ try{
+  if(auth.currentUser)fail("기존 로그인 존재");
+  if(!oldPassword||newPassword.length<12||newPassword.length>128||oldPassword===newPassword)fail("비밀번호 조건 불일치");
+  const alias=await candidateAlias(name);
+  if(alias!=="afcc0615f34aa7b35e01674a657e97dbcd502c6e2edb52a22@example.invalid")fail("식별자 불일치");
+  add("성명 변환: PASS");
+  stage="현재 비밀번호 로그인";const user=await exactLogin(alias,oldPassword);add(stage+": PASS");
+  stage="변경 전 접근 차단";await denied(["userAccounts",TEST_UID]);await denied(["people",TEST_PERSON]);add(stage+": PASS");
+  stage="비밀번호 변경";if(auth.currentUser?.uid!==TEST_UID)fail("시험 계정 불일치");
+  change="REQUESTED";await authSdk.updatePassword(user,newPassword);change="ACKNOWLEDGED";add(stage+": PASS");
+  stage="변경 후 로그아웃";await authSdk.signOut(auth);
+  stage="새 비밀번호 재로그인";await exactLogin(alias,newPassword);add(stage+": PASS");
+  stage="변경 후 접근 차단";await denied(["userAccounts",TEST_UID]);await denied(["people",TEST_PERSON]);add(stage+": PASS");
+  stage="기존 비밀번호 거부";await authSdk.signOut(auth);
+  let rejected=false;
+  try{await authSdk.signInWithEmailAndPassword(auth,alias,oldPassword);}
+  catch(e){if(["auth/invalid-credential","auth/wrong-password","auth/invalid-login-credentials"].includes(e?.code))rejected=true;else throw e;}
+  if(!rejected)fail("기존 비밀번호로 인증 성공");
+  add(stage+": PASS");passed=true;
+ }catch(e){
+  const safe=["기존 로그인 존재","비밀번호 조건 불일치","식별자 불일치","시험 계정 불일치","예상하지 않은 조회 허용","기존 비밀번호로 인증 성공"];
+  add(stage+" 실패: "+(safe.includes(e?.message)?e.message:errorCode(e)));
+ }finally{
+  oldPassword="";newPassword="";
+  try{await authSdk.signOut(auth);add("자동 로그아웃: PASS");}
+  catch{passed=false;add("자동 로그아웃 실패: 페이지를 닫으세요.");}
+  add(passed?"전체 비밀번호 변경 시험: PASS":"전체 비밀번호 변경 시험: 미통과");
+  add(change==="ACKNOWLEDGED"?"비밀번호 변경 응답 확인 · 새 비밀번호 보관":change==="REQUESTED"?"변경 결과 불명확 · 재실행 전 확인":"비밀번호 변경 요청하지 않음");
+  add("업무 권한 부여 없음 · Firestore 쓰기 없음");
+  add("관리자 독립 변경시각 조회: 별도 검증 필요");
+ }
+ return {passed,change,report};
+}
 let initStage = "설정 JSON 조회";
 let configSource = "JSON";
 function loadScript(url) {
@@ -103,8 +153,8 @@ try {
  authSdk.onAuthStateChanged(auth,user=>{if(verified&&(!user||user.uid!==approvedUid)){approvedUid=null;setVerified(false);show("인증 상태 변경 · 보호 기능 차단");}controls();});
  function controls() {
   login.disabled=busy||!!auth.currentUser;logout.disabled=busy||!auth.currentUser;
-  const blocked=busy||!!auth.currentUser;adminName.disabled=blocked;adminPassword.disabled=blocked;adminLogin.disabled=blocked;
-  if(verified){adminDetails.open=false;adminPassword.value="";adminShow("MASTER_ADMIN 로그인 중 · ADMIN 시험 잠금");}
+  const blocked=busy||!!auth.currentUser;adminName.disabled=blocked;adminPassword.disabled=blocked;adminLogin.disabled=blocked;adminNew.disabled=blocked;adminConfirm.disabled=blocked;adminChange.disabled=blocked;
+  if(verified){adminDetails.open=false;adminPassword.value="";adminNew.value="";adminConfirm.value="";adminShow("MASTER_ADMIN 로그인 중 · ADMIN 시험 잠금");}
  }
  adminShow("가상 ADMIN 인증 시험 준비 완료");
  show("Firebase 설정 확인 완료\n설정 경로: "+configSource+"\nGoogle 로그인 대기");
@@ -163,6 +213,16 @@ try {
    report.push(passed?"전체 ADMIN 인증 시험: PASS":"전체 ADMIN 인증 시험: 미통과","업무 권한 부여 없음 · DB 쓰기 없음 · 비밀번호 변경 없음");
    adminShow(report.join("\n"));busy=false;controls();
   }
+ });
+ adminChange.addEventListener("click",async()=>{
+  if(busy||auth.currentUser||verified)return;
+  let old=adminPassword.value,next=adminNew.value,again=adminConfirm.value;
+  if(!old||next!==again||next.length<12||next.length>128||next===old){passwordStatus.textContent="현재 비밀번호 및 서로 일치하는 신규 12자 이상 비밀번호를 입력하세요. 기존과 달라야 합니다.";return;}
+  if(!confirm("가상관리자의 실제 Firebase 비밀번호를 변경하고 이전 비밀번호를 시험합니다. 계속할까요?"))return;
+  adminPassword.value="";adminNew.value="";adminConfirm.value="";again="";
+  busy=true;controls();passwordStatus.textContent="비밀번호 변경 시험 중...";
+  try{await runPasswordTest({auth,authSdk,db,dbSdk,name:adminName.value,oldPassword:old,newPassword:next,emit:t=>{passwordStatus.textContent=t;}});}
+  finally{old="";next="";approvedUid=null;setVerified(false);busy=false;controls();}
  });
  logout.addEventListener("click",async()=>{
   if(busy)return;busy=true;approvedUid=null;setVerified(false);controls();
