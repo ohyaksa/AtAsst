@@ -125,7 +125,7 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
 export function planChanges(baseline,current,binding){
  const n=baseline.mode;check(n===current.mode&&modes.includes(n),'MODE_MISMATCH');
  const changes=[];
- if(n!==3){check(arr(current.counts,n===1?6:2),'INVALID_COUNTS');if(JSON.stringify(baseline.counts)!==JSON.stringify(current.counts)||n===1&&baseline.countRevision===0)changes.push({expectedRevision:baseline.countRevision,counts:[...current.counts]});}
+ if(n!==3){check(arr(current.counts,n===1?6:2),'INVALID_COUNTS');if(JSON.stringify(baseline.counts)!==JSON.stringify(current.counts)||baseline.countRevision===0)changes.push({expectedRevision:baseline.countRevision,counts:[...current.counts]});}
  if(n!==1){
   check(current.values instanceof Map,'INVALID_UI_VALUES');
   const occupied=new Set();

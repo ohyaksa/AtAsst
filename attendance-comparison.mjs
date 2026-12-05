@@ -21,7 +21,7 @@ export function summarizeMode(n,record,source){
  // Mode 2 stores anonymous guest totals only; Mode 3 has no approved guest input contract.
  const guest=n===2?(assert(record.counts?.length===2&&record.counts.every(count),'INVALID_GUEST_COUNTS'),{inPerson:record.counts[0],zoom:record.counts[1]}):null;
  const combined=guest?{inPerson:inPerson+guest.inPerson,zoom:zoom+guest.zoom}:null;
- return {mode:n,ready:missing===0,regular,guest,people,missing,zones:n===3?z:null,inPerson:combined?.inPerson??null,zoom:combined?.zoom??null,total:combined?combined.inPerson+combined.zoom:null};
+ return {mode:n,ready:missing===0&&(n===3||record.countRevision>0),regular,guest,people,missing,zones:n===3?z:null,inPerson:combined?.inPerson??null,zoom:combined?.zoom??null,total:combined?combined.inPerson+combined.zoom:null};
 }
 export function compareSavedModes(selected,records,source){
  assert(Array.isArray(selected)&&selected.length>0&&selected.length<=3&&new Set(selected).size===selected.length&&selected.every(n=>[1,2,3].includes(n)),'INVALID_SELECTED_MODES');

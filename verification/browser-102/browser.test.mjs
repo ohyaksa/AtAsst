@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const {chromium}=await import(pathToFileURL(join(process.env.RUNNER_TEMP,'atasst-browser-102/node_modules/playwright/index.mjs')).href);
-const allowed=new Set(['index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','atasst-haptic.js','atasst-settings.js','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-mode-store.mjs']);
+const allowed=new Set(['index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','atasst-haptic.js','atasst-settings.js','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-mode-store.mjs','attendance-comparison.mjs']);
 const server=createServer(async(req,res)=>{const p=new URL(req.url,'http://localhost').pathname.slice(1)||'index.html';if(!allowed.has(p)){res.writeHead(404);res.end();return;}try{const file=await readFile(p);res.writeHead(200,{'Content-Type':p.endsWith('.css')?'text/css':/\.m?js$/.test(p)?'application/javascript':'text/html; charset=utf-8'});res.end(file);}catch{res.writeHead(500);res.end();}});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin='http://127.0.0.1:'+server.address().port;
@@ -54,7 +54,7 @@ try{
    const people=['남자','여자','남자','여자','여자','남자','여자'].map((gender,i)=>({person_id:'p'+i,display_name:['가나다','라마바','사아자차카타','파하가','나다라','마바사','아자차'][i],gender,group_id:i<5?'g1':'g2',group_name:i<5?'G1':'G2'}));
    for(let i=0;i<45;i++)people.push({person_id:'extra'+i,display_name:'테스트'+String(i).padStart(2,'0'),gender:i%2?'여자':'남자',group_id:'g3',group_name:'G3'});
    const seats=[['left',1,1],['left',1,2],['left',2,1],['center',1,1],['right',1,1],['sound',17,1],['mic',19,2],['attendant',21,3],['eldersOther',25,1],['eldersOther',26,2],...Array.from({length:20},(_,i)=>['left',i+3,1])].map(([kind,source_row,source_col],i)=>({seat_id:'s'+i,kind,source_row,source_col,source_col_span:1,label:'S'+i}));
-   const schema='atasst-private-source-v1',payload_json=JSON.stringify({schema,people,seats,vehicles:[],appointments:[],meeting_dates:[]});
+   const schema='atasst-private-source-v1',payload_json=JSON.stringify({schema,people,seats,vehicles:[{person_id:'p0',plate_last4:'1234',manufacturer:'시험',model:'차량'}],appointments:[{person_id:'p0',date:'2026-12-06',meeting_type:'주말',assignment_text:'시험 임명'}],meeting_dates:[{date:'2026-12-06',meeting_type:'주말'}]});
    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload_json))),b=>b.toString(16).padStart(2,'0')).join('');
    const ops=AtRealSource103.create({make,button,refresh:()=>{},authorized:()=>true,read:async()=>({schema,payload_json,sha256}),vibrate:step=>navigator.vibrate(step>0?[40]:[40,60,40])});
    await ops.load();globalThis.atTestOps=ops;globalThis.atTestRender=n=>{ops.rememberView();panel.replaceChildren();ops.renderMode(panel,n);};globalThis.atTestRender(2);
@@ -131,6 +131,10 @@ try{
    const el=page.locator(selector);await el.evaluate(e=>e.scrollTop=0);const r=await el.boundingBox();await page.mouse.move(r.x+r.width/2,r.y+r.height/2);await page.mouse.wheel(0,180);await page.waitForFunction(sel=>document.querySelector(sel).scrollTop>0,selector);await el.evaluate(e=>e.scrollTop=0);pass('mode3 scroll gesture '+selector);
   }
   await page.locator('.real-inline-picker button').filter({hasText:'완료'}).click();assert.equal(await page.locator('.real-inline-picker').count(),0);assert.equal(await first.innerText(),'가나다');pass('mode3 close preserves assignments');
+  await page.evaluate(()=>{const panel=document.querySelector('#panel');panel.replaceChildren();atTestOps.renderPage(panel,'appointments');});
+  await page.getByLabel('임명 조회 월').fill('2026-12');await page.getByLabel('임명 검색').fill('시험 임명');assert.equal(await page.getByText('가나다 — 시험 임명',{exact:true}).count(),1);pass('appointment month and assignment search');
+  await page.evaluate(()=>{const panel=document.querySelector('#panel');panel.replaceChildren();atTestOps.renderPage(panel,'vehicles');});
+  await page.getByLabel('차량번호 끝 4자리').fill('1234');await page.getByLabel('차량 안내 메시지').fill('시험 안내 문장');assert.equal(await page.getByRole('button',{name:'안내 메시지 복사'}).count(),1);assert.equal(await page.getByLabel('차량 안내 메시지').inputValue(),'시험 안내 문장');pass('vehicle editable guidance copy-only');
   // Actual latest roster/seat component + runtime, isolated fake network store; Emulator separately exercises real SDK and Rules.
   const integration=await page.evaluate(async()=>{
    const {createAttendanceRuntime}=await import('/attendance-runtime.mjs');
@@ -156,7 +160,7 @@ try{
    menu=AtSettings.create({make,button,authorized:()=>true,refresh,intake,readState:async()=>({revision:2,data}),checkRole:async()=> 'MASTER_ADMIN · ACTIVE · PASS'});
    refresh();
   });
-  assert.equal(await page.locator('[data-settings-section]').count(),8);pass('settings eight section menu');
+  assert.equal(await page.locator('[data-settings-section]').count(),9);pass('settings nine section menu including appointments');
   await page.locator('[data-settings-section="people"]').tap();await page.getByText('서버 원본 확인',{exact:false}).first().waitFor();assert.equal(await page.locator('.at-import input[type=file]').count(),0);assert.equal(await page.locator('.at-import-scroll input').first().inputValue(),'p1');pass('settings scoped existing data edit');
   await page.getByRole('button',{name:'‹ 설정 목록'}).tap();await page.locator('[data-settings-section="excel"]').tap();await page.getByText('고급 · 최초 전체 자료 등록',{exact:true}).tap();await page.getByRole('button',{name:'신규 전체 자료 작성'}).tap();await page.getByText('신규 전체 작성은 차단됩니다.',{exact:false}).waitFor();assert.equal(await page.locator('.at-import-scroll input').first().inputValue(),'p1');pass('settings existing source cannot start blank full replacement');
   await page.getByRole('button',{name:'‹ 설정 목록'}).tap();await page.locator('[data-settings-section="versions"]').tap();await page.getByText('현재 버전: 2',{exact:true}).waitFor();pass('settings current version server read');
