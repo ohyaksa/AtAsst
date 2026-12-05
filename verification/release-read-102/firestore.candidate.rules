@@ -1,0 +1,18 @@
+// Candidate only. No production deployment.
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{db}/documents {
+  function safeId(v) { return v is string && v.size() > 0 && v.size() <= 120 && v.matches('^[A-Za-z0-9_-]+$'); }
+  function linked(a) { return safeId(a.person_id) && get(/databases/$(db)/documents/people/$(a.person_id)).data.user_account_uid == request.auth.uid && get(/databases/$(db)/documents/people/$(a.person_id)).data.is_active == true; }
+  function masterAccount(a) { return request.auth != null && request.auth.token.firebase.sign_in_provider == 'google.com' && a.role == 'MASTER_ADMIN' && a.account_status == 'ACTIVE' && linked(a); }
+  function adminAccount(a) { return request.auth != null && request.auth.token.firebase.sign_in_provider == 'password' && a.role == 'ADMIN' && a.account_status == 'ACTIVE' && a.must_change_password == false && a.auth_not_before is int && a.auth_not_before > 0 && request.auth.token.auth_time is int && request.auth.token.auth_time > a.auth_not_before && linked(a); }
+  function master() { return request.auth != null && masterAccount(get(/databases/$(db)/documents/userAccounts/$(request.auth.uid)).data); }
+  function dateId(d) { return d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+  match /userAccounts/{uid} { allow get: if request.auth != null && request.auth.uid == uid && (masterAccount(resource.data) || adminAccount(resource.data)); }
+  match /rosterPublication/{day} {
+   allow get: if master() && dateId(day);
+   match /versions/{v} { allow get: if master() && dateId(day) && v.matches('^[1-9][0-9]{0,15}$'); }
+  }
+  match /{document=**} { allow read,write: if false; }
+ }
+}
