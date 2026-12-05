@@ -125,3 +125,19 @@
 #panel .real-inline-picker .real-gender-col:nth-child(2) .real-name-list{grid-template-columns:repeat(3,minmax(0,1fr))}
 #panel .real-inline-picker .real-name-list{gap:2px}
 #panel .real-inline-picker .real-name-list .real-name{min-width:0;width:100%;min-height:28px;height:28px;padding:1px;font-size:clamp(10px,3.2vw,13px);line-height:1.05;word-break:break-all;overflow-wrap:anywhere}
+
+/* 120-7.008: group boundaries and independently scrollable mobile workspace. */
+#panel .real-mode2-groups{display:block;width:100%;min-width:0}
+#panel .real-mode2-groups>.real-mode2-group{display:block;box-sizing:border-box;width:100%;clear:both;min-inline-size:0;margin:8px 0 14px}
+#panel .real-mode2-group>.real-mode2-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+#panel .real-mode2-group .real-mode2-col>h3{height:28px;box-sizing:border-box;margin:2px 0 4px}
+#panel .real-mode3-workspace.has-picker{overflow:visible;overscroll-behavior:auto}
+#panel .real-mode3-workspace .real-hall{overflow:auto;overscroll-behavior:auto;touch-action:pan-x pan-y;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
+#panel .real-mode3-workspace .real-seat{touch-action:pan-x pan-y}
+#panel .real-inline-picker{display:block;overflow-x:hidden;overflow-y:auto;overscroll-behavior:auto;touch-action:pan-y;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
+#panel .real-inline-picker .real-picker-bar{position:sticky;top:0;z-index:4;background:#f5faf7}
+#panel .real-inline-picker .real-picker-tools{max-height:none;overflow:visible}
+#panel .real-inline-picker .real-gender-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:4px;overflow:visible;touch-action:pan-y;align-items:start}
+#panel .real-inline-picker .real-gender-col[data-gender="남자"] .real-name-list{grid-template-columns:repeat(2,minmax(0,1fr))}
+#panel .real-inline-picker .real-gender-col[data-gender="여자"] .real-name-list{grid-template-columns:repeat(3,minmax(0,1fr))}
+#panel .real-inline-picker .real-name-list .real-name{touch-action:pan-y;font-size:clamp(10px,3vw,13px);height:28px;min-height:28px}

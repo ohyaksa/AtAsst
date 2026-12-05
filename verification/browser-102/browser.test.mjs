@@ -43,7 +43,8 @@ try{
    const make=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
    const button=(text,fn)=>{const e=make('button',text);e.type='button';e.onclick=fn;return e;};
    const people=['남자','여자','남자','여자','여자','남자','여자'].map((gender,i)=>({person_id:'p'+i,display_name:['가나다','라마바','사아자차카타','파하가','나다라','마바사','아자차'][i],gender,group_id:i<5?'g1':'g2',group_name:i<5?'G1':'G2'}));
-   const seats=[['left',1,1],['left',1,2],['left',2,1],['center',1,1],['right',1,1]].map(([kind,source_row,source_col],i)=>({seat_id:'s'+i,kind,source_row,source_col,source_col_span:1,label:'S'+i}));
+   for(let i=0;i<45;i++)people.push({person_id:'extra'+i,display_name:'테스트'+String(i).padStart(2,'0'),gender:i%2?'여자':'남자',group_id:'g3',group_name:'G3'});
+   const seats=[['left',1,1],['left',1,2],['left',2,1],['center',1,1],['right',1,1],...Array.from({length:20},(_,i)=>['left',i+3,1])].map(([kind,source_row,source_col],i)=>({seat_id:'s'+i,kind,source_row,source_col,source_col_span:1,label:'S'+i}));
    const schema='atasst-private-source-v1',payload_json=JSON.stringify({schema,people,seats,vehicles:[],appointments:[],meeting_dates:[]});
    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload_json))),b=>b.toString(16).padStart(2,'0')).join('');
    const ops=AtRealSource103.create({make,button,refresh:()=>{},authorized:()=>true,read:async()=>({schema,payload_json,sha256}),vibrate:()=>{}});
@@ -55,7 +56,9 @@ try{
    assert(geo.same&&geo.ordered);pass('mode2 one-line controls '+width+'px');
   }
   const groupInfo=await page.locator('.real-mode2-group').evaluateAll(groups=>groups.map(g=>({id:g.dataset.groupId,counts:[...g.querySelectorAll('.real-mode2-col')].map(c=>[c.dataset.gender,c.querySelectorAll('.real-mode2-person').length])})));
-  assert.deepEqual(groupInfo,[{id:'g1',counts:[['남자',2],['여자',3]]},{id:'g2',counts:[['남자',1],['여자',1]]}]);pass('mode2 group-first paired gender columns');
+  assert.deepEqual(groupInfo,[{id:'g1',counts:[['남자',2],['여자',3]]},{id:'g2',counts:[['남자',1],['여자',1]]},{id:'g3',counts:[['남자',23],['여자',22]]}]);pass('mode2 group-first paired gender columns');
+  const alignment=await page.locator('.real-mode2-group').evaluateAll(groups=>groups.map(g=>({top:g.getBoundingClientRect().top,bottom:g.getBoundingClientRect().bottom,starts:[...g.querySelectorAll('.real-mode2-col .real-mode2-person:first-of-type')].map(e=>e.getBoundingClientRect().top)})));
+  assert.equal(alignment.length,3);for(let i=0;i<alignment.length;i++){const g=alignment[i];assert.equal(g.starts.length,2);assert(Math.abs(g.starts[0]-g.starts[1])<1);if(i>0)assert(g.top>=alignment[i-1].bottom);}pass('mode2 next group begins after both columns finish');
   await page.setViewportSize({width:390,height:780});await page.evaluate(()=>atTestRender(3));
   const first=page.locator('[data-seat-id="s0"]'),second=page.locator('[data-seat-id="s1"]');
   const initial=await first.boundingBox();await first.click();
@@ -71,6 +74,11 @@ try{
   const hall=await page.locator('.real-hall').boundingBox(),picker=await page.locator('.real-inline-picker').boundingBox();assert(hall.height>0&&picker.height>0&&hall.y+hall.height<=picker.y+1);pass('mode3 simultaneous non-modal panels');
   await page.locator('.real-inline-picker .real-name').filter({hasText:'가나다'}).click();assert.equal(await first.innerText(),'가나다');assert(await first.evaluate(e=>e.classList.contains('occupied')));const after=await first.boundingBox();assert.equal(initial.width,after.width);assert.equal(initial.height,after.height);pass('mode3 immediate name and fixed seat dimensions');
   await page.locator('.real-inline-picker .real-name').filter({hasText:'사아자차카타'}).click();assert.equal(await second.innerText(),'사아자차카타');assert.equal((await second.boundingBox()).height,initial.height);pass('mode3 sequential long name without resizing');
+  const scrollPanels=await page.locator('.real-hall,.real-inline-picker').evaluateAll(es=>es.map(e=>({height:e.clientHeight,scroll:e.scrollHeight,overflow:getComputedStyle(e).overflowY,overscroll:getComputedStyle(e).overscrollBehaviorY})));
+  assert(scrollPanels.every(e=>e.scroll>e.height&&e.overflow==='auto'&&e.overscroll==='auto'));pass('mode3 both panels have native vertical scroll');
+  for(const selector of ['.real-hall','.real-inline-picker']){
+   const el=page.locator(selector);await el.evaluate(e=>e.scrollTop=0);const r=await el.boundingBox();await page.mouse.move(r.x+r.width/2,r.y+r.height/2);await page.mouse.wheel(0,180);await page.waitForFunction(sel=>document.querySelector(sel).scrollTop>0,selector);await el.evaluate(e=>e.scrollTop=0);pass('mode3 scroll gesture '+selector);
+  }
   await page.locator('.real-inline-picker button').filter({hasText:'완료'}).click();assert.equal(await page.locator('.real-inline-picker').count(),0);assert.equal(await first.innerText(),'가나다');pass('mode3 close preserves assignments');
   await context.close();
  }
