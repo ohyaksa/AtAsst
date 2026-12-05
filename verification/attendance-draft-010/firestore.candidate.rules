@@ -32,10 +32,7 @@ service cloud.firestore {
   function rv(m,r){return /databases/$(database)/documents/attendanceMeetings/$(m)/attendanceRevisions/$(r);}
   function it(m,r,p){return /databases/$(database)/documents/attendanceMeetings/$(m)/attendanceRevisions/$(r)/items/$(p);}
   function so(m,s){return /databases/$(database)/documents/attendanceMeetings/$(m)/seatOccupancies/$(s);}
-  function safeId(x){return x is string && x.matches('^[A-Za-z0-9_-]{1,120} {allow read,write: if false;}
- }
-}
-);}
+  function safeId(x){return x is string && x.matches('^[A-Za-z0-9_-]{1,120}$');}
   function activeOpen(m,r){return get(mt(m)).data.meeting_id==m && get(mt(m)).data.active_revision_id==r && get(mt(m)).data.get('pending_revision_id',null)==null && get(rv(m,r)).data.meeting_id==m && get(rv(m,r)).data.state=='OPEN';}
   function itemShape(x,p){
    return x.keys().hasAll(['participant_key','participant_type','person_id','attendance_status','space','seat_id','item_revision','operation_id','updated_by','updated_at'])
