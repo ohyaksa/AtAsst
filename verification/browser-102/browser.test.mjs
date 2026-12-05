@@ -42,7 +42,7 @@ try{
    const panel=document.querySelector('#panel');
    const make=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
    const button=(text,fn)=>{const e=make('button',text);e.type='button';e.onclick=fn;return e;};
-   const people=['남자','여자','남자'].map((gender,i)=>({person_id:'p'+i,display_name:['가나다','라마바','사아자차카타'][i],gender,group_id:'g1',group_name:'G1'}));
+   const people=['남자','여자','남자','여자','여자','남자','여자'].map((gender,i)=>({person_id:'p'+i,display_name:['가나다','라마바','사아자차카타','파하가','나다라','마바사','아자차'][i],gender,group_id:i<5?'g1':'g2',group_name:i<5?'G1':'G2'}));
    const seats=[['left',1,1],['left',1,2],['left',2,1],['center',1,1],['right',1,1]].map(([kind,source_row,source_col],i)=>({seat_id:'s'+i,kind,source_row,source_col,source_col_span:1,label:'S'+i}));
    const schema='atasst-private-source-v1',payload_json=JSON.stringify({schema,people,seats,vehicles:[],appointments:[],meeting_dates:[]});
    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload_json))),b=>b.toString(16).padStart(2,'0')).join('');
@@ -54,10 +54,20 @@ try{
    const geo=await page.locator('.real-mode2-person').first().evaluate(row=>{const n=row.querySelector('.real-mode2-name').getBoundingClientRect(),r=[...row.querySelectorAll('.trial-radios label')].map(x=>x.getBoundingClientRect());return {same:Math.abs(n.top-r[0].top)<2&&Math.abs(r[0].top-r[1].top)<2,ordered:n.right<=r[0].left+1&&r[0].right<=r[1].left+1};});
    assert(geo.same&&geo.ordered);pass('mode2 one-line controls '+width+'px');
   }
+  const groupInfo=await page.locator('.real-mode2-group').evaluateAll(groups=>groups.map(g=>({id:g.dataset.groupId,counts:[...g.querySelectorAll('.real-mode2-col')].map(c=>[c.dataset.gender,c.querySelectorAll('.real-mode2-person').length])})));
+  assert.deepEqual(groupInfo,[{id:'g1',counts:[['남자',2],['여자',3]]},{id:'g2',counts:[['남자',1],['여자',1]]}]);pass('mode2 group-first paired gender columns');
   await page.setViewportSize({width:390,height:780});await page.evaluate(()=>atTestRender(3));
   const first=page.locator('[data-seat-id="s0"]'),second=page.locator('[data-seat-id="s1"]');
   const initial=await first.boundingBox();await first.click();
   assert.equal(await page.locator('.real-inline-picker').count(),1);assert.equal(await page.locator('dialog.real-picker').count(),0);
+  for(const width of [320,360,390,430]){
+   await page.setViewportSize({width,height:780});
+   const grid=await page.locator('.real-inline-picker .real-name-list').evaluateAll(lists=>lists.map(l=>({cols:getComputedStyle(l).gridTemplateColumns.split(' ').length,buttons:[...l.querySelectorAll('button')].slice(0,l.closest('.real-gender-col').querySelector('h4').textContent==='남자'?2:3).map(b=>{const r=b.getBoundingClientRect();return {top:r.top,left:r.left,right:r.right,width:r.width,height:r.height};})})));
+   assert.deepEqual(grid.map(g=>g.cols),[2,3]);
+   for(const g of grid){assert.equal(g.buttons.length,g.cols);assert(g.buttons.every(b=>b.width>0&&b.height===28&&Math.abs(b.top-g.buttons[0].top)<1));for(let i=1;i<g.buttons.length;i++)assert(g.buttons[i-1].right<=g.buttons[i].left+1);}
+   pass('mode3 two male and three female buttons per row '+width+'px');
+  }
+  await page.setViewportSize({width:390,height:780});
   const hall=await page.locator('.real-hall').boundingBox(),picker=await page.locator('.real-inline-picker').boundingBox();assert(hall.height>0&&picker.height>0&&hall.y+hall.height<=picker.y+1);pass('mode3 simultaneous non-modal panels');
   await page.locator('.real-inline-picker .real-name').filter({hasText:'가나다'}).click();assert.equal(await first.innerText(),'가나다');assert(await first.evaluate(e=>e.classList.contains('occupied')));const after=await first.boundingBox();assert.equal(initial.width,after.width);assert.equal(initial.height,after.height);pass('mode3 immediate name and fixed seat dimensions');
   await page.locator('.real-inline-picker .real-name').filter({hasText:'사아자차카타'}).click();assert.equal(await second.innerText(),'사아자차카타');assert.equal((await second.boundingBox()).height,initial.height);pass('mode3 sequential long name without resizing');

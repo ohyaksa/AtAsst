@@ -113,3 +113,15 @@
 #panel .real-inline-picker .real-name-list button{height:30px;min-height:30px;padding:2px;font-size:clamp(10px,3vw,13px);line-height:1.1;border-radius:6px;overflow:hidden}
 #panel .real-inline-picker .real-conflict{position:static;font-size:11px;padding:4px}
 @media(min-width:700px), (orientation:landscape) and (min-width:500px){#panel .real-mode3-workspace.has-picker{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:min(76dvh,680px);min-height:210px}}
+
+/* 120-7: group-first mode 2 and five name buttons per row in mode 3. */
+#panel .real-mode2-group{min-width:0;margin:8px 0 12px;padding:4px;background:#fff}
+#panel .real-mode2-group>legend{font-size:14px;font-weight:750;padding:0 6px;color:#145344;max-width:100%;overflow-wrap:anywhere}
+#panel .real-mode2-group .real-mode2-col>h3{font-size:12px;margin:2px 0 4px;padding:4px;border-radius:5px;background:#e5f0ff}
+#panel .real-mode2-group .real-mode2-col:nth-child(2)>h3{background:#fde8e8}
+#panel .real-mode2-group .real-mode2-grid{gap:4px}
+#panel .real-inline-picker .real-gender-grid{grid-template-columns:minmax(0,2fr) minmax(0,3fr);column-gap:5px}
+#panel .real-inline-picker .real-gender-col:first-child .real-name-list{grid-template-columns:repeat(2,minmax(0,1fr))}
+#panel .real-inline-picker .real-gender-col:nth-child(2) .real-name-list{grid-template-columns:repeat(3,minmax(0,1fr))}
+#panel .real-inline-picker .real-name-list{gap:2px}
+#panel .real-inline-picker .real-name-list .real-name{min-width:0;width:100%;min-height:28px;height:28px;padding:1px;font-size:clamp(10px,3.2vw,13px);line-height:1.05;word-break:break-all;overflow-wrap:anywhere}

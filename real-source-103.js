@@ -54,7 +54,7 @@
    const total=make("div"),tools=make("div",undefined,"real-quickbar"),search=make("input"),pending=make("button","미선택만");
    search.type="search";search.placeholder="이름 검색";search.value=mode2Query;search.setAttribute("aria-label","모드 2 이름 검색");
    pending.type="button";pending.setAttribute("aria-pressed",String(mode2Pending));
-   const list=make("div",undefined,"real-mode2-grid");tools.append(search,pending);parent.append(total,tools,list);
+   const list=make("div",undefined,"real-mode2-groups");tools.append(search,pending);parent.append(total,tools,list);
    const finishBar=make("div",undefined,"real-mode2-finish"),finishStatus=make("p",undefined,"hint");
    finishStatus.setAttribute("aria-live","polite");
    const finish=button("카운팅 완료하기",()=>{
@@ -69,16 +69,17 @@
     finish.textContent=mode2Done?"카운팅 완료":"카운팅 완료하기";finish.disabled=mode2Done;finishStatus.textContent=mode2Done?"화면 집계 완료 · 수정 시 완료 상태 해제 · 서버 저장 아님":"미선택 "+missing+"명 · 완료 시 미참석 확인";
    }
    function syncRow(p,row,name,inputs){const current=mode2.get(p.person_id);row.dataset.status=current||"UNSELECTED";name.classList.toggle("is-absent",current==="ABSENT");name.setAttribute("aria-pressed",String(current==="ABSENT"));name.setAttribute("aria-label",p.display_name+(current==="ABSENT"?" · 미참석, 터치하여 해제":" · 미참석 지정"));for(const i of inputs)i.checked=i.value===current;}
-   function changed(p,row,name,inputs){mode2Done=false;syncRow(p,row,name,inputs);totals();if(mode2Pending&&mode2.has(p.person_id)){const field=row.parentElement,col=field.parentElement;row.remove();if(!field.querySelector(".real-person"))field.remove();if(!col.querySelector(".real-person"))col.append(msg("해당 이름 없음"));}}
+   function changed(p,row,name,inputs){mode2Done=false;syncRow(p,row,name,inputs);totals();if(mode2Pending&&mode2.has(p.person_id))names();}
    function names(){
-    list.replaceChildren();
-    for(const gender of ["남자","여자"]){
-     const col=make("div",undefined,"real-mode2-col");col.append(make("h3",gender));
-     const groups=new Map();
-     for(const p of source.people){if(p.gender!==gender||!p.display_name.includes(mode2Query)||(mode2Pending&&mode2.has(p.person_id)))continue;if(!groups.has(p.group_id))groups.set(p.group_id,[]);groups.get(p.group_id).push(p);}
-     for(const [k,people] of [...groups].sort((a,b)=>a[0].localeCompare(b[0],"ko",{numeric:true}))){
-      const field=make("fieldset",undefined,"real-group");field.append(make("legend",people[0].group_name));
-      for(const p of people.sort(sort)){
+    list.replaceChildren();const groups=new Map();
+    for(const p of source.people){if(!p.display_name.includes(mode2Query)||(mode2Pending&&mode2.has(p.person_id)))continue;if(!groups.has(p.group_id))groups.set(p.group_id,[]);groups.get(p.group_id).push(p);}
+    for(const [k,people] of [...groups].sort((a,b)=>a[0].localeCompare(b[0],"ko",{numeric:true}))){
+     const field=make("fieldset",undefined,"real-group real-mode2-group");field.dataset.groupId=k;field.append(make("legend",people[0].group_name));
+     const columns=make("div",undefined,"real-mode2-grid");
+     for(const gender of ["남자","여자"]){
+      const col=make("div",undefined,"real-mode2-col");col.dataset.gender=gender;col.append(make("h3",gender));
+      const members=people.filter(p=>p.gender===gender).sort(sort);
+      for(const p of members){
        const row=make("div",undefined,"trial-person real-person real-mode2-person"),radios=make("div",undefined,"trial-radios"),inputs=[];
        const name=button(p.display_name,()=>{if(!allowed())return;const old=mode2.get(p.person_id);mode2NameToggle(mode2,p.person_id);if(old)warn();else pulse([130]);changed(p,row,name,inputs);});
        name.className="real-mode2-name";row.append(name);
@@ -87,10 +88,10 @@
         i.onchange=()=>{if(!allowed())return;const old=mode2.get(p.person_id);mode2.set(p.person_id,s);if(old&&old!==s)warn();else pulse(s==="IN_PERSON"?[50]:[45,65,45]);changed(p,row,name,inputs);};
         label.append(i,document.createTextNode(l));radios.append(label);
        }
-       row.append(radios);syncRow(p,row,name,inputs);field.append(row);
-      }col.append(field);
-     }if(!groups.size)col.append(msg("해당 이름 없음"));list.append(col);
-    }
+       row.append(radios);syncRow(p,row,name,inputs);col.append(row);
+      }if(!members.length)col.append(msg("해당 이름 없음"));columns.append(col);
+     }field.append(columns);list.append(field);
+    }if(!groups.size)list.append(msg("해당 이름 없음"));
    }
    search.oninput=()=>{mode2Query=search.value.trim();names();};
    pending.onclick=()=>{mode2Pending=!mode2Pending;pending.setAttribute("aria-pressed",String(mode2Pending));names();};
