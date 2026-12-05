@@ -1,0 +1,109 @@
+/* Independent input observations. Candidate schema only. No canonical attendance writes. */
+const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
+const sha=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);
+const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
+const status=['IN_PERSON','ZOOM','ABSENT','UNSELECTED'];
+const count=x=>Number.isSafeInteger(x)&&x>=0&&x<=9999;
+const arr=(v,n)=>Array.isArray(v)&&v.length===n&&v.every(count);
+const equalSet=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&new Set(a).size===a.length&&new Set(b).size===b.length&&a.every(x=>b.includes(x));
+const modes=[1,2,3];
+export function bindingFromSource(source,sourceSha){
+ check(source&&sha(sourceSha)&&Array.isArray(source.people)&&source.people.length>0&&source.people.length<=150&&Array.isArray(source.seats),'SOURCE_BINDING_INVALID');
+ const personIds=source.people.map(p=>p.person_id),seatIds=source.seats.map(s=>s.seat_id);
+ check(personIds.every(id)&&seatIds.every(s=>id(s)&&!status.includes(s))&&new Set(personIds).size===personIds.length&&new Set(seatIds).size===seatIds.length&&seatIds.length<=300,'SOURCE_ID_INVALID');
+ return Object.freeze({sourceSha,personIds:Object.freeze(personIds),seatIds:Object.freeze(seatIds)});
+}
+export function validateBinding(b,v){
+ check(b&&sha(b.sourceSha)&&v.source_sha256===b.sourceSha&&equalSet(b.personIds,v.roster_ids)&&equalSet(b.seatIds,v.seat_ids),'SOURCE_BINDING_MISMATCH');
+}
+export function normalizeObservation(mode,personId,value,b){
+ check([2,3].includes(mode)&&b.personIds.includes(personId),'PERSON_NOT_IN_ROSTER');
+ if(value==null||value==='UNSELECTED')return {status:'UNSELECTED',position_id:null};
+ if(mode===2){check(status.includes(value),'INVALID_MODE2_VALUE');return {status:value,position_id:null};}
+ if(value==='ZOOM'||value==='ABSENT')return {status:value,position_id:null};
+ check(b.seatIds.includes(value),'SEAT_NOT_IN_SOURCE');return {status:'IN_PERSON',position_id:value};
+}
+export function createObservationStore({db,sdk,getUid,sessionValid}){
+ const {doc,collection,runTransaction,getDocFromServer,getDocsFromServer,serverTimestamp}=sdk;
+ const actor=()=>{const uid=getUid();check(id(uid)&&sessionValid(uid),'NOT_AUTHORIZED');return uid;};
+ const guard=uid=>check(getUid()===uid&&sessionValid(uid),'STALE_SESSION');
+ const path=c=>['attendanceMeetings',c.meetingId,'attendanceRevisions',c.revisionId];
+ const root=c=>doc(db,...path(c));
+ const meeting=c=>doc(db,'attendanceMeetings',c.meetingId);
+ const modePath=(c,n)=>[...path(c),'modeObservations','mode'+n];
+ const modeRef=(c,n)=>doc(db,...modePath(c,n));
+ const itemRef=(c,n,p)=>doc(db,...modePath(c,n),'items',p);
+ const lockRef=(c,s)=>doc(db,...modePath(c,3),'seatLocks',s);
+ const read=s=>{check(!s.metadata?.fromCache&&!s.metadata?.hasPendingWrites,'UNVERIFIED_READ');return s.exists()?s.data():null;};
+ function validate(c,m,v){
+  check(m&&v&&m.meeting_id===c.meetingId&&m.active_revision_id===c.revisionId&&!m.pending_revision_id&&v.meeting_id===c.meetingId&&v.state==='OPEN','REVISION_NOT_OPEN');
+  validateBinding(c.binding,v);
+ }
+ async function connect(meetingId,revisionId,binding){
+  check(id(meetingId)&&id(revisionId),'INVALID_MEETING_ID');const uid=actor(),c={meetingId,revisionId,binding,uid};
+  const [m,v]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c))]);guard(uid);validate(c,read(m),read(v));return Object.freeze(c);
+ }
+ async function load(c,n){
+  check(modes.includes(n),'INVALID_MODE');guard(c.uid);
+  const [m,v,a]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c)),getDocFromServer(modeRef(c,n))]);
+  guard(c.uid);validate(c,read(m),read(v));const aggregate=read(a);const values=new Map(),revisions=new Map();
+  if(aggregate){check(aggregate.source_sha256===c.binding.sourceSha&&Number.isSafeInteger(aggregate.revision)&&aggregate.revision>0&&arr(aggregate.counts,n===1?6:2),'INVALID_AGGREGATE');}
+  if(n!==1){
+   const q=await getDocsFromServer(collection(db,...modePath(c,n),'items'));guard(c.uid);check(!q.metadata.fromCache&&!q.metadata.hasPendingWrites,'UNVERIFIED_READ');
+   const occupied=new Set();
+   for(const s of q.docs){const x=s.data();check(x.source_sha256===c.binding.sourceSha&&x.person_id===s.id&&c.binding.personIds.includes(s.id)&&Number.isSafeInteger(x.revision)&&x.revision>0&&status.includes(x.status),'INVALID_OBSERVATION');const value=x.status==='UNSELECTED'?null:n===3&&x.status==='IN_PERSON'?x.position_id:x.status;const normal=normalizeObservation(n,s.id,value,c.binding);check(normal.status===x.status&&normal.position_id===x.position_id,'INVALID_OBSERVATION');if(x.position_id){check(!occupied.has(x.position_id),'DUPLICATE_SEAT');occupied.add(x.position_id);}if(value!==null)values.set(s.id,value);revisions.set(s.id,x.revision);}
+  }
+  const [m2,v2]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c))]);guard(c.uid);validate(c,read(m2),read(v2));
+  return {mode:n,values,revisions,counts:aggregate?.counts??Array(n===1?6:2).fill(0),countRevision:aggregate?.revision??0};
+ }
+ async function save(c,n,change){
+  check(modes.includes(n),'INVALID_MODE');guard(c.uid);
+  const {personId=null,expectedRevision,operationId}=change;
+  check(id(operationId)&&Number.isSafeInteger(expectedRevision)&&expectedRevision>=0,'INVALID_OPERATION');
+  const isCounts=personId===null;
+  check(isCounts?n!==3:n!==1,'INVALID_MODE_OPERATION');
+  if(isCounts)check(arr(change.counts,n===1?6:2),'INVALID_COUNTS');
+  const value=isCounts?{counts:[...change.counts]}:normalizeObservation(n,personId,change.value,c.binding);
+  const ref=isCounts?modeRef(c,n):itemRef(c,n,personId);
+  const result=await runTransaction(db,async tx=>{
+   guard(c.uid);const [m,v,s]=await Promise.all([tx.get(meeting(c)),tx.get(root(c)),tx.get(ref)]);
+   validate(c,m.exists()?m.data():null,v.exists()?v.data():null);
+   const old=s.exists()?s.data():null,rev=old?.revision??0;
+   if(old)check(old.source_sha256===c.binding.sourceSha&&Number.isSafeInteger(rev)&&rev>0,'INVALID_EXISTING_OBSERVATION');
+   if(old?.operation_id===operationId){
+    check(rev===expectedRevision+1&&old.updated_by===c.uid&& (isCounts?JSON.stringify(old.counts)===JSON.stringify(value.counts):old.status===value.status&&old.position_id===value.position_id),'OPERATION_ID_REUSED');
+    return rev;
+   }
+   check(rev===expectedRevision,'STALE_OBSERVATION');
+   const oldSeat=n===3?old?.position_id??null:null,newSeat=n===3?value.position_id:null;
+   const locks=new Map();for(const seat of new Set([oldSeat,newSeat].filter(Boolean)))locks.set(seat,await tx.get(lockRef(c,seat)));
+   if(oldSeat){const lock=locks.get(oldSeat);check(lock.exists()&&lock.data().person_id===personId,'SEAT_LOCK_MISMATCH');}
+   if(newSeat&&newSeat!==oldSeat)check(!locks.get(newSeat).exists(),'SEAT_OCCUPIED');
+   guard(c.uid);const stamp=serverTimestamp();
+   tx.set(ref,{...value,...(isCounts?{}:{person_id:personId}),source_sha256:c.binding.sourceSha,revision:rev+1,operation_id:operationId,updated_by:c.uid,updated_at:stamp});
+   if(oldSeat&&oldSeat!==newSeat)tx.delete(lockRef(c,oldSeat));
+   if(newSeat&&newSeat!==oldSeat)tx.set(lockRef(c,newSeat),{person_id:personId,position_id:newSeat,source_sha256:c.binding.sourceSha,updated_by:c.uid,updated_at:stamp});
+   return rev+1;
+  });
+  guard(c.uid);const x=read(await getDocFromServer(ref));guard(c.uid);check(x&&x.revision===result&&x.operation_id===operationId,'COMMIT_UNKNOWN');return result;
+ }
+ return Object.freeze({connect,load,save});
+}
+// Capture and diff independent UI states. The adapter never fills unchecked persons automatically.
+export function planChanges(baseline,current,binding){
+ const n=baseline.mode;check(n===current.mode&&modes.includes(n),'MODE_MISMATCH');
+ const changes=[];
+ if(n!==3){check(arr(current.counts,n===1?6:2),'INVALID_COUNTS');if(JSON.stringify(baseline.counts)!==JSON.stringify(current.counts)||n===1&&baseline.countRevision===0)changes.push({expectedRevision:baseline.countRevision,counts:[...current.counts]});}
+ if(n!==1){
+  check(current.values instanceof Map,'INVALID_UI_VALUES');
+  const occupied=new Set();
+  for(const [p,value] of current.values){const x=normalizeObservation(n,p,value,binding);if(x.position_id){check(!occupied.has(x.position_id),'DUPLICATE_SEAT');occupied.add(x.position_id);}}
+  for(const p of new Set([...baseline.values.keys(),...current.values.keys()])){
+   const old=baseline.values.get(p)??null,value=current.values.get(p)??null;
+   if(old!==value)changes.push({personId:p,expectedRevision:baseline.revisions.get(p)??0,value});
+  }
+  // Release explicit seat removals before new claims. Direct seat swaps remain conflict-blocked.
+  if(n===3)changes.sort((a,b)=>Number(!!normalizeObservation(3,b.personId,b.value,binding).position_id)-Number(!!normalizeObservation(3,a.personId,a.value,binding).position_id)).reverse();
+ }
+ return changes;
+}

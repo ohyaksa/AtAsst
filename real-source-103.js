@@ -38,14 +38,14 @@
   if(assignments.get(id)==="ABSENT")assignments.delete(id);else assignments.set(id,"ABSENT");
  }
  function create({make,button,refresh,authorized,read,vibrate}){
-  let source=null,epoch=0,state="idle",mode2=new Map(),mode3=new Map(),temp=[0,0],picker=null,query="",vehicleQuery="",vehicleSearched=false,mode2Query="",mode2Pending=false,mode2Done=false,undo3=null;
-  const clear=()=>{epoch++;source=null;state="idle";mode2.clear();mode3.clear();temp=[0,0];picker=null;query="";vehicleQuery="";vehicleSearched=false;mode2Query="";mode2Pending=false;mode2Done=false;undo3=null;};
+  let source=null,sourceSha=null,epoch=0,state="idle",mode2=new Map(),mode3=new Map(),temp=[0,0],picker=null,query="",vehicleQuery="",vehicleSearched=false,mode2Query="",mode2Pending=false,mode2Done=false,undo3=null;
+  const clear=()=>{epoch++;source=null;sourceSha=null;state="idle";mode2.clear();mode3.clear();temp=[0,0];picker=null;query="";vehicleQuery="";vehicleSearched=false;mode2Query="";mode2Pending=false;mode2Done=false;undo3=null;};
   const msg=(s)=>make("p",s,"hint");
   const allowed=()=>authorized()&&!!source;
   const update=()=>{if(authorized())refresh();};
   const pulse=pattern=>{try{root.navigator?.vibrate?.(pattern);}catch{}};
   const warn=()=>pulse([100,60,100]);
-  async function load(){if(!authorized()||state==="loading")return;clear();const e=epoch;state="loading";update();try{const raw=await read(PATH);if(e!==epoch||!authorized())return;const decoded=await decode(raw);if(e!==epoch||!authorized())return;source=decoded;state="ready";}catch(err){if(e!==epoch||!authorized())return;source=null;state=err?.code==="permission-denied"?"denied":err?.message==="SOURCE_MISSING"?"missing":"error";}update();}
+  async function load(){if(!authorized()||state==="loading")return;clear();const e=epoch;state="loading";update();try{const raw=await read(PATH);if(e!==epoch||!authorized())return;const decoded=await decode(raw);if(e!==epoch||!authorized())return;source=decoded;sourceSha=raw.sha256;state="ready";}catch(err){if(e!==epoch||!authorized())return;source=null;state=err?.code==="permission-denied"?"denied":err?.message==="SOURCE_MISSING"?"missing":"error";}update();}
   function gate(parent){if(!authorized()){parent.append(msg("실제 개인정보는 등록된 관리자 로그인 후에만 조회할 수 있습니다."));return false;}if(state==="ready"&&source)return true;parent.append(msg(({idle:"로그인 후 실제 원본 명단을 자동으로 불러옵니다.",loading:"서버 원본 확인 중",denied:"Firebase 원본 읽기 권한이 아직 활성화되지 않았습니다.",missing:"Firebase에 이관 원본이 아직 등록되지 않았습니다.",error:"원본 검증 실패 · 데이터 표시 차단"})[state]));const b=button(state==="loading"?"확인 중":"서버 자료 다시 확인",load);b.disabled=state==="loading";parent.append(b);return false;}
   function summary(parent,arr){const t=make("div",undefined,"at-mode1-total");t.setAttribute("aria-live","polite");t.append(make("strong","대면 "+arr[0]+"명"),make("strong","줌 "+arr[1]+"명"),make("strong","총 참석 "+(arr[0]+arr[1])+"명"));parent.append(t);return t;}
   function counters(parent,values,labels,onchange){const grid=make("div",undefined,"at-mode1-grid at-temp-grid");for(let i=0;i<labels.length;i++){const label=labels[i],card=make("div",undefined,"at-count-card"),title=make("strong",label,"at-count-label"),input=make("input",undefined,"at-count-value"),steps=make("div",undefined,"at-count-steps");input.type="number";input.inputMode="numeric";input.min="0";input.max="9999";input.step="1";input.value=values[i];input.setAttribute("aria-label",label);const set=n=>{if(!allowed())return;values[i]=n;input.value=String(n);onchange();};input.oninput=()=>{if(/^\d+$/.test(input.value)&&Number(input.value)<=9999)set(Number(input.value));};input.onchange=()=>{if(!/^\d+$/.test(input.value)||Number(input.value)>9999)warn();input.value=values[i];};for(const delta of [-1,1]){const b=button(delta===1?"+":"−",()=>{if(!allowed())return;const n=Math.max(0,Math.min(9999,values[i]+delta));if(n===values[i]){warn();root.AtMode1Feedback?.finish(b,"limit");return;}set(n);vibrate(delta);root.AtMode1Feedback?.finish(b,"success");});b.className="at-round-step";b.dataset.step=String(delta);b.setAttribute("aria-label",label+(delta===1?" 증가":" 감소"));root.AtMode1Feedback?.bind(b);steps.append(b);}card.append(title,input,steps);grid.append(card);}parent.append(grid);}
@@ -188,7 +188,10 @@
    if(page==="appointments"){parent.append(msg("원본 임명표 · 기재된 8명 대상 자료 · 전체 임명표로 단정하지 않습니다."));for(const d of source.meeting_dates){const section=make("details"),s=make("summary",d.date+" · "+d.meeting_type);section.append(s);const rows=source.appointments.filter(a=>a.date===d.date);for(const a of rows)section.append(make("p",people.get(a.person_id)+" — "+a.assignment_text));if(!rows.length)section.append(msg("원본 기재 없음"));parent.append(section);}return;}
    parent.append(msg("공식 CLOSED 참석 기록이 연결되기 전에는 통계를 계산하지 않습니다."));
   }
-  return {clear,load,renderMode:(parent,n)=>n===2?renderMode2(parent):renderMode3(parent),renderPage};
+  function draftSource(){if(!allowed())throw Error("SOURCE_UNAVAILABLE");return {source,sourceSha};}
+  function captureDraft(n){if(!allowed())throw Error("SOURCE_UNAVAILABLE");if(n===2)return {mode:2,values:new Map(mode2),counts:[...temp]};if(n===3)return {mode:3,values:new Map(mode3)};throw Error("INVALID_MODE");}
+  function restoreDraft(n,data){if(!allowed()||data.mode!==n)throw Error("SOURCE_UNAVAILABLE");if(n===2){mode2=new Map(data.values);temp=[...data.counts];mode2Done=false;}else if(n===3){mode3=new Map(data.values);undo3=null;}else throw Error("INVALID_MODE");}
+  return {clear,load,renderMode:(parent,n)=>n===2?renderMode2(parent):renderMode3(parent),renderPage,draftSource,captureDraft,restoreDraft};
  }
  root.AtRealSource103=Object.freeze({create,decode,PATH,seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle});
 })(globalThis);

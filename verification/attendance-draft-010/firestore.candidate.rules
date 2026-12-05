@@ -85,6 +85,48 @@ service cloud.firestore {
    }
   }
 
+
+  // Independent comparison inputs only; not canonical items or CLOSED records.
+  function observationRevision(m,r){return get(rv(m,r)).data;}
+  function om(m,r,n){return /databases/$(database)/documents/attendanceMeetings/$(m)/attendanceRevisions/$(r)/modeObservations/$(n);}
+  function oi(m,r,n,p){return /databases/$(database)/documents/attendanceMeetings/$(m)/attendanceRevisions/$(r)/modeObservations/$(n)/items/$(p);}
+  function ol(m,r,s){return /databases/$(database)/documents/attendanceMeetings/$(m)/attendanceRevisions/$(r)/modeObservations/mode3/seatLocks/$(s);}
+  function observationOpen(m,r){return master() && activeOpen(m,r) && sha(observationRevision(m,r).source_sha256) && observationRevision(m,r).roster_ids is list && observationRevision(m,r).roster_ids.size()<=150 && observationRevision(m,r).seat_ids is list && observationRevision(m,r).seat_ids.size()<=300;}
+  function obsMeta(x,m,r){return x.source_sha256==observationRevision(m,r).source_sha256 && x.revision is int && x.revision>=1 && safeId(x.operation_id) && x.updated_by==request.auth.uid && x.updated_at==request.time;}
+  function countOK(v){return v is int && v>=0 && v<=9999;}
+  function countsShape(x,m,r,n){return x.keys().hasOnly(['counts','source_sha256','revision','operation_id','updated_by','updated_at']) && obsMeta(x,m,r) && x.counts is list && ((n=='mode1' && x.counts.size()==6 && countOK(x.counts[2]) && countOK(x.counts[3]) && countOK(x.counts[4]) && countOK(x.counts[5])) || (n=='mode2' && x.counts.size()==2)) && countOK(x.counts[0]) && countOK(x.counts[1]);}
+  function obsPerson(x,m,r,n,p){return x.keys().hasOnly(['person_id','status','position_id','source_sha256','revision','operation_id','updated_by','updated_at']) && obsMeta(x,m,r) && safeId(p) && x.person_id==p && p in observationRevision(m,r).roster_ids && x.status in ['IN_PERSON','ZOOM','ABSENT','UNSELECTED'] && ((n=='mode2' && x.position_id==null) || (n=='mode3' && ((x.status=='IN_PERSON' && safeId(x.position_id) && x.position_id in observationRevision(m,r).seat_ids) || (x.status!='IN_PERSON' && x.position_id==null))));}
+  function obsNext(x){return x.revision==resource.data.revision+1 && x.operation_id!=resource.data.operation_id && x.source_sha256==resource.data.source_sha256;}
+  function obsLockAfter(m,r,p,s){return s==null || (existsAfter(ol(m,r,s)) && getAfter(ol(m,r,s)).data.person_id==p && getAfter(ol(m,r,s)).data.position_id==s);}
+  function obsOldReleased(m,r,a,b){return a==null || a==b || !existsAfter(ol(m,r,a));}
+  match /attendanceMeetings/{m}/attendanceRevisions/{r}/modeObservations/{n}{
+   allow get: if observationOpen(m,r) && n in ['mode1','mode2','mode3'];
+   allow create: if observationOpen(m,r) && countsShape(request.resource.data,m,r,n) && request.resource.data.revision==1;
+   allow update: if observationOpen(m,r) && countsShape(request.resource.data,m,r,n) && obsNext(request.resource.data);
+   allow list,delete: if false;
+   match /items/{p}{
+    allow get,list: if observationOpen(m,r) && n in ['mode2','mode3'];
+    allow create: if observationOpen(m,r) && obsPerson(request.resource.data,m,r,n,p) && request.resource.data.revision==1 && obsLockAfter(m,r,p,request.resource.data.position_id);
+    allow update: if observationOpen(m,r) && obsPerson(request.resource.data,m,r,n,p) && obsNext(request.resource.data) && obsOldReleased(m,r,resource.data.position_id,request.resource.data.position_id) && obsLockAfter(m,r,p,request.resource.data.position_id);
+    allow delete: if false;
+   }
+   match /seatLocks/{s}{
+    allow get: if observationOpen(m,r) && n=='mode3';
+    allow create: if observationOpen(m,r) && n=='mode3' && safeId(s) && s in observationRevision(m,r).seat_ids
+     && request.resource.data.keys().hasOnly(['person_id','position_id','source_sha256','updated_by','updated_at'])
+     && safeId(request.resource.data.person_id) && request.resource.data.position_id==s && request.resource.data.source_sha256==observationRevision(m,r).source_sha256
+     && request.resource.data.updated_by==request.auth.uid && request.resource.data.updated_at==request.time
+     && getAfter(oi(m,r,n,request.resource.data.person_id)).data.position_id==s
+     && getAfter(oi(m,r,n,request.resource.data.person_id)).data.updated_at==request.time
+     && getAfter(oi(m,r,n,request.resource.data.person_id)).data.updated_by==request.auth.uid;
+    allow delete: if observationOpen(m,r) && n=='mode3'
+     && getAfter(oi(m,r,n,resource.data.person_id)).data.position_id!=s
+     && getAfter(oi(m,r,n,resource.data.person_id)).data.updated_at==request.time
+     && getAfter(oi(m,r,n,resource.data.person_id)).data.updated_by==request.auth.uid;
+    allow list,update: if false;
+   }
+  }
+
   match /{document=**} {allow read,write: if false;}
  }
 }
