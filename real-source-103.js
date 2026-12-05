@@ -72,11 +72,18 @@
    function attendanceIcon(status){
     const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");svg.setAttribute("fill","none");svg.setAttribute("stroke","currentColor");svg.setAttribute("stroke-width","2");svg.setAttribute("stroke-linecap","round");svg.setAttribute("stroke-linejoin","round");svg.classList.add("real-attendance-icon");
     const shape=(tag,attrs)=>{const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);svg.append(e);};
-    if(status==="IN_PERSON"){shape("circle",{cx:12,cy:7,r:3});shape("path",{d:"M5 21v-2a7 7 0 0 1 14 0v2"});}
+    if(status==="IN_PERSON"){svg.dataset.symbol="in-person";shape("circle",{cx:12,cy:7,r:3});shape("path",{d:"M5 21v-2a7 7 0 0 1 14 0v2"});}
     else{svg.dataset.symbol="video-meeting";shape("rect",{x:2,y:2.5,width:20,height:15,rx:2});shape("circle",{cx:12,cy:7.5,r:2.2});shape("path",{d:"M7.5 14.5v-.5a4.5 4.5 0 0 1 9 0v.5M12 17.5v4M7.5 21.5h9"});}
     return svg;
    }
-   function syncRow(p,row,name,inputs){const current=mode2.get(p.person_id);row.dataset.status=current||"UNSELECTED";name.classList.toggle("is-absent",current==="ABSENT");name.setAttribute("aria-pressed",String(current==="ABSENT"));name.setAttribute("aria-label",p.display_name+(current==="ABSENT"?" · 미참석, 터치하여 해제":" · 미참석 지정"));for(const i of inputs){const selected=i.dataset.status===current;i.setAttribute("aria-pressed",String(selected));const cap=make("span",undefined,"real-switch-cap");cap.append(selected?attendanceIcon(i.dataset.status):document.createTextNode(i.dataset.status==="IN_PERSON"?"대면":"줌"));i.replaceChildren(cap);}}
+   function syncRow(p,row,name,inputs){const current=mode2.get(p.person_id);row.dataset.status=current||"UNSELECTED";name.classList.toggle("is-absent",current==="ABSENT");name.setAttribute("aria-pressed",String(current==="ABSENT"));name.setAttribute("aria-label",p.display_name+(current==="ABSENT"?" · 미참석, 터치하여 해제":" · 미참석 지정"));for(const i of inputs){const selected=i.dataset.status===current;i.setAttribute("aria-pressed",String(selected));if(!i.querySelector(".real-switch-cap")){const cap=make("span",undefined,"real-switch-cap");cap.append(attendanceIcon(i.dataset.status));i.replaceChildren(cap);}}}
+   function legendRow(){
+    const legend=make("div",undefined,"real-mode2-key");legend.setAttribute("aria-label","버튼 설명: 사람 아이콘 대면, 모니터 아이콘 줌, 이름 터치 미참석");
+    const absence=make("span",undefined,"real-mode2-key-absence");absence.append(make("span","이름 터치"),make("span","미참석"));legend.append(absence);
+    const controls=make("div",undefined,"real-mode2-key-controls");
+    for(const [s,l] of [["IN_PERSON","대면"],["ZOOM","줌"]]){const cell=make("span",undefined,"real-mode2-key-icon");cell.dataset.status=s;cell.append(attendanceIcon(s),make("span",l));controls.append(cell);}
+    legend.append(controls);return legend;
+   }
    function changed(p,row,name,inputs){mode2Done=false;syncRow(p,row,name,inputs);totals();if(mode2Pending&&mode2.has(p.person_id))names();onInput();}
    function names(){
     list.replaceChildren();jump.replaceChildren();const groups=new Map();
@@ -86,6 +93,7 @@
      const columns=make("div",undefined,"real-mode2-grid");
      for(const gender of ["남자","여자"]){
       const col=make("div",undefined,"real-mode2-col");col.dataset.gender=gender;col.setAttribute("role","group");col.setAttribute("aria-label",gender);
+      if(gender==="남자")col.append(legendRow());
       const members=people.filter(p=>p.gender===gender).sort(sort);
       for(const p of members){
        const row=make("div",undefined,"trial-person real-person real-mode2-person"),radios=make("div",undefined,"trial-radios"),inputs=[];
@@ -93,7 +101,12 @@
        name.className="real-mode2-name";row.append(name);
        for(const [s,l] of [["IN_PERSON","대면"],["ZOOM","줌"]]){
         const i=button(l,()=>{if(!allowed())return;const old=mode2.get(p.person_id);if(old===s){pulse("select");return;}mode2.set(p.person_id,s);if(old)warn();else pulse(s==="IN_PERSON"?"success":"zoom");changed(p,row,name,inputs);});
-        i.className="real-attendance-button";i.dataset.status=s;i.setAttribute("aria-label",p.display_name+" "+l);inputs.push(i);radios.append(i);
+        i.className="real-attendance-button";i.dataset.status=s;i.setAttribute("aria-label",p.display_name+" "+l);
+        const release=()=>{delete i.dataset.press;};
+        i.addEventListener("pointerdown",e=>{if(e.isPrimary&&e.button===0)i.dataset.press="down";});
+        for(const event of ["pointerup","pointercancel","pointerleave","lostpointercapture","blur"])i.addEventListener(event,release);
+        i.addEventListener("keydown",e=>{if(e.key===" "||e.key==="Enter")i.dataset.press="down";});i.addEventListener("keyup",release);
+        inputs.push(i);radios.append(i);
        }
        row.append(radios);syncRow(p,row,name,inputs);col.append(row);
       }if(!members.length)col.append(msg("해당 이름 없음"));columns.append(col);
