@@ -64,3 +64,23 @@
 #panel .real-seat{min-height:44px;font-size:0;color:transparent}
 #panel .real-picker-correction{flex-wrap:wrap}
 #panel .real-picker-correction button{flex:1;min-width:0;font-size:13px}
+
+/* 120-7 mode 2: equal male/female columns, absence via name, two radio options. */
+#panel .real-mode2-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;align-items:start}
+#panel .real-mode2-col{min-width:0}
+#panel .real-mode2-col>h3{text-align:center;margin:8px 0;font-size:16px;color:#24527d}
+#panel .real-mode2-col:nth-child(2)>h3{color:#87333d}
+#panel .real-mode2-col .real-group{padding:3px;margin:8px 0;min-width:0}
+#panel .real-mode2-col legend{font-size:11px;max-width:100%;overflow-wrap:anywhere}
+#panel .real-mode2-person{display:flex;flex-direction:column;align-items:stretch;gap:2px;padding:3px;margin:3px 0;min-width:0}
+#panel .real-mode2-person .real-mode2-name{font-size:15px;font-weight:750;min-height:44px;padding:4px 2px;overflow-wrap:anywhere;color:#244b78;background:#e5f0ff;border-color:#8fb3e3;box-shadow:none}
+#panel .real-mode2-col:nth-child(2) .real-mode2-name{color:#87333d;background:#fde8e8;border-color:#e9aeb4}
+#panel .real-mode2-person .real-mode2-name.is-absent{background:#fee2e2;color:#b91c1c;border-color:#e8a7a7;text-decoration:line-through 4px #c62020}
+#panel .real-mode2-person .trial-radios{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;margin:0}
+#panel .real-mode2-person .trial-radios label{min-height:44px;min-width:0;padding:3px 1px;gap:2px;font-size:12px;justify-content:center}
+#panel .real-mode2-person .trial-radios input{width:14px;height:14px;margin:0;flex-shrink:0}
+#panel .real-mode2-finish{position:sticky;bottom:0;z-index:5;background:#f8fcfa;border-top:1px solid #c8ddd5;padding:6px 0 max(6px,env(safe-area-inset-bottom));box-shadow:0 -4px 8px #123b310d}
+#panel .real-mode2-finish p{margin:0 0 4px;text-align:center}
+#panel .real-mode2-finish button{width:100%;font-weight:750;background:#145344;color:#fff}
+#panel .real-mode2-finish button:disabled{opacity:1;background:#e1efe6;color:#145344;box-shadow:none}
+@media(min-width:700px){#panel .real-mode2-person{flex-direction:row;align-items:center}#panel .real-mode2-person .real-mode2-name{flex:1;min-width:0}#panel .real-mode2-person .trial-radios{flex:1.4}}

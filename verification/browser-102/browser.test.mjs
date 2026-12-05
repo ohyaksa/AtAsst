@@ -14,7 +14,7 @@ const pass=label=>{count++;console.log('PASS '+label);};
 try{
  // Pure coordinate contract checks only: no personal records or database writes.
  await import('../../real-source-103.js');
- const {seatSequence,nextVacant}=globalThis.AtRealSource103;
+ const {seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle}=globalThis.AtRealSource103;
  const coordinates=[{seat_id:'r2c2',kind:'left',source_row:2,source_col:2},{seat_id:'r1c3',kind:'left',source_row:1,source_col:3},{seat_id:'r1c1',kind:'left',source_row:1,source_col:1},{seat_id:'r2c1',kind:'left',source_row:2,source_col:1},{seat_id:'r1c2',kind:'left',source_row:1,source_col:2},{seat_id:'other',kind:'right',source_row:1,source_col:1}];
  const seq=seatSequence(coordinates,'r1c2');
  assert.deepEqual(seq,['r1c2','r1c3','r2c1','r2c2']);pass('seat order starts at selected seat, right then next row, same zone');
@@ -25,6 +25,13 @@ try{
  assert.equal(nextVacant(seq,4,assigned),null);pass('end stops without wrapping or changing zone');
  assert.equal(nextVacant(seq,0,new Map(seq.map((s,i)=>[i,s]))),null);pass('full zone blocks assignment');
  assert.deepEqual(seatSequence(coordinates,'missing'),[]);pass('unknown seat produces no sequence');
+ const ids=['a','b','c','d'].map(person_id=>({person_id})), attendance=new Map([['a','IN_PERSON'],['b','ZOOM']]);
+ assert.deepEqual(mode2Unselected(ids,attendance),['c','d']);pass('mode2 missing uses full roster');
+ assert.equal(mode2Complete(ids,attendance,false),null);assert.equal(attendance.size,2);pass('mode2 cancellation is zero change');
+ mode2NameToggle(attendance,'c');assert.equal(attendance.get('c'),'ABSENT');mode2NameToggle(attendance,'c');assert(!attendance.has('c'));pass('mode2 name absence and undo');
+ mode2NameToggle(attendance,'a');assert.equal(attendance.get('a'),'ABSENT');attendance.set('a','IN_PERSON');pass('mode2 attendance can be corrected');
+ const completed=mode2Complete(ids,attendance,true);assert.deepEqual([...completed],[['a','IN_PERSON'],['b','ZOOM'],['c','ABSENT'],['d','ABSENT']]);assert.equal(attendance.size,2);pass('mode2 consent fills missing only');
+ assert.deepEqual([...mode2Complete(ids,completed,false)],[...completed]);pass('mode2 complete with no missing needs no confirmation');
  for(const file of ['index.html','integrated-demo-099.html']){
   const context=await browser.newContext({viewport:{width:390,height:844}});
   // Browser must never contact Firebase, even for public config.
