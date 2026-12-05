@@ -1,0 +1,14 @@
+// Minimal private source read candidate; NOT deployed.
+// Based on the previously verified live master-only rules. Review the actual deployed rules before use.
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function personPath(id) {return /databases/$(database)/documents/people/$(id);}
+  function validPerson(id, uid) {return id is string && id.size() > 0 && id.matches('^[^/]+$') && exists(personPath(id)) && get(personPath(id)).data.user_account_uid == uid && get(personPath(id)).data.is_active == true;}
+  function eligibleMaster(uid, account) {return request.auth != null && request.auth.uid == uid && request.auth.token.firebase.sign_in_provider == 'google.com' && account.role == 'MASTER_ADMIN' && account.account_status == 'ACTIVE' && validPerson(account.person_id, uid);}
+  function master() {return request.auth != null && eligibleMaster(request.auth.uid,get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data);}
+  match /userAccounts/{uid} {allow get: if eligibleMaster(uid, resource.data); allow list,create,update,delete: if false;}
+  match /migrationSources/seatattend-v0292-103 {allow get: if master(); allow list,create,update,delete: if false;}
+  match /{document=**} {allow read,write: if false;}
+ }
+}
