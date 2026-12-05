@@ -30,18 +30,20 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
  const path=c=>['attendanceMeetings',c.meetingId,'attendanceRevisions',c.revisionId];
  const root=c=>doc(db,...path(c));
  const meeting=c=>doc(db,'attendanceMeetings',c.meetingId);
+ const sourcePointer=()=>doc(db,'sourceImportState','current');
  const modePath=(c,n)=>[...path(c),'modeObservations','mode'+n];
  const modeRef=(c,n)=>doc(db,...modePath(c,n));
  const itemRef=(c,n,p)=>doc(db,...modePath(c,n),'items',p);
  const lockRef=(c,s)=>doc(db,...modePath(c,3),'seatLocks',s);
  const read=s=>{check(!s.metadata?.fromCache&&!s.metadata?.hasPendingWrites,'UNVERIFIED_READ');return s.exists()?s.data():null;};
- function validate(c,m,v){
+ function validate(c,m,v,p){
+  check(p&&p.sha256===c.binding.sourceSha,'SOURCE_POINTER_CHANGED');
   check(m&&v&&m.meeting_id===c.meetingId&&m.active_revision_id===c.revisionId&&!m.pending_revision_id&&v.meeting_id===c.meetingId&&v.state==='OPEN','REVISION_NOT_OPEN');
   validateBinding(c.binding,v);
  }
  async function connect(meetingId,revisionId,binding){
   check(id(meetingId)&&id(revisionId),'INVALID_MEETING_ID');const uid=actor(),c={meetingId,revisionId,binding,uid};
-  const [m,v]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c))]);guard(uid);validate(c,read(m),read(v));return Object.freeze(c);
+  const [m,v,p]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c)),getDocFromServer(sourcePointer())]);guard(uid);validate(c,read(m),read(v),read(p));return Object.freeze(c);
  }
  async function resolveToday(date,type,binding){
   check(typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&typeof type==='string'&&type.length>0,'INVALID_MEETING_DATE');
@@ -54,15 +56,15 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
  }
  async function load(c,n){
   check(modes.includes(n),'INVALID_MODE');guard(c.uid);
-  const [m,v,a]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c)),getDocFromServer(modeRef(c,n))]);
-  guard(c.uid);validate(c,read(m),read(v));const aggregate=read(a);const values=new Map(),revisions=new Map();
+  const [m,v,a,p]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c)),getDocFromServer(modeRef(c,n)),getDocFromServer(sourcePointer())]);
+  guard(c.uid);validate(c,read(m),read(v),read(p));const aggregate=read(a);const values=new Map(),revisions=new Map();
   if(aggregate){check(aggregate.source_sha256===c.binding.sourceSha&&Number.isSafeInteger(aggregate.revision)&&aggregate.revision>0&&arr(aggregate.counts,n===1?6:2),'INVALID_AGGREGATE');}
   if(n!==1){
    const q=await getDocsFromServer(collection(db,...modePath(c,n),'items'));guard(c.uid);check(!q.metadata.fromCache&&!q.metadata.hasPendingWrites,'UNVERIFIED_READ');
    const occupied=new Set();
    for(const s of q.docs){const x=s.data();check(x.source_sha256===c.binding.sourceSha&&x.person_id===s.id&&c.binding.personIds.includes(s.id)&&Number.isSafeInteger(x.revision)&&x.revision>0&&status.includes(x.status),'INVALID_OBSERVATION');const value=x.status==='UNSELECTED'?null:n===3&&x.status==='IN_PERSON'?x.position_id:x.status;const normal=normalizeObservation(n,s.id,value,c.binding);check(normal.status===x.status&&normal.position_id===x.position_id,'INVALID_OBSERVATION');if(x.position_id){check(!occupied.has(x.position_id),'DUPLICATE_SEAT');occupied.add(x.position_id);}if(value!==null)values.set(s.id,value);revisions.set(s.id,x.revision);}
   }
-  const [m2,v2]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c))]);guard(c.uid);validate(c,read(m2),read(v2));
+  const [m2,v2,p2]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c)),getDocFromServer(sourcePointer())]);guard(c.uid);validate(c,read(m2),read(v2),read(p2));
   return {mode:n,values,revisions,counts:aggregate?.counts??Array(n===1?6:2).fill(0),countRevision:aggregate?.revision??0};
  }
  async function save(c,n,change){
@@ -75,8 +77,8 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
   const value=isCounts?{counts:[...change.counts]}:normalizeObservation(n,personId,change.value,c.binding);
   const ref=isCounts?modeRef(c,n):itemRef(c,n,personId);
   const result=await runTransaction(db,async tx=>{
-   guard(c.uid);const [m,v,s]=await Promise.all([tx.get(meeting(c)),tx.get(root(c)),tx.get(ref)]);
-   validate(c,m.exists()?m.data():null,v.exists()?v.data():null);
+   guard(c.uid);const [m,v,s,p]=await Promise.all([tx.get(meeting(c)),tx.get(root(c)),tx.get(ref),tx.get(sourcePointer())]);
+   validate(c,m.exists()?m.data():null,v.exists()?v.data():null,p.exists()?p.data():null);
    const old=s.exists()?s.data():null,rev=old?.revision??0;
    if(old)check(old.source_sha256===c.binding.sourceSha&&Number.isSafeInteger(rev)&&rev>0,'INVALID_EXISTING_OBSERVATION');
    if(old?.operation_id===operationId){
@@ -99,7 +101,7 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
  // Watch only the selected mode and its two control documents. Never expose cached/pending data.
  function watch(c,n,{onChange,onOffline,onError}){
   check(modes.includes(n)&&typeof onSnapshot==='function','WATCH_UNAVAILABLE');guard(c.uid);
-  let active=true;const stops=[],ready=new Set(),targets=[meeting(c),root(c),modeRef(c,n)];
+  let active=true;const stops=[],ready=new Set(),targets=[meeting(c),root(c),sourcePointer(),modeRef(c,n)];
   if(n!==1)targets.push(collection(db,...modePath(c,n),'items'));
   function close(){if(!active)return;active=false;for(const stop of stops)stop();}
   function fail(err){if(!active)return;close();onError?.(err);}
@@ -110,6 +112,7 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
      if(snap.metadata.fromCache||snap.metadata.hasPendingWrites){ready.delete(i);onOffline?.();return;}
      if(i===0){const m=read(snap);check(m&&m.meeting_id===c.meetingId&&m.active_revision_id===c.revisionId&&!m.pending_revision_id,'STALE_ACTIVE_REVISION');}
      if(i===1){const v=read(snap);check(v&&v.meeting_id===c.meetingId&&v.state==='OPEN','REVISION_NOT_OPEN');validateBinding(c.binding,v);}
+     if(i===2)check(read(snap)?.sha256===c.binding.sourceSha,'SOURCE_POINTER_CHANGED');
      ready.add(i);if(ready.size===targets.length)onChange?.();
     }catch(err){fail(err);}
    },fail);stops.push(stop);if(!active)stop();

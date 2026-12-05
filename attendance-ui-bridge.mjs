@@ -31,7 +31,7 @@ export function createDraftUIBridge({store,source,capture,restore,operationId=()
    if(sameBaseline(baseline,next)){remotePending=false;}
    else if(dirty()){remotePending=true;} // preserve all unsaved local edits; explicit save still uses CAS.
    else{baseline=next;restore(n,next);remotePending=false;}
-  }catch(err){if(e===epoch){offline=true;if(['REVISION_NOT_OPEN','SOURCE_BINDING_MISMATCH','STALE_SESSION','permission-denied','STALE_ACTIVE_REVISION'].includes(err.code??err.message))blocked=true;}}
+  }catch(err){if(e===epoch){offline=true;if(['REVISION_NOT_OPEN','SOURCE_BINDING_MISMATCH','STALE_SESSION','permission-denied','STALE_ACTIVE_REVISION','SOURCE_POINTER_CHANGED'].includes(err.code??err.message))blocked=true;}}
   finally{if(e===epoch){refreshing=false;emit();if(queued&&!busy&&!blocked)void reconcile(e);}}
  }
  async function open(meetingId,revisionId,n){
