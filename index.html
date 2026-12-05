@@ -1,5 +1,5 @@
-<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>AtAsst · 실제 인증 통합 091</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f2f6f4;color:#182522;font:16px system-ui,sans-serif}main{max-width:850px;margin:auto;padding:14px}header,section{background:white;border:1px solid #dce6e0;border-radius:14px;padding:14px;margin:10px 0}h1{font-size:23px;margin:0}h2{font-size:19px}button,input{font:inherit}button{border:1px solid #145344;border-radius:8px;background:white;color:#145344;padding:10px;min-height:44px;cursor:pointer}button[aria-pressed=true],#login{background:#145344;color:white}button:disabled{opacity:.4;cursor:default}nav,.modes,.auth-buttons,.links{display:flex;flex-wrap:wrap;gap:7px}nav button{flex:1;white-space:nowrap;font-size:14px}.auth-buttons button{flex:1}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 system-ui;background:#edf4ef;padding:10px;border-radius:8px}.counts{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}.counter{grid-column:span 2;border:1px solid #dce6e0;border-radius:10px;padding:8px;text-align:center}.counter:nth-child(1){grid-row:1;grid-column:3/span 2}.counter:nth-child(2){grid-row:2;grid-column:1/span 2}.counter:nth-child(3){grid-row:2;grid-column:3/span 2}.counter:nth-child(4){grid-row:2;grid-column:5/span 2}.counter:nth-child(5){grid-row:3;grid-column:1/span 3}.counter:nth-child(6){grid-row:3;grid-column:4/span 3}.counter label{display:block;font-size:13px;font-weight:700}.counter input{display:block;width:100%;margin:9px 0;text-align:center;font-size:24px;padding:7px 0;border:1px solid #c4d5ca;border-radius:8px}.steps{display:flex;gap:8px}.steps button{flex:1;font-size:23px;padding:4px;min-width:0}.steps button:first-child{color:#9b3535;border-color:#dcbcbc}.total{font-weight:750;text-align:center}.hint,footer{font-size:12px;color:#586862;line-height:1.6}.warning{font-size:13px;background:#fff4df;padding:9px;border-radius:8px;line-height:1.5}.links a{color:#145344;font-size:14px;padding:7px 0}#session{font-weight:700;color:#145344}.admin-test{margin-top:12px;padding:10px;border:1px solid #dce6e0;border-radius:9px}.admin-test summary{font-size:14px;font-weight:700;color:#145344;cursor:pointer}.admin-test label{display:block;margin:10px 0;font-size:13px}.admin-test input{display:block;width:100%;padding:10px;border:1px solid #c4d5ca;border-radius:8px;margin-top:4px}.admin-test button{width:100%}.admin-test pre{margin-bottom:0}</style></head><body><main><header><h1>Attendant Assistant</h1><p class="hint">AtAsst v0.3 DEV.10 · 실제 인증 통합 091</p><p id="session">비로그인 · 로컬 집계</p><div class="auth-buttons"><button id="login" disabled>Google 로그인</button><button id="logout" disabled>로그아웃</button></div><pre id="status" role="status" aria-live="polite">Firebase 초기화 중 · 보호 기능 차단</pre><p class="warning">등록된 MASTER_ADMIN Google 계정만 사용하세요. 다른 계정은 인증 사용자로 생성될 수 있습니다. 실제 업무 저장은 아직 잠겨 있습니다.</p><details class="admin-test" id="admin-test"><summary>ADMIN 성명 로그인 시험 (가상 계정 전용)</summary><p class="hint">앞서 등록한 가상관리자 계정만 시험합니다. 기본 인증 시험은 비밀번호를 변경하지 않습니다. 아래 별도 변경 시험은 가상 계정의 비밀번호를 실제로 변경하며, 권한 활성화와 업무 저장은 하지 않습니다.</p><label>성명<input id="admin-name" value="가상관리자" autocomplete="off" maxlength="80" disabled></label><label>현재 비밀번호<input id="admin-password" type="password" autocomplete="current-password" maxlength="128" disabled></label><button id="admin-login" type="button" disabled>ADMIN 인증 및 접근 차단 시험</button><pre id="admin-status" role="status" aria-live="polite">Firebase 초기화 대기</pre><details id="password-test"><summary>비밀번호 변경 시험 (선택)</summary><p class="hint">위 현재 비밀번호와 아래 새 비밀번호를 입력하세요. 변경된 비밀번호는 직접 보관하세요. 변경 후 오류가 나면 반복 실행하지 마세요.</p><label>새 비밀번호 (6자 이상)<input id="admin-new" type="password" autocomplete="new-password" maxlength="128" disabled></label><label>새 비밀번호 확인<input id="admin-confirm" type="password" autocomplete="new-password" maxlength="128" disabled></label><button id="admin-change" type="button" disabled>가상 계정 비밀번호 변경 및 검증</button><pre id="password-status" role="status" aria-live="polite">시험 대기</pre></details></details></header><nav id="nav" aria-label="주 메뉴"></nav><section id="panel"></section><footer><div class="links"><a href="./demo.html">기존 5개 메뉴 가상 데이터 시험판</a><a href="./auth-check.html">독립 인증 진단</a></div>실제 로그인과 가상 역할은 별개입니다. 새로고침 시 인증 세션과 로컬 숫자 초기화 · Spark 무료 운영 후보</footer></main><script type="module">
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>AtAsst · 실제 인증 통합 093</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6f4;color:#182522;font:16px system-ui,sans-serif}main{max-width:850px;margin:auto;padding:14px}header,section{background:white;border:1px solid #dce6e0;border-radius:14px;padding:14px;margin:10px 0}h1{font-size:23px;margin:0}h2{font-size:19px}button,input{font:inherit}button{border:1px solid #145344;border-radius:8px;background:white;color:#145344;padding:10px;min-height:44px;cursor:pointer}button[aria-pressed=true],#login{background:#145344;color:white}button:disabled{opacity:.4;cursor:default}nav,.modes,.auth-buttons,.links{display:flex;flex-wrap:wrap;gap:7px}nav button{flex:1;white-space:nowrap;font-size:14px}.auth-buttons button{flex:1}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 system-ui;background:#edf4ef;padding:10px;border-radius:8px}.counts{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}.counter{grid-column:span 2;border:1px solid #dce6e0;border-radius:10px;padding:8px;text-align:center}.counter:nth-child(1){grid-row:1;grid-column:3/span 2}.counter:nth-child(2){grid-row:2;grid-column:1/span 2}.counter:nth-child(3){grid-row:2;grid-column:3/span 2}.counter:nth-child(4){grid-row:2;grid-column:5/span 2}.counter:nth-child(5){grid-row:3;grid-column:1/span 3}.counter:nth-child(6){grid-row:3;grid-column:4/span 3}.counter label{display:block;font-size:13px;font-weight:700}.counter input{display:block;width:100%;margin:9px 0;text-align:center;font-size:24px;padding:7px 0;border:1px solid #c4d5ca;border-radius:8px}.steps{display:flex;gap:8px}.steps button{flex:1;font-size:23px;padding:4px;min-width:0}.steps button:first-child{color:#9b3535;border-color:#dcbcbc}.total{font-weight:750;text-align:center}.hint,footer{font-size:12px;color:#586862;line-height:1.6}.warning{font-size:13px;background:#fff4df;padding:9px;border-radius:8px;line-height:1.5}.links a{color:#145344;font-size:14px;padding:7px 0}#session{font-weight:700;color:#145344}.trial-switch,.trial-result{margin:8px 0;padding:10px;border-radius:8px;background:#edf4ef}.trial-choices,.trial-radios,.trial-special{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}.trial-person{padding:10px 0;border-bottom:1px solid #dce6e0}.trial-radios label,.trial-choices label,.trial-confirm{padding:6px;font-size:14px}.trial-radios input,.trial-choices input,.trial-confirm input{accent-color:#145344}.trial-person select,.trial-special input{font:inherit;width:100%;padding:8px;border:1px solid #c4d5ca;border-radius:6px}.trial-special label{flex:1;min-width:0}.trial-result p{margin:4px 0}.trial-confirm{display:block}.admin-test{margin-top:12px;padding:10px;border:1px solid #dce6e0;border-radius:9px}.admin-test summary{font-size:14px;font-weight:700;color:#145344;cursor:pointer}.admin-test label{display:block;margin:10px 0;font-size:13px}.admin-test input{display:block;width:100%;padding:10px;border:1px solid #c4d5ca;border-radius:8px;margin-top:4px}.admin-test button{width:100%}.admin-test pre{margin-bottom:0}</style></head><body><main><header><h1>Attendant Assistant</h1><p class="hint">AtAsst v0.3 DEV.10 · 실제 인증 통합 093</p><p id="session">비로그인 · 로컬 집계</p><div class="auth-buttons"><button id="login" disabled>Google 로그인</button><button id="logout" disabled>로그아웃</button></div><pre id="status" role="status" aria-live="polite">Firebase 초기화 중 · 보호 기능 차단</pre><p class="warning">등록된 MASTER_ADMIN Google 계정만 사용하세요. 다른 계정은 인증 사용자로 생성될 수 있습니다. 실제 업무 저장은 아직 잠겨 있습니다.</p><details class="admin-test" id="admin-test"><summary>ADMIN 성명 로그인 시험 (가상 계정 전용)</summary><p class="hint">앞서 등록한 가상관리자 계정만 시험합니다. 기본 인증 시험은 비밀번호를 변경하지 않습니다. 아래 별도 변경 시험은 가상 계정의 비밀번호를 실제로 변경하며, 권한 활성화와 업무 저장은 하지 않습니다.</p><label>성명<input id="admin-name" value="가상관리자" autocomplete="off" maxlength="80" disabled></label><label>현재 비밀번호<input id="admin-password" type="password" autocomplete="current-password" maxlength="128" disabled></label><button id="admin-login" type="button" disabled>ADMIN 인증 및 접근 차단 시험</button><pre id="admin-status" role="status" aria-live="polite">Firebase 초기화 대기</pre><details id="password-test"><summary>비밀번호 변경 시험 (선택)</summary><p class="hint">위 현재 비밀번호와 아래 새 비밀번호를 입력하세요. 변경된 비밀번호는 직접 보관하세요. 변경 후 오류가 나면 반복 실행하지 마세요.</p><label>새 비밀번호 (6자 이상)<input id="admin-new" type="password" autocomplete="new-password" maxlength="128" disabled></label><label>새 비밀번호 확인<input id="admin-confirm" type="password" autocomplete="new-password" maxlength="128" disabled></label><button id="admin-change" type="button" disabled>가상 계정 비밀번호 변경 및 검증</button><pre id="password-status" role="status" aria-live="polite">시험 대기</pre></details></details></header><nav id="nav" aria-label="주 메뉴"></nav><section id="panel"></section><footer><div class="links"><a href="./demo.html">기존 5개 메뉴 가상 데이터 시험판</a><a href="./auth-check.html">독립 인증 진단</a></div>실제 로그인과 가상 역할은 별개입니다. 새로고침 시 인증 세션과 로컬 숫자 초기화 · Spark 무료 운영 후보</footer></main><script type="module">
 const login = document.getElementById("login");
 const logout = document.getElementById("logout");
 const status = document.getElementById("status");
@@ -17,10 +17,76 @@ async function candidateAlias(name) {
 const project = "atasst-auth-test-2026";
 const labels=["연단","왼쪽 청중석","가운데 청중석","오른쪽 청중석","나머지 공간","줌 참석"];
 const counts=Array(6).fill(0);
-let verified=false, mode=1, page="attendance";
+let verified=false, mode=1, page="attendance", selectedModes=[1], trialOn=false;
+const SIMPLE_COUNT_FIELDS=Object.freeze(["platform","left","center","right","other","zoom"]);
+function permittedModes(authenticated, modes){
+ if(!Array.isArray(modes)||!modes.length||new Set(modes).size!==modes.length||modes.some(n=>![1,2,3].includes(n))||(!authenticated&&(modes.length!==1||modes[0]!==1)))throw Error('MODE_COMBINATION_DENIED');
+ return [...modes].sort();
+}
+function multiModeCompare(modes, observations){
+ const selected=permittedModes(true,modes), checks=[];
+ const add=(pair,label,state,a,b)=>checks.push({pair,label,state,a,b});
+ const compare=(pair,label,a,b)=>add(pair,label,a===b?'MATCH':'MISMATCH',a,b);
+ for(let i=0;i<selected.length;i++)for(let j=i+1;j<selected.length;j++){
+  const x=selected[i],y=selected[j],pair=`${x}+${y}`,a=observations[x],b=observations[y];
+  if(!a?.ready||!b?.ready){add(pair,'입력 확인','PENDING',null,null);continue;}
+  for(const [k,label] of [['inPerson','대면'],['zoom','줌'],['total','총 참석']])compare(pair,label,a[k],b[k]);
+  if(x===1&&y===3){if(!b.zones)add(pair,'대면 5구역 위치 미확인','PENDING',null,null);else for(const k of SIMPLE_COUNT_FIELDS.slice(0,5))compare(pair,({platform:'연단',left:'왼쪽',center:'중앙',right:'오른쪽',other:'기타'})[k],a.zones[k],b.zones[k]);}
+  if(x===2&&y===3){
+   const ids=new Set([...a.people.keys(),...b.people.keys()]);let differences=0;
+   for(const id of ids)if(!a.people.has(id)||!b.people.has(id)||a.people.get(id)!==b.people.get(id))differences++;
+   compare(pair,'성원별 상태 불일치 건수',differences,0);
+   compare(pair,'특별 대면',a.special.inPerson,b.special.inPerson);compare(pair,'특별 줌',a.special.zoom,b.special.zoom);
+  }
+ }
+ return {state:checks.some(c=>c.state==='MISMATCH')?'MISMATCH':checks.some(c=>c.state==='PENDING')?'PENDING':checks.length?'MATCH':'SINGLE',checks};
+}
+
+const trialRoster=Object.freeze(Array.from({length:6},(_,i)=>({id:"demo-person-"+String(i+1).padStart(3,"0"),name:"가상 참석자 "+String(i+1).padStart(2,"0")})));
+const trialSeats=Object.freeze([["L",32,"left"],["C",54,"center"],["R",36,"right"]].flatMap(([prefix,n,zone])=>Array.from({length:n},(_,i)=>({id:"A3-"+prefix+"-"+String(i+1).padStart(2,"0"),zone}))));
+const trialStatuses=["IN_PERSON","ZOOM","ABSENT"];
+function newTrial(){return {counts:Array(6).fill(0),oneReady:false,two:new Map(),three:new Map(),special:{inPerson:0,zoom:0}};}
+function trialObservation(n,t){
+ if(n===1){const zones=Object.fromEntries(SIMPLE_COUNT_FIELDS.map((k,i)=>[k,t.counts[i]]));const inPerson=t.counts.slice(0,5).reduce((a,b)=>a+b,0);return {ready:t.oneReady,inPerson,zoom:t.counts[5],total:inPerson+t.counts[5],zones};}
+ const people=new Map(),zones={platform:0,left:0,center:0,right:0,other:0},used=new Set();let inPerson=0,zoom=0;
+ const source=n===2?t.two:t.three;
+ if(source.size!==trialRoster.length)return {ready:false};
+ for(const p of trialRoster){const value=source.get(p.id),st=n===2?value:value?.status;if(!trialStatuses.includes(st))return {ready:false};people.set(p.id,st);if(st==="IN_PERSON"){inPerson++;if(n===3){const pos=value.position;if(pos==="platform"||pos==="other")zones[pos]++;else {const seat=trialSeats.find(s=>s.id===pos);if(!seat||used.has(pos))return {ready:false};used.add(pos);zones[seat.zone]++;}}}else{if(st==="ZOOM")zoom++;if(n===3&&value.position)return {ready:false};}}
+ const special=n===2?{...t.special}:{inPerson:0,zoom:0};inPerson+=special.inPerson;zoom+=special.zoom;
+ return {ready:true,inPerson,zoom,total:inPerson+zoom,people,special,...(n===3?{zones}:{})};
+}
+function compareTrial(modes,t){const obs=Object.fromEntries(modes.map(n=>[n,trialObservation(n,t)]));if(modes.some(n=>!obs[n].ready))return {state:"PENDING",checks:[],obs};return {...multiModeCompare(modes,obs),obs};}
+
+let trial=newTrial();
 const nav=document.getElementById("nav"), panel=document.getElementById("panel"), state=document.getElementById("session");
-function setVerified(value) {verified=value;mode=value?2:1;page="attendance";render();}
+function setVerified(value) {verified=value;mode=value?2:1;selectedModes=[mode];trialOn=false;trial=newTrial();page="attendance";render();}
 function vibrate(step){try{navigator.vibrate?.(step>0?[40]:[40,60,40]);}catch{}}
+function make(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
+function trialButton(text,fn){const b=make("button",text);b.type="button";b.onclick=fn;return b;}
+function renderTrialStatus(){
+ const target=document.getElementById("trial-result");if(!target||!trialOn||!verified)return;
+ const result=compareTrial(selectedModes,trial);
+ target.replaceChildren(make("strong",({MATCH:"선택 모드 비교 일치",MISMATCH:"불일치 · 재검증 필요",PENDING:"입력 확인 필요",SINGLE:"단일 모드 입력 확인"})[result.state]));
+ for(const n of selectedModes){const o=result.obs[n];target.append(make("p","모드 "+n+": "+(o.ready?"대면 "+o.inPerson+" · 줌 "+o.zoom+" · 총 "+o.total:"미확인"),"hint"));}
+ for(const x of result.checks||[]){target.append(make("p","모드 "+x.pair+" · "+x.label+": "+({MATCH:"일치",MISMATCH:"불일치",PENDING:"확인 필요"})[x.state]+(x.a===null?"":" ("+x.a+" / "+x.b+")"),"hint"));}
+ target.append(make("p","가상 데이터 비교만 수행합니다. 공식 통계·서버 확정 없음. 비교 일치는 독립 담당자 검증을 의미하지 않습니다.","hint"));
+}
+function trialCountInput(value,fn){
+ const input=make("input");input.type="number";input.inputMode="numeric";input.min="0";input.max="9999";input.step="1";input.value=String(value);
+ input.addEventListener("change",()=>{const v=Number(input.value);if(/^\d+$/.test(input.value)&&Number.isSafeInteger(v)&&v>=0&&v<=9999)fn(v);render();});return input;
+}
+function renderTrialRoster(){
+ const root=make("div");root.append(make("p","가상 참석자 6명 · 실제 명단 아님 · 두 모드의 입력값은 독립 보존","hint"));
+ const m=mode===2?trial.two:trial.three;
+ for(const person of trialRoster){const row=make("div",undefined,"trial-person");row.append(make("strong",person.name));const opts=make("div",undefined,"trial-radios");
+ for(const [st,label] of [["IN_PERSON","대면"],["ZOOM","줌"],["ABSENT","X"]]){const l=make("label");const radio=make("input");radio.type="radio";radio.name="trial-"+mode+"-"+person.id;radio.value=st;radio.checked=(mode===2?m.get(person.id):m.get(person.id)?.status)===st;l.append(radio,document.createTextNode(" "+label));radio.onchange=()=>{if(!verified||!trialOn)return;if(mode===2){m.set(person.id,st);try{navigator.vibrate?.(({IN_PERSON:[50],ZOOM:[45,65,45],ABSENT:[130]})[st]);}catch{}}else{m.set(person.id,{status:st,position:st==="IN_PERSON"?(m.get(person.id)?.position||""):""});}render();};opts.append(l);}row.append(opts);
+ if(mode===3&&m.get(person.id)?.status==="IN_PERSON"){const sel=make("select");sel.setAttribute("aria-label",person.name+" 위치");const current=m.get(person.id).position;const occupied=new Set([...m].filter(([id,v])=>id!==person.id&&v.status==="IN_PERSON").map(([,v])=>v.position));
+ for(const [id,label] of [["","위치/좌석 선택"],["platform","연단"],["other","나머지 공간"],...trialSeats.map(s=>[s.id,({left:"왼쪽",center:"가운데",right:"오른쪽"})[s.zone]+" "+s.id])]){const o=make("option",label);o.value=id;o.disabled=id!=="platform"&&id!=="other"&&!!id&&occupied.has(id);sel.append(o);}sel.value=current;
+ sel.onchange=()=>{if(!verified||!trialOn)return;const v=sel.value;if(v!=="platform"&&v!=="other"&&v&&occupied.has(v)){render();return;}m.set(person.id,{status:"IN_PERSON",position:v});render();};row.append(sel);}
+ root.append(row);}
+ if(mode===2){const specials=make("div",undefined,"trial-special");for(const [k,label] of [["inPerson","특별 대면"],["zoom","특별 줌"]]){const l=make("label",label);l.append(trialCountInput(trial.special[k],v=>{trial.special[k]=v;}));specials.append(l);}root.append(specials);}else root.append(make("p","이번 간이 좌석 시험은 정규 가상 성원만 사용합니다. 특별 참석자와 3D 좌석 UI는 기존 전체 시험판에서 검증합니다.","hint"));
+ const o=trialObservation(mode,trial);root.append(make("p",o.ready?"대면 "+o.inPerson+"명 · 줌 "+o.zoom+"명 · 총 "+o.total+"명":"모든 성원의 상태와 필요한 좌석을 지정하세요.","total"));return root;
+}
 function render(){
  state.textContent=verified?"MASTER_ADMIN · 본인 서버 조회 확인":"비로그인 · 로컬 집계";
  nav.replaceChildren();
@@ -32,20 +98,30 @@ function render(){
   const h=document.createElement("h2");h.textContent=({appointments:"임명관리",vehicles:"차량관리",statistics:"통계",settings:"설정"})[page];panel.append(h);
   const p=document.createElement("p");p.textContent="실제 업무 데이터 연결 전입니다. 읽기 및 쓰기는 아직 잠겨 있습니다.";panel.append(p);return;
  }
- const selector=document.createElement("div");selector.className="modes";
- for(const n of verified?[1,2,3]:[1]){const b=document.createElement("button");b.textContent="모드 "+n;b.setAttribute("aria-pressed",String(mode===n));b.onclick=()=>{if(!verified&&n!==1)return;mode=n;render();};selector.append(b);}
+ if(verified){
+  const switcher=make("div",undefined,"trial-switch");switcher.append(make("p",trialOn?"가상 데이터 시험 중 · 실제 입력과 분리":"실제 업무 저장은 잠겨 있습니다.","hint"));
+  switcher.append(trialButton(trialOn?"가상 시험 종료":"가상 데이터 3모드 시험 시작",()=>{if(!verified)return;if(trialOn&&!confirm("가상 시험 입력만 초기화하고 종료할까요?"))return;trialOn=!trialOn;trial=newTrial();render();}));
+  panel.append(switcher);
+  const options=make("div",undefined,"trial-choices");
+  for(const n of [1,2,3]){const l=make("label");const cb=make("input");cb.type="checkbox";cb.checked=selectedModes.includes(n);cb.onchange=()=>{try{const next=cb.checked?[...selectedModes,n]:selectedModes.filter(x=>x!==n);selectedModes=permittedModes(verified,next);if(!selectedModes.includes(mode))mode=selectedModes[0];render();}catch{cb.checked=!cb.checked;}};l.append(cb,document.createTextNode(" 모드 "+n));options.append(l);}panel.append(options);
+ }
+ const selector=make("div",undefined,"modes");
+ for(const n of verified?selectedModes:[1]){const b=trialButton("모드 "+n+" 입력",()=>{if(!verified&&n!==1)return;mode=n;render();});b.setAttribute("aria-pressed",String(mode===n));selector.append(b);}
  panel.append(selector);
+ if(trialOn&&verified){const compare=make("div",undefined,"trial-result");compare.id="trial-result";panel.append(compare);renderTrialStatus();}
  const h=document.createElement("h2");h.textContent=({1:"숫자 집계",2:"성원별 명단 집계",3:"좌석 집계"})[mode];panel.append(h);
- if(mode!==1){const p=document.createElement("p");p.textContent="실제 명단·좌석 및 저장 권한 연결 전입니다. 가상 데이터 시험판에서 화면과 다중 모드 검증을 시험할 수 있습니다.";panel.append(p);return;}
+ if(mode!==1){if(trialOn&&verified){panel.append(renderTrialRoster());}else{panel.append(make("p","실제 명단·좌석 및 저장 권한 연결 전입니다. 위 가상 데이터 시험을 시작하거나 기존 전체 시험판을 이용하세요.","hint"));}return;}
+ const activeCounts=trialOn&&verified?trial.counts:counts;
  const grid=document.createElement("div");grid.className="counts";const total=document.createElement("p");total.className="total";total.setAttribute("aria-live","polite");
- function refresh(){const a=counts.slice(0,5).reduce((s,v)=>s+v,0);total.textContent="대면 "+a+"명 · 줌 "+counts[5]+"명 · 총 "+(a+counts[5])+"명";}
- labels.forEach((label,i)=>{const card=document.createElement("div");card.className="counter";const l=document.createElement("label");l.textContent=label;const input=document.createElement("input");input.type="number";input.inputMode="numeric";input.min="0";input.max="9999";input.step="1";input.value=String(counts[i]);l.append(input);card.append(l);
+ function refresh(){const a=activeCounts.slice(0,5).reduce((s,v)=>s+v,0);total.textContent="대면 "+a+"명 · 줌 "+activeCounts[5]+"명 · 총 "+(a+activeCounts[5])+"명";renderTrialStatus();}
+ function invalidate(){if(trialOn&&verified){trial.oneReady=false;const cb=document.getElementById("trial-one-ready");if(cb)cb.checked=false;}}
+ labels.forEach((label,i)=>{const card=document.createElement("div");card.className="counter";const l=document.createElement("label");l.textContent=label;const input=document.createElement("input");input.type="number";input.inputMode="numeric";input.min="0";input.max="9999";input.step="1";input.value=String(activeCounts[i]);l.append(input);card.append(l);
  const buttons=document.createElement("div");buttons.className="steps";
- function set(n){counts[i]=n;input.value=String(n);refresh();}
- input.addEventListener("input",()=>{if(/^\d+$/.test(input.value)){const n=Number(input.value);if(Number.isSafeInteger(n)&&n>=0&&n<=9999){counts[i]=n;refresh();}}});input.addEventListener("change",()=>{input.value=String(counts[i]);});
- for(const step of [-1,1]){const b=document.createElement("button");b.textContent=step===1?"+":"−";b.setAttribute("aria-label",label+(step===1?" 증가":" 감소"));b.onclick=()=>{const n=Math.max(0,Math.min(9999,counts[i]+step));if(n!==counts[i]){set(n);vibrate(step);}};buttons.append(b);}card.append(buttons);grid.append(card);});
- panel.append(grid,total);refresh();const p=document.createElement("p");p.className="hint";p.textContent="현재 화면의 메모리 집계입니다. 서버 저장 없음 · 새로고침 또는 페이지 종료 시 사라집니다.";panel.append(p);
- const reset=document.createElement("button");reset.textContent="숫자 초기화";reset.onclick=()=>{if(confirm("현재 화면의 집계 숫자를 모두 초기화할까요?")){counts.fill(0);render();}};panel.append(reset);
+ function set(n){if(activeCounts[i]!==n)invalidate();activeCounts[i]=n;input.value=String(n);refresh();}
+ input.addEventListener("input",()=>{if(/^\d+$/.test(input.value)){const n=Number(input.value);if(Number.isSafeInteger(n)&&n>=0&&n<=9999){if(activeCounts[i]!==n)invalidate();activeCounts[i]=n;refresh();}}});input.addEventListener("change",()=>{input.value=String(activeCounts[i]);});
+ for(const step of [-1,1]){const b=document.createElement("button");b.textContent=step===1?"+":"−";b.setAttribute("aria-label",label+(step===1?" 증가":" 감소"));b.onclick=()=>{const n=Math.max(0,Math.min(9999,activeCounts[i]+step));if(n!==activeCounts[i]){set(n);vibrate(step);}};buttons.append(b);}card.append(buttons);grid.append(card);});
+ panel.append(grid,total);if(trialOn&&verified){const l=make("label",undefined,"trial-confirm");const cb=make("input");cb.type="checkbox";cb.id="trial-one-ready";cb.checked=trial.oneReady;cb.onchange=()=>{trial.oneReady=cb.checked;renderTrialStatus();};l.append(cb,document.createTextNode(" 모드 1 집계 완료 확인"));panel.append(l);}refresh();const p=document.createElement("p");p.className="hint";p.textContent=trialOn&&verified?"가상 숫자 집계 · 실제 모드 1과 분리 · 서버 저장 없음":"현재 화면의 메모리 집계입니다. 서버 저장 없음 · 새로고침 또는 페이지 종료 시 사라집니다.";panel.append(p);
+ const reset=document.createElement("button");reset.textContent="숫자 초기화";reset.onclick=()=>{if(confirm("현재 화면의 집계 숫자를 모두 초기화할까요?")){activeCounts.fill(0);invalidate();render();}};panel.append(reset);
 }
 render();
 const show = text => {status.textContent = text;};
