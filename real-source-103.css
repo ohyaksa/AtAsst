@@ -164,3 +164,106 @@
 .at-haptic-buttons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
 .at-haptic-buttons button{min-height:44px;padding:4px;font-size:12px}
 @media(min-width:700px),(orientation:landscape) and (min-width:500px){#panel .real-mode3-workspace.has-picker{grid-template-rows:minmax(0,1fr)}}
+
+/* 1207-015: compact physical-style attendance controls; provisional existing blue/violet palette. */
+#panel .real-mode2-group .real-mode2-col[data-gender="남자"] .real-mode2-name.is-absent{background:#d6e0ed;color:#244b78;border-color:#93a9c4;text-decoration:line-through 4px #c62020}
+#panel .real-mode2-group .real-mode2-col[data-gender="여자"] .real-mode2-name.is-absent{background:#f5d5db;color:#87333d;border-color:#d9a3ae;text-decoration:line-through 4px #c62020}
+#panel .real-mode2-person{padding:1px;gap:2px;margin:3px 0}
+#panel .real-mode2-person .real-mode2-name,#panel .real-mode2-person .real-attendance-button{box-sizing:border-box;min-height:35px;height:35px;min-width:0;margin:0;padding:2px 0;line-height:1.05;border-radius:8px}
+#panel .real-mode2-person .real-attendance-button{font-size:clamp(10px,3vw,13px);font-weight:750;color:#2459a5;background:linear-gradient(#fff,#eaf1fa);border:1px solid #a6b9d4;box-shadow:0 2px 0 #b5c2d5,inset 0 1px 0 #fff;transition:transform 80ms,box-shadow 80ms,background 100ms}
+#panel .real-mode2-person .real-attendance-button[data-status="ZOOM"]{color:#7040a5;background:linear-gradient(#fff,#f2eafa);border-color:#c6b4db;box-shadow:0 2px 0 #c9b8db,inset 0 1px 0 #fff}
+#panel .real-mode2-person .real-attendance-button[aria-pressed="true"]{color:#fff;background:linear-gradient(#356ac1,#224e99);border-color:#244c92;box-shadow:inset 0 2px 4px #132f6980,0 1px 0 #a0b6d5;transform:translateY(1px)}
+#panel .real-mode2-person .real-attendance-button[data-status="ZOOM"][aria-pressed="true"]{background:linear-gradient(#8752bd,#633393);border-color:#653b99;box-shadow:inset 0 2px 4px #40236580,0 1px 0 #c6b5df}
+#panel .real-mode2-person .real-attendance-button:active,#panel .real-mode2-person .real-mode2-name:active{transform:translateY(2px) scale(.98);box-shadow:inset 0 2px 5px #17362b42}
+#panel .real-other-row{align-items:flex-start}
+#panel .real-other-row .real-seat-zone{align-self:flex-start;margin:0}
+#panel .real-other-row .real-seat-zone h4{height:22px;line-height:22px;white-space:nowrap}
+#panel .real-mode3-status-lists{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:8px 0}
+#panel .real-mode3-status-list{min-width:0;margin:0;padding:6px;background:#f1ebfb;border-color:#d1c0e4}
+#panel .real-mode3-status-list[data-status="ABSENT"]{background:#fce9e9;border-color:#e6c1c1}
+#panel .real-mode3-status-list h4{margin:0 0 5px;font-size:13px;text-align:center}
+#panel .real-status-names{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+#panel .real-status-names span{padding:3px 5px;border-radius:5px;background:#ffffffa8;font-size:12px;overflow-wrap:anywhere}
+
+/* 1207-016 approved palette C and tactile switch state */
+#panel .real-mode2-person .real-attendance-button{position:relative;display:flex;align-items:center;justify-content:center;color:#15716f;background:linear-gradient(180deg,#f9ffff 0%,#e4f7f5 72%,#c5e9e6 100%);border-color:#77b9b5;box-shadow:0 3px 0 #78a7a4,0 4px 3px #244e4c24,inset 0 1px 1px #fff;transform:translateY(0);transition:transform 85ms,box-shadow 85ms,background 100ms}
+#panel .real-mode2-person .real-attendance-button[data-status="ZOOM"]{color:#394d8f;background:linear-gradient(180deg,#fff 0%,#eef0fb 72%,#dce2f5 100%);border-color:#a0afd7;box-shadow:0 3px 0 #9ba8c8,0 4px 3px #293b7024,inset 0 1px 1px #fff}
+#panel .real-mode2-person .real-attendance-button[aria-pressed="true"]{color:#fff;background:linear-gradient(180deg,#15716f,#24a09e);border-color:#11615e;box-shadow:inset 0 3px 6px #0c4a4a9e,inset 0 -1px 1px #ffffff4a,0 1px 0 #e3f5f4;transform:translateY(2px)}
+#panel .real-mode2-person .real-attendance-button[data-status="ZOOM"][aria-pressed="true"]{background:linear-gradient(180deg,#394d8f,#6176b8);border-color:#31417d;box-shadow:inset 0 3px 6px #192b638f,inset 0 -1px 1px #ffffff40,0 1px 0 #e9edf8}
+#panel .real-mode2-person .real-attendance-button:active{transform:translateY(3px);box-shadow:inset 0 3px 5px #17362b60}
+#panel .real-attendance-icon{width:21px;height:21px;display:block;flex-shrink:0;pointer-events:none}
+#panel .at-settings-menu{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:6px 0}
+#panel .at-settings-tile{display:flex;align-items:center;text-align:left;min-width:0;min-height:78px;gap:6px;padding:8px;background:linear-gradient(#fff,#eef6f2);border-color:#b2cfc2;border-radius:12px;box-shadow:0 2px 0 #c7d9d0}
+#panel .at-settings-tile:active{transform:translateY(2px);box-shadow:inset 0 2px 5px #174d3d22}
+#panel .at-settings-icon{flex:0 0 26px;width:26px;height:26px;color:#145344}
+#panel .at-settings-icon svg{width:100%;height:100%}
+#panel .at-settings-label{display:flex;flex-direction:column;min-width:0;gap:4px;flex:1}
+#panel .at-settings-label strong{font-size:12px;line-height:1.3;word-break:keep-all}
+#panel .at-settings-label small{font-size:10px;color:#526b60;line-height:1.35;overflow-wrap:anywhere}
+#panel .at-settings-chevron{font-size:19px;color:#648679}
+#panel .at-settings-back{min-height:36px;padding:5px 10px;font-size:13px;margin-bottom:4px}
+#panel .at-import details{margin:10px 0;padding:8px;border:1px solid #dce6e0;border-radius:8px}
+@media(prefers-reduced-motion:reduce){#panel .real-mode2-person .real-attendance-button{transition:none}}
+
+/* 1207-017: fixed switch socket and separately moving molded keycap.
+   Stable hit box; visual depth is entirely within the existing 35px row. */
+#panel .real-mode2-person .real-attendance-button{
+ --sw-ink:#155a57;--sw-light:#f8fffd;--sw-mid:#d1efeb;--sw-edge:#98cbc5;
+ --sw-rim:#5e9690;--sw-wall:#427d77;--sw-on:#24a09e;--sw-on-dark:#15716f;--sw-well:#104e4b;
+ position:relative;display:block;box-sizing:border-box;height:35px;min-height:35px;padding:0;
+ border:1px solid #a2b9b3;border-radius:9px;isolation:isolate;overflow:visible;
+ color:var(--sw-ink);background:linear-gradient(180deg,#cad8d3,#f6faf7 80%);
+ box-shadow:inset 0 1px 2px #344b454d,0 1px 0 #fff;
+ transform:none;transition:none;touch-action:manipulation;
+}
+#panel .real-mode2-person .real-attendance-button[data-status="ZOOM"]{
+ --sw-ink:#394d8f;--sw-light:#fbfcff;--sw-mid:#e0e6fa;--sw-edge:#aebde8;
+ --sw-rim:#899bc9;--sw-wall:#536a9f;--sw-on:#6176b8;--sw-on-dark:#394d8f;--sw-well:#263664;
+ color:var(--sw-ink);background:linear-gradient(180deg,#cbd3e2,#f7f8fc 80%);border-color:#a5b1cc;
+ box-shadow:inset 0 1px 2px #34425b4d,0 1px 0 #fff;
+}
+#panel .real-mode2-person .real-attendance-button .real-switch-cap{
+ position:absolute;inset:0 1px 5px;display:flex;align-items:center;justify-content:center;
+ border:1px solid var(--sw-rim);border-radius:7px;pointer-events:none;
+ color:var(--sw-ink);background:linear-gradient(180deg,var(--sw-light) 0%,var(--sw-mid) 42%,var(--sw-edge) 100%);
+ box-shadow:inset 0 2px 1px #fffffff2,inset 1px 0 1px #ffffffa0,inset -1px -1px 2px #263e4930,0 4px 0 var(--sw-wall),0 5px 2px #102e3340;
+ text-shadow:0 1px 0 #ffffffc9;font-weight:800;transform:translateY(0);
+ transition:transform 90ms ease,box-shadow 90ms ease,background 90ms ease;
+}
+#panel .real-mode2-person .real-attendance-button .real-switch-cap::before{
+ content:"";position:absolute;top:3px;left:4px;right:4px;height:35%;border-radius:5px 5px 50% 50%;
+ background:linear-gradient(#ffffff91,#ffffff00);pointer-events:none;
+}
+#panel .real-mode2-person .real-attendance-button[aria-pressed="true"],
+#panel .real-mode2-person .real-attendance-button[data-status="ZOOM"][aria-pressed="true"]{
+ color:#fff;background:var(--sw-well);border-color:var(--sw-well);
+ box-shadow:inset 0 3px 5px #0008,inset 0 -1px 1px #ffffff50,0 1px 0 #fff;transform:none;
+}
+#panel .real-mode2-person .real-attendance-button[aria-pressed="true"] .real-switch-cap{
+ transform:translateY(4px);border-color:var(--sw-on-dark);color:#fff;
+ background:linear-gradient(180deg,var(--sw-on-dark) 0%,var(--sw-on) 100%);
+ box-shadow:inset 0 3px 5px #0005,inset 0 -2px 1px #ffffff40,0 0 1px #0008;text-shadow:none;
+}
+#panel .real-mode2-person .real-attendance-button[aria-pressed="true"] .real-switch-cap::before{opacity:.12}
+#panel .real-mode2-person .real-attendance-button:not(:disabled):active{
+ transform:none;box-shadow:inset 0 3px 5px #0006;
+}
+#panel .real-mode2-person .real-attendance-button:not(:disabled):active .real-switch-cap{
+ transform:translateY(4px);box-shadow:inset 0 3px 5px #0005,inset 0 -1px 1px #fff7;
+}
+#panel .real-mode2-person .real-attendance-icon{width:21px;height:21px;z-index:1}
+@media(prefers-reduced-motion:reduce){#panel .real-mode2-person .real-attendance-button .real-switch-cap{transition:none}}
+
+/* 1207-018: icon-only switches, gender-specific 2px absence mark, per-group legend.
+   Legend occupies exactly one normal male row; female column starts immediately. */
+#panel .real-mode2-group .real-mode2-col[data-gender="남자"] .real-mode2-name.is-absent,
+#panel .real-mode2-group .real-mode2-col[data-gender="여자"] .real-mode2-name.is-absent{ text-decoration-thickness:2px; }
+#panel .real-mode2-key{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.38fr);align-items:center;gap:2px;box-sizing:border-box;min-height:37px;height:37px;padding:1px;margin:3px 0;min-width:0;border:0;background:transparent;color:#526b60;font-size:clamp(9px,2.6vw,11px);line-height:1.05;text-align:center}
+#panel .real-mode2-key-absence{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:0;white-space:nowrap}
+#panel .real-mode2-key-absence span:last-child{color:#a32c2c;text-decoration:line-through 2px #c62020}
+#panel .real-mode2-key-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px;min-width:0}
+#panel .real-mode2-key-icon{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;gap:1px;color:#155a57;white-space:nowrap}
+#panel .real-mode2-key-icon[data-status="ZOOM"]{color:#394d8f}
+#panel .real-mode2-key-icon .real-attendance-icon{width:17px;height:17px}
+#panel .real-mode2-person .real-attendance-button[data-press="down"] .real-switch-cap{transform:translateY(4px);box-shadow:inset 0 3px 5px #0005,inset 0 -1px 1px #fff7}
+#panel .real-mode2-person .real-attendance-button[data-press="down"]{transform:none;box-shadow:inset 0 3px 5px #0006}

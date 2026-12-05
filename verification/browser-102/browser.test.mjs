@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const {chromium}=await import(pathToFileURL(join(process.env.RUNNER_TEMP,'atasst-browser-102/node_modules/playwright/index.mjs')).href);
-const allowed=new Set(['index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','atasst-haptic.js']);
+const allowed=new Set(['index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','atasst-haptic.js','atasst-settings.js']);
 const server=createServer(async(req,res)=>{const p=new URL(req.url,'http://localhost').pathname.slice(1)||'index.html';if(!allowed.has(p)){res.writeHead(404);res.end();return;}try{const file=await readFile(p);res.writeHead(200,{'Content-Type':p.endsWith('.css')?'text/css':p.endsWith('.js')?'application/javascript':'text/html; charset=utf-8'});res.end(file);}catch{res.writeHead(500);res.end();}});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin='http://127.0.0.1:'+server.address().port;
@@ -53,7 +53,7 @@ try{
    const button=(text,fn)=>{const e=make('button',text);e.type='button';e.onclick=fn;return e;};
    const people=['남자','여자','남자','여자','여자','남자','여자'].map((gender,i)=>({person_id:'p'+i,display_name:['가나다','라마바','사아자차카타','파하가','나다라','마바사','아자차'][i],gender,group_id:i<5?'g1':'g2',group_name:i<5?'G1':'G2'}));
    for(let i=0;i<45;i++)people.push({person_id:'extra'+i,display_name:'테스트'+String(i).padStart(2,'0'),gender:i%2?'여자':'남자',group_id:'g3',group_name:'G3'});
-   const seats=[['left',1,1],['left',1,2],['left',2,1],['center',1,1],['right',1,1],...Array.from({length:20},(_,i)=>['left',i+3,1])].map(([kind,source_row,source_col],i)=>({seat_id:'s'+i,kind,source_row,source_col,source_col_span:1,label:'S'+i}));
+   const seats=[['left',1,1],['left',1,2],['left',2,1],['center',1,1],['right',1,1],['sound',17,1],['mic',19,2],['attendant',21,3],['eldersOther',25,1],['eldersOther',26,2],...Array.from({length:20},(_,i)=>['left',i+3,1])].map(([kind,source_row,source_col],i)=>({seat_id:'s'+i,kind,source_row,source_col,source_col_span:1,label:'S'+i}));
    const schema='atasst-private-source-v1',payload_json=JSON.stringify({schema,people,seats,vehicles:[],appointments:[],meeting_dates:[]});
    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload_json))),b=>b.toString(16).padStart(2,'0')).join('');
    const ops=AtRealSource103.create({make,button,refresh:()=>{},authorized:()=>true,read:async()=>({schema,payload_json,sha256}),vibrate:step=>navigator.vibrate(step>0?[40]:[40,60,40])});
@@ -61,31 +61,42 @@ try{
   });
   for(const width of [320,390,430]){
    await page.setViewportSize({width,height:780});
-   const geo=await page.locator('.real-mode2-person').first().evaluate(row=>{const n=row.querySelector('.real-mode2-name').getBoundingClientRect(),r=[...row.querySelectorAll('.trial-radios label')].map(x=>x.getBoundingClientRect());return {same:Math.abs(n.top-r[0].top)<2&&Math.abs(r[0].top-r[1].top)<2,ordered:n.right<=r[0].left+1&&r[0].right<=r[1].left+1};});
+   const geo=await page.locator('.real-mode2-person').first().evaluate(row=>{const n=row.querySelector('.real-mode2-name').getBoundingClientRect(),r=[...row.querySelectorAll('.real-attendance-button')].map(x=>x.getBoundingClientRect());return {same:Math.abs(n.top-r[0].top)<2&&Math.abs(r[0].top-r[1].top)<2,ordered:n.right<=r[0].left+1&&r[0].right<=r[1].left+1};});
    assert(geo.same&&geo.ordered);pass('mode2 one-line controls '+width+'px');
   }
   const groupInfo=await page.locator('.real-mode2-group').evaluateAll(groups=>groups.map(g=>({id:g.dataset.groupId,counts:[...g.querySelectorAll('.real-mode2-col')].map(c=>[c.dataset.gender,c.querySelectorAll('.real-mode2-person').length])})));
   assert.deepEqual(groupInfo,[{id:'g1',counts:[['남자',2],['여자',3]]},{id:'g2',counts:[['남자',1],['여자',1]]},{id:'g3',counts:[['남자',23],['여자',22]]}]);pass('mode2 group-first paired gender columns');
-  const alignment=await page.locator('.real-mode2-group').evaluateAll(groups=>groups.map(g=>({top:g.getBoundingClientRect().top,bottom:g.getBoundingClientRect().bottom,starts:[...g.querySelectorAll('.real-mode2-col .real-mode2-person:first-of-type')].map(e=>e.getBoundingClientRect().top)})));
-  assert.equal(alignment.length,3);for(let i=0;i<alignment.length;i++){const g=alignment[i];assert.equal(g.starts.length,2);assert(Math.abs(g.starts[0]-g.starts[1])<1);if(i>0)assert(g.top>=alignment[i-1].bottom);}pass('mode2 next group begins after both columns finish');
+  for(const width of [320,360,390,430]){
+   await page.setViewportSize({width,height:780});
+   const alignment=await page.locator('.real-mode2-group').evaluateAll(groups=>groups.map(g=>{const male=g.querySelector('[data-gender="남자"]'),female=g.querySelector('[data-gender="여자"]'),legend=male.querySelector('.real-mode2-key'),m=male.querySelector('.real-mode2-person'),w=female.querySelector('.real-mode2-person');return {top:g.getBoundingClientRect().top,bottom:g.getBoundingClientRect().bottom,legend:legend.getBoundingClientRect().top,legendBottom:legend.getBoundingClientRect().bottom,m:m.getBoundingClientRect().top,w:w.getBoundingClientRect().top,icons:legend.querySelectorAll('svg').length,overflow:legend.scrollWidth>legend.clientWidth+1};}));
+   assert.equal(alignment.length,3);for(let i=0;i<alignment.length;i++){const g=alignment[i];assert(Math.abs(g.legend-g.w)<1,'legend and female first row: '+JSON.stringify(g));assert(g.m>=g.legendBottom&&g.m>g.w);assert.equal(g.icons,2);assert(!g.overflow);if(i>0)assert(g.top>=alignment[i-1].bottom);}pass('mode2 male legend / female starts immediately '+width+'px');
+  }
+  assert.equal(await page.locator('.real-mode2-col h3').count(),0);assert.equal(await page.locator('.real-mode2-person input[type=radio]').count(),0);assert.equal(await page.locator('.real-attendance-button').first().evaluate(e=>e.getBoundingClientRect().height),35);pass('mode2 compact ordinary buttons and hidden gender headings');
   assert.equal(await page.locator('.real-group-jump button').count(),3);await expectPulse(page,()=>page.locator('.real-group-jump button').filter({hasText:'G2'}).tap(),[[25]],'mode2 group jump haptic');
   await page.setViewportSize({width:390,height:780});
   const row=page.locator('.real-mode2-person').filter({has:page.locator('.real-mode2-name').filter({hasText:/^가나다$/})});
-  const face=row.locator('label').filter({hasText:'대면'}),zoom=row.locator('label').filter({hasText:'줌'}),name=row.locator('.real-mode2-name');
+  const face=row.locator('.real-attendance-button[data-status="IN_PERSON"]'),zoom=row.locator('.real-attendance-button[data-status="ZOOM"]'),name=row.locator('.real-mode2-name');
+  const beforeButton=await face.evaluate(e=>{const cap=e.querySelector('.real-switch-cap'),s=getComputedStyle(cap);return {text:e.innerText,shadow:s.boxShadow,background:s.backgroundImage,top:cap.getBoundingClientRect().top-e.getBoundingClientRect().top,height:e.getBoundingClientRect().height};});assert.equal(beforeButton.text,'');assert.equal(await face.locator('svg[data-symbol="in-person"]').count(),1);assert.equal(await zoom.locator('svg[data-symbol="video-meeting"]').count(),1);assert.equal(beforeButton.height,35);pass('mode2 icons before selection');
+  await face.evaluate(e=>e.scrollIntoView({block:'center',inline:'nearest'}));const faceBox=await face.boundingBox();assert(await face.evaluate(e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),'switch center must not be covered by sticky header');await page.mouse.move(faceBox.x+faceBox.width/2,faceBox.y+faceBox.height/2);await page.mouse.down();await page.waitForTimeout(120);
+  const down=await face.evaluate(e=>({top:e.querySelector('.real-switch-cap').getBoundingClientRect().top-e.getBoundingClientRect().top,pressed:e.getAttribute('aria-pressed'),text:e.innerText}));assert(down.top>beforeButton.top+3);assert.equal(down.pressed,'false');assert.equal(down.text,'');assert.equal(await face.getAttribute('data-press'),'down');await page.mouse.move(faceBox.x-20,faceBox.y-20);await page.mouse.up();await page.waitForTimeout(120);assert.equal(await face.getAttribute('aria-pressed'),'false');assert.equal(await face.getAttribute('data-press'),null);pass('physical switch depresses while held, cancel releases without selecting');
   await expectPulse(page,()=>face.tap(),[[50]],'haptic mode2 initial in-person');
+  await page.waitForTimeout(120);const afterButton=await face.evaluate(e=>{const cap=e.querySelector('.real-switch-cap'),s=getComputedStyle(cap);return {text:e.innerText,icon:!!e.querySelector('svg'),shadow:s.boxShadow,background:s.backgroundImage,pressed:e.getAttribute('aria-pressed'),top:cap.getBoundingClientRect().top-e.getBoundingClientRect().top,height:e.getBoundingClientRect().height};});assert.equal(afterButton.text,'');assert(afterButton.icon&&afterButton.pressed==='true');assert.notEqual(afterButton.shadow,beforeButton.shadow);assert(afterButton.background.includes('21, 113, 111'));assert(afterButton.top>beforeButton.top+3);assert.equal(afterButton.height,beforeButton.height);pass('mode2 palette C in-person icon and recessed state');
   await expectPulse(page,()=>zoom.tap(),[[150,80,150]],'haptic mode2 changed status warning');
+  assert.equal(await face.innerText(),'');assert.equal(await face.locator('svg[data-symbol="in-person"]').count(),1);assert.equal(await zoom.innerText(),'');assert.equal(await zoom.locator('svg').count(),1);await page.waitForTimeout(120);assert((await zoom.evaluate(e=>getComputedStyle(e.querySelector('.real-switch-cap')).backgroundImage)).includes('57, 77, 143'));assert.equal(await zoom.locator('svg[data-symbol="video-meeting"]').count(),1);assert.equal(await zoom.locator('svg circle').count(),1);assert.equal(await face.evaluate(e=>getComputedStyle(e.querySelector('.real-switch-cap')).transform),'matrix(1, 0, 0, 1, 0, 0)');pass('mode2 monitor meeting icon, persistent recess and mutual exclusion');
   await expectPulse(page,()=>name.tap(),[[150,80,150]],'haptic mode2 existing status to absent warning');
-  assert.equal(await name.evaluate(b=>getComputedStyle(b).textDecorationLine),'line-through');
+  assert.equal(await name.evaluate(b=>getComputedStyle(b).textDecorationLine),'line-through');assert.equal(await name.evaluate(b=>getComputedStyle(b).textDecorationThickness),'2px');pass('mode2 thinner absence strike');
   await expectPulse(page,()=>name.tap(),[[150,80,150]],'haptic mode2 absent removal warning');
   await expectPulse(page,()=>name.tap(),[[130]],'haptic mode2 initial absent');
-  await expectPulse(page,()=>page.locator('.real-mode2-person').filter({has:page.locator('.real-mode2-name').filter({hasText:/^라마바$/})}).locator('label').filter({hasText:'줌'}).tap(),[[45,65,45]],'haptic mode2 initial zoom');
+  await expectPulse(page,()=>page.locator('.real-mode2-person').filter({has:page.locator('.real-mode2-name').filter({hasText:/^라마바$/})}) .locator('.real-attendance-button[data-status="ZOOM"]').tap(),[[45,65,45]],'haptic mode2 initial zoom');
   page.once('dialog',d=>d.dismiss());
   await expectPulse(page,()=>page.getByRole('button',{name:'카운팅 완료하기',exact:true}).tap(),[[150,80,150]],'haptic mode2 incomplete completion cancel');
   assert.equal(await page.locator('.real-mode2-person[data-status="UNSELECTED"]').count(),50);
   page.once('dialog',d=>d.accept());
   await expectPulse(page,()=>page.getByRole('button',{name:'카운팅 완료하기',exact:true}).tap(),[[150,80,150],[50]],'haptic mode2 incomplete completion consent');
   assert.equal(await page.locator('.real-mode2-person[data-status="UNSELECTED"]').count(),0);
+  const colors=await page.locator('.real-mode2-col').evaluateAll(es=>es.slice(0,2).map(e=>getComputedStyle(e.querySelector('.real-mode2-name.is-absent')).backgroundColor));assert.notEqual(colors[0],colors[1]);pass('mode2 different male and female absence colors');
   await page.evaluate(()=>atTestRender(3));
+  const other=await page.locator('.real-other-row .real-seat').evaluateAll(es=>es.map(e=>e.getBoundingClientRect().top));assert.equal(other.length,5);assert(other.every(y=>Math.abs(y-other[0])<1));pass('mode3 special zone seats share same display row');
   const first=page.locator('[data-seat-id="s0"]'),second=page.locator('[data-seat-id="s1"]');
   const initial=await first.boundingBox();await expectPulse(page,()=>first.tap(),[[25]],'haptic mode3 empty seat selection');
   assert.equal(await page.locator('.real-inline-picker').count(),1);assert.equal(await page.locator('dialog.real-picker').count(),0);
@@ -108,10 +119,10 @@ try{
   const preserved=await page.evaluate(()=>{
    const hall=document.querySelector('.real-hall'),pick=document.querySelector('.real-inline-picker');
    hall.scrollTop=90;pick.scrollTop=90;const before=[hall.scrollTop,pick.scrollTop];
-   const state=atTestOps.captureDraft(3);state.values.set('p1','ZOOM');atTestOps.restoreDraft(3,state);
+   const state=atTestOps.captureDraft(3);state.values.set('p1','ZOOM');state.values.set('p3','ABSENT');atTestOps.restoreDraft(3,state);
    return {same:hall===document.querySelector('.real-hall')&&pick===document.querySelector('.real-inline-picker'),before,after:[hall.scrollTop,pick.scrollTop],zoom:atTestOps.captureDraft(3).values.get('p1')};
   });
-  assert(preserved.same&&preserved.zoom==='ZOOM');assert.deepEqual(preserved.after,preserved.before);pass('mode3 realtime update preserves picker and scroll');
+  assert(preserved.same&&preserved.zoom==='ZOOM');assert.deepEqual(preserved.after,preserved.before);pass('mode3 realtime update preserves picker and scroll');assert((await page.locator('.real-mode3-status-list[data-status="ZOOM"]').innerText()).includes('라마바'));assert((await page.locator('.real-mode3-status-list[data-status="ABSENT"]').innerText()).includes('파하가'));pass('mode3 bottom status names update');
   await page.evaluate(()=>{atTestRender(2);atTestRender(3);});
   assert.equal(await page.locator('.real-inline-picker').count(),1);assert.equal(await first.innerText(),'가나다');pass('mode3 mode roundtrip preserves picker and assignments');
   const scrollPanels=await page.locator('.real-hall,.real-inline-picker').evaluateAll(es=>es.map(e=>({height:e.clientHeight,scroll:e.scrollHeight,overflow:getComputedStyle(e).overflowY,overscroll:getComputedStyle(e).overscrollBehaviorY})));
@@ -120,7 +131,21 @@ try{
    const el=page.locator(selector);await el.evaluate(e=>e.scrollTop=0);const r=await el.boundingBox();await page.mouse.move(r.x+r.width/2,r.y+r.height/2);await page.mouse.wheel(0,180);await page.waitForFunction(sel=>document.querySelector(sel).scrollTop>0,selector);await el.evaluate(e=>e.scrollTop=0);pass('mode3 scroll gesture '+selector);
   }
   await page.locator('.real-inline-picker button').filter({hasText:'완료'}).click();assert.equal(await page.locator('.real-inline-picker').count(),0);assert.equal(await first.innerText(),'가나다');pass('mode3 close preserves assignments');
-  await page.evaluate(()=>{const panel=document.querySelector('#panel');panel.replaceChildren();AtHaptic.render(panel);});
+  await page.evaluate(()=>{
+   const panel=document.querySelector('#panel'),make=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;},button=(text,fn)=>{const b=make('button',text);b.type='button';b.onclick=fn;return b;};
+   const data={schema:'atasst-private-source-v1',people:[{person_id:'p1',display_name:'시험',gender:'남자',group_id:'g1',group_name:'G1',source_group_history:{},source_attendee_type:''}],vehicles:[],meeting_dates:[],appointments:[],seats:[],source_files:[]};
+   let menu;const refresh=()=>{panel.replaceChildren();menu.render(panel);};
+   const intake=AtSourceIntake105.create({make,button,authorized:()=>true,refresh,readState:async()=>({revision:2,sha256:'a'.repeat(64),data}),save:async()=>{throw Error('MUST_NOT_WRITE');},afterSave:()=>{}});
+   menu=AtSettings.create({make,button,authorized:()=>true,refresh,intake,readState:async()=>({revision:2,data}),checkRole:async()=> 'MASTER_ADMIN · ACTIVE · PASS'});
+   refresh();
+  });
+  assert.equal(await page.locator('[data-settings-section]').count(),8);pass('settings eight section menu');
+  await page.locator('[data-settings-section="people"]').tap();await page.getByText('서버 원본 확인',{exact:false}).first().waitFor();assert.equal(await page.locator('.at-import input[type=file]').count(),0);assert.equal(await page.locator('.at-import-scroll input').first().inputValue(),'p1');pass('settings scoped existing data edit');
+  await page.getByRole('button',{name:'‹ 설정 목록'}).tap();await page.locator('[data-settings-section="excel"]').tap();await page.getByText('고급 · 최초 전체 자료 등록',{exact:true}).tap();await page.getByRole('button',{name:'신규 전체 자료 작성'}).tap();await page.getByText('신규 전체 작성은 차단됩니다.',{exact:false}).waitFor();assert.equal(await page.locator('.at-import-scroll input').first().inputValue(),'p1');pass('settings existing source cannot start blank full replacement');
+  await page.getByRole('button',{name:'‹ 설정 목록'}).tap();await page.locator('[data-settings-section="versions"]').tap();await page.getByText('현재 버전: 2',{exact:true}).waitFor();pass('settings current version server read');
+  await page.getByRole('button',{name:'‹ 설정 목록'}).tap();await page.locator('[data-settings-section="permissions"]').tap();await page.getByRole('button',{name:'현재 권한 서버 재확인'}).tap();await page.getByText('MASTER_ADMIN · ACTIVE · PASS',{exact:true}).waitFor();pass('settings role read only');
+  await page.getByRole('button',{name:'‹ 설정 목록'}).tap();await page.locator('[data-settings-section="haptic"]').tap();assert.equal(await page.locator('[data-haptic]').count(),9);pass('settings haptic section accessible');
+
   for(const [kind,p] of Object.entries({select:[25],plus:[40],minus:[40,60,40],success:[50],zoom:[45,65,45],absent:[130],saved:[80],warning:[150,80,150],failure:[150,80,150,80,150]})){
    await expectPulse(page,()=>page.locator('[data-haptic="'+kind+'"]').tap(),[p],'settings haptic '+kind);
    assert((await page.locator('#at-haptic-result').innerText()).includes('진동 요청 수락'));

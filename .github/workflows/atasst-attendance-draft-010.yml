@@ -3,6 +3,11 @@ on:
   push:
     paths:
       - 'attendance-draft-engine.mjs'
+      - 'attendance-mode-store.mjs'
+      - 'attendance-ui-bridge.mjs'
+      - 'attendance-runtime.mjs'
+      - 'index.html'
+      - 'real-source-103.js'
       - 'verification/attendance-draft-010/**'
       - '.github/workflows/atasst-attendance-draft-010.yml'
   workflow_dispatch:
