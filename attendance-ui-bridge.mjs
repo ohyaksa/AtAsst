@@ -41,6 +41,13 @@ export function createDraftUIBridge({store,source,capture,restore,operationId=()
    const c=await store.connect(meetingId,revisionId,binding);guard(e);const b=await store.load(c,n);guard(e);restore(n,b);session=c;baseline=b;return current();
   }finally{if(e===epoch){busy=false;if(session)start(session,n,e);emit();}}
  }
+ async function openToday(date,type,n){
+  if(busy||dirty())throw Error('UNSAVED_INPUT_OR_BUSY');
+  const e=epoch;busy=true;let selected;
+  try{const {source:raw,sourceSha}=source(),binding=bindingFromSource(raw,sourceSha);selected=await store.resolveToday(date,type,binding);guard(e);}
+  finally{if(e===epoch)busy=false;}
+  guard(e);return open(selected.meetingId,selected.revisionId,n);
+ }
  // Explicit reload/discard required; failures leave local data in place until a verified server read succeeds.
  async function reload({discard=false}={}){
   if(busy||!session||!baseline)throw Error('DRAFT_NOT_READY');
@@ -63,5 +70,5 @@ export function createDraftUIBridge({store,source,capture,restore,operationId=()
   }catch(err){if(e===epoch)blocked=true;throw Object.assign(new Error(err.message),{code:err.code??'SAVE_FAILED',saved});}
   finally{if(e===epoch){busy=false;emit();if(queued&&!blocked)void reconcile(e);}}
  }
- return Object.freeze({clear,current,dirty,open,save,reload});
+ return Object.freeze({clear,current,dirty,open,openToday,save,reload});
 }

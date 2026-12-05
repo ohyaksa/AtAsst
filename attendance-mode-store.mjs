@@ -43,6 +43,15 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
   check(id(meetingId)&&id(revisionId),'INVALID_MEETING_ID');const uid=actor(),c={meetingId,revisionId,binding,uid};
   const [m,v]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c))]);guard(uid);validate(c,read(m),read(v));return Object.freeze(c);
  }
+ async function resolveToday(date,type,binding){
+  check(typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&typeof type==='string'&&type.length>0,'INVALID_MEETING_DATE');
+  const uid=actor(),x=read(await getDocFromServer(doc(db,'attendanceMeetingDays',date)));guard(uid);
+  check(x&&x.date===date&&x.meeting_type===type&&x.source_sha256===binding.sourceSha&&id(x.meeting_id)&&id(x.revision_id),'TODAY_POINTER_MISSING_OR_MISMATCH');
+  const c=await connect(x.meeting_id,x.revision_id,binding);guard(uid);
+  const m=read(await getDocFromServer(meeting(c)));guard(uid);
+  check(m&&m.meeting_date===date&&m.meeting_type===type&&m.active_revision_id===x.revision_id,'TODAY_MEETING_MISMATCH');
+  return {meetingId:x.meeting_id,revisionId:x.revision_id};
+ }
  async function load(c,n){
   check(modes.includes(n),'INVALID_MODE');guard(c.uid);
   const [m,v,a]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c)),getDocFromServer(modeRef(c,n))]);
@@ -107,7 +116,7 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
   });}catch(err){fail(err);}
   return close;
  }
- return Object.freeze({connect,load,save,watch});
+ return Object.freeze({connect,load,save,watch,resolveToday});
 }
 // Capture and diff independent UI states. The adapter never fills unchecked persons automatically.
 export function planChanges(baseline,current,binding){
