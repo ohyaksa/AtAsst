@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const {chromium}=await import(pathToFileURL(join(process.env.RUNNER_TEMP,'atasst-browser-102/node_modules/playwright/index.mjs')).href);
-const allowed=new Set(['index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css']);
+const allowed=new Set(['index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js']);
 const server=createServer(async(req,res)=>{const p=new URL(req.url,'http://localhost').pathname.slice(1)||'index.html';if(!allowed.has(p)){res.writeHead(404);res.end();return;}try{const file=await readFile(p);res.writeHead(200,{'Content-Type':p.endsWith('.css')?'text/css':p.endsWith('.js')?'application/javascript':'text/html; charset=utf-8'});res.end(file);}catch{res.writeHead(500);res.end();}});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin='http://127.0.0.1:'+server.address().port;
@@ -12,6 +12,19 @@ const browser=await chromium.launch({headless:true});
 let count=0;
 const pass=label=>{count++;console.log('PASS '+label);};
 try{
+ // Pure coordinate contract checks only: no personal records or database writes.
+ await import('../../real-source-103.js');
+ const {seatSequence,nextVacant}=globalThis.AtRealSource103;
+ const coordinates=[{seat_id:'r2c2',kind:'left',source_row:2,source_col:2},{seat_id:'r1c3',kind:'left',source_row:1,source_col:3},{seat_id:'r1c1',kind:'left',source_row:1,source_col:1},{seat_id:'r2c1',kind:'left',source_row:2,source_col:1},{seat_id:'r1c2',kind:'left',source_row:1,source_col:2},{seat_id:'other',kind:'right',source_row:1,source_col:1}];
+ const seq=seatSequence(coordinates,'r1c2');
+ assert.deepEqual(seq,['r1c2','r1c3','r2c1','r2c2']);pass('seat order starts at selected seat, right then next row, same zone');
+ assert.deepEqual(nextVacant(seq,0,new Map()),{id:'r1c2',index:0});pass('first selection uses start seat');
+ const assigned=new Map([['x','r1c2'],['y','r2c1']]);
+ assert.deepEqual(nextVacant(seq,0,assigned),{id:'r1c3',index:1});pass('occupied start is skipped');
+ assert.deepEqual(nextVacant(seq,2,assigned),{id:'r2c2',index:3});pass('occupied next-row seat is skipped');
+ assert.equal(nextVacant(seq,4,assigned),null);pass('end stops without wrapping or changing zone');
+ assert.equal(nextVacant(seq,0,new Map(seq.map((s,i)=>[i,s]))),null);pass('full zone blocks assignment');
+ assert.deepEqual(seatSequence(coordinates,'missing'),[]);pass('unknown seat produces no sequence');
  for(const file of ['index.html','integrated-demo-099.html']){
   const context=await browser.newContext({viewport:{width:390,height:844}});
   // Browser must never contact Firebase, even for public config.
