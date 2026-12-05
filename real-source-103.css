@@ -267,3 +267,10 @@
 #panel .real-mode2-key-icon .real-attendance-icon{width:17px;height:17px}
 #panel .real-mode2-person .real-attendance-button[data-press="down"] .real-switch-cap{transform:translateY(4px);box-shadow:inset 0 3px 5px #0005,inset 0 -1px 1px #fff7}
 #panel .real-mode2-person .real-attendance-button[data-press="down"]{transform:none;box-shadow:inset 0 3px 5px #0006}
+
+/* 1207-023 appointment strip: both guide duties on the first line */
+#panel .real-appointment-meeting{margin:5px 0}
+#panel .real-guide-strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin:5px 0;padding:5px;background:#fff2b9;border:1px solid #e2c665;border-radius:7px;color:#533c05}
+#panel .real-guide-cell{min-width:0;display:flex;gap:4px;align-items:baseline;font-size:12px;overflow-wrap:anywhere}
+#panel .real-guide-cell strong{flex:none;font-size:11px}
+#panel .real-appointment-meeting p{white-space:pre-wrap;margin:5px 0;font-size:13px}
