@@ -9,6 +9,6 @@
     "firebase-tools": "14.0.0"
   },
   "scripts": {
-    "test:emulator": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 engine.test.mjs mode-store.test.mjs\""
+    "test:emulator": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 engine.test.mjs mode-store.test.mjs source-regression.test.mjs\""
   }
 }

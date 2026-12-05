@@ -37,9 +37,9 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
  const lockRef=(c,s)=>doc(db,...modePath(c,3),'seatLocks',s);
  const read=s=>{check(!s.metadata?.fromCache&&!s.metadata?.hasPendingWrites,'UNVERIFIED_READ');return s.exists()?s.data():null;};
  function validate(c,m,v,p){
-  check(p&&p.sha256===c.binding.sourceSha,'SOURCE_POINTER_CHANGED');
   check(m&&v&&m.meeting_id===c.meetingId&&m.active_revision_id===c.revisionId&&!m.pending_revision_id&&v.meeting_id===c.meetingId&&v.state==='OPEN','REVISION_NOT_OPEN');
   validateBinding(c.binding,v);
+  check(p&&p.sha256===c.binding.sourceSha,'SOURCE_POINTER_CHANGED');
  }
  async function connect(meetingId,revisionId,binding){
   check(id(meetingId)&&id(revisionId),'INVALID_MEETING_ID');const uid=actor(),c={meetingId,revisionId,binding,uid};

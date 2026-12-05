@@ -86,3 +86,11 @@ test('release Rules deny canonical writes, client provisioning, stale source and
  await assertFails(sdk.setDoc(sdk.doc(d,rp+'/modeObservations/mode2/items/p18'),{person_id:'p18',status:'ZOOM',position_id:null,source_sha256:sourceSha,revision:1,operation_id:'direct-stale',updated_by:'mode-master',updated_at:sdk.serverTimestamp()}));
  await env.withSecurityRulesDisabled(ctx=>sdk.updateDoc(sdk.doc(ctx.firestore(),'sourceImportState','current'),{sha256:sourceSha}));
 });
+
+test('revoked master is blocked without changing local data',async()=>{
+ const other=makeStore('mode-other'),c2=await other.connect(m,r,binding);
+ await env.withSecurityRulesDisabled(ctx=>sdk.updateDoc(sdk.doc(ctx.firestore(),'userAccounts','mode-other'),{account_status:'SUSPENDED'}));
+ await assert.rejects(other.save(c2,2,{personId:'p19',value:'ZOOM',expectedRevision:0,operationId:'revoked'}));
+ await assert.rejects(other.load(c2,2));
+ await env.withSecurityRulesDisabled(ctx=>sdk.updateDoc(sdk.doc(ctx.firestore(),'userAccounts','mode-other'),{account_status:'ACTIVE'}));
+});
