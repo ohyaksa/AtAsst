@@ -9,10 +9,7 @@ service cloud.firestore {
   function master() {return request.auth != null && eligibleMaster(request.auth.uid,get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data);}
   match /userAccounts/{uid} {allow get: if eligibleMaster(uid, resource.data); allow list,create,update,delete: if false;}
   match /migrationSources/seatattend-v0292-103 {allow get: if master(); allow list,create,update,delete: if false;}
-  function sha(v) { return v is string && v.matches('^[0-9a-f]{64} {allow read,write: if false;}
- }
-}
-); }
+  function sha(v) { return v is string && v.matches('^[0-9a-f]{64}$'); }
   function statePath() {return /databases/$(database)/documents/sourceImportState/current;}
   function batchPath(v) {return /databases/$(database)/documents/sourceImportBatches/$(v);}
   function pointer(p) {return p.keys().hasAll(['sha256','revision','updated_by','updated_at']) && p.keys().hasOnly(['sha256','revision','updated_by','updated_at']) && sha(p.sha256) && p.revision is int && p.revision >= 1 && p.updated_by == request.auth.uid && p.updated_at == request.time;}
