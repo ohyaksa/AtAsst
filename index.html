@@ -71,7 +71,7 @@ function rosterCheck(data,date){
  for(const g of data.groups){if(!g||!validId(g.group_id)||!validName(g.group_name)||typeof g.is_active!=="boolean"||groups.has(g.group_id))return fail("INVALID_GROUP");groups.set(g.group_id,g);}
  for(const p of data.people){if(!p||!validId(p.person_id)||!validName(p.display_name)||typeof p.is_active!=="boolean"||people.has(p.person_id))return fail("INVALID_PERSON");people.set(p.person_id,p);histories.set(p.person_id,[]);}
  for(const m of data.memberships){if(!m||!validId(m.membership_id)||membershipIds.has(m.membership_id)||!people.has(m.person_id)||!groups.has(m.group_id)||!validDate(m.valid_from)||(m.valid_to!==null&&(!validDate(m.valid_to)||m.valid_to<=m.valid_from)))return fail("INVALID_MEMBERSHIP");membershipIds.add(m.membership_id);histories.get(m.person_id).push(m);}
- let active=0;const byGroup={};
+ let active=0;const byGroup=Object.create(null);
  for(const [id,p] of people){const h=histories.get(id).sort((a,b)=>a.valid_from.localeCompare(b.valid_from));for(let i=1;i<h.length;i++)if(h[i-1].valid_to===null||h[i-1].valid_to>h[i].valid_from)return fail("MEMBERSHIP_OVERLAP");
  const current=h.filter(m=>m.valid_from<=date&&(m.valid_to===null||date<m.valid_to));
  if(p.is_active){if(current.length!==1)return fail("ACTIVE_MEMBERSHIP_MISSING");if(!groups.get(current[0].group_id).is_active)return fail("INACTIVE_GROUP");active++;const k=current[0].group_id;byGroup[k]=(byGroup[k]||0)+1;}}
@@ -275,7 +275,21 @@ try {
  const db=dbSdk.getFirestore(app);
  let busy=false;
  let approvedUid=null;
- settingsCheck=async()=>{const uid=approvedUid,user=auth.currentUser;if(!verified||!uid||user?.uid!==uid)throw Error("NOT_VERIFIED");const token=await authSdk.getIdTokenResult(user,true);const snap=await dbSdk.getDocFromServer(dbSdk.doc(db,"userAccounts",uid));if(!verified||approvedUid!==uid||auth.currentUser?.uid!==uid||!snap.exists()||!approved(user,token,snap.data())){approvedUid=null;setVerified(false);show("권한 재확인 실패 · 보호 기능 차단");throw Error("NOT_VERIFIED");}return "MASTER_ADMIN · ACTIVE · 본인 계정 서버 재확인 PASS";};
+ settingsCheck=async()=>{
+  const uid=approvedUid,user=auth.currentUser,epoch=settingsEpoch;
+  const same=()=>verified&&settingsEpoch===epoch&&approvedUid===uid&&auth.currentUser?.uid===uid;
+  try{
+   if(!uid||user?.uid!==uid||!same())throw Error("NOT_VERIFIED");
+   const token=await authSdk.getIdTokenResult(user,true);
+   if(!same())throw Error("STALE_SESSION");
+   const snap=await dbSdk.getDocFromServer(dbSdk.doc(db,"userAccounts",uid));
+   if(!same()||!snap.exists()||!approved(user,token,snap.data()))throw Error("NOT_VERIFIED");
+   return "MASTER_ADMIN · ACTIVE · 본인 계정 서버 재확인 PASS";
+  }catch(e){
+   if(same()){approvedUid=null;setVerified(false);show("권한 재확인 실패 · 보호 기능 차단 · 로그아웃 후 재인증하세요.");}
+   throw e;
+  }
+ };
  authSdk.onAuthStateChanged(auth,user=>{if(verified&&(!user||user.uid!==approvedUid)){approvedUid=null;setVerified(false);show("인증 상태 변경 · 보호 기능 차단");}controls();});
  function controls() {
   login.disabled=busy||!!auth.currentUser;logout.disabled=busy||!auth.currentUser;
