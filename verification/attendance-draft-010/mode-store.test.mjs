@@ -94,3 +94,11 @@ test('revoked master is blocked without changing local data',async()=>{
  await assert.rejects(other.load(c2,2));
  await env.withSecurityRulesDisabled(ctx=>sdk.updateDoc(sdk.doc(ctx.firestore(),'userAccounts','mode-other'),{account_status:'ACTIVE'}));
 });
+
+test('atomic source switch plus attendance write denied by getAfter source guard',async()=>{
+ const d=db('mode-master'),batch=sdk.writeBatch(d),next='c'.repeat(64),target=rp+'/modeObservations/mode2/items/p20';
+ batch.set(sdk.doc(d,'sourceImportBatches',next),{schema:'atasst-private-source-v1',sha256:next,payload_json:'{"fixture":true}',created_by:'mode-master',created_at:sdk.serverTimestamp()});
+ batch.set(sdk.doc(d,'sourceImportState','current'),{sha256:next,revision:3,updated_by:'mode-master',updated_at:sdk.serverTimestamp()});
+ batch.set(sdk.doc(d,target),{person_id:'p20',status:'ZOOM',position_id:null,source_sha256:sourceSha,revision:1,operation_id:'mixed',updated_by:'mode-master',updated_at:sdk.serverTimestamp()});
+ await assertFails(batch.commit());assert.equal((await sdk.getDocFromServer(sdk.doc(d,'sourceImportState','current'))).data().sha256,sourceSha);
+});

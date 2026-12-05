@@ -9,7 +9,7 @@
     "firebase-tools": "14.0.0"
   },
   "scripts": {
-    "test:emulator": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=90000 engine.test.mjs mode-store.test.mjs source-regression.test.mjs\"",
+    "test:emulator": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=90000 --test-force-exit engine.test.mjs mode-store.test.mjs source-regression.test.mjs\"",
     "test:domain": "node --test comparison.test.mjs"
   }
 }
