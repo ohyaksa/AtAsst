@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const {chromium}=await import(pathToFileURL(join(process.env.RUNNER_TEMP,'atasst-browser-102/node_modules/playwright/index.mjs')).href);
-const allowed=new Set(['index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','atasst-haptic.js']);
+const allowed=new Set(['index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','atasst-haptic.js','atasst-settings.js']);
 const server=createServer(async(req,res)=>{const p=new URL(req.url,'http://localhost').pathname.slice(1)||'index.html';if(!allowed.has(p)){res.writeHead(404);res.end();return;}try{const file=await readFile(p);res.writeHead(200,{'Content-Type':p.endsWith('.css')?'text/css':p.endsWith('.js')?'application/javascript':'text/html; charset=utf-8'});res.end(file);}catch{res.writeHead(500);res.end();}});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin='http://127.0.0.1:'+server.address().port;
@@ -72,9 +72,12 @@ try{
   assert.equal(await page.locator('.real-group-jump button').count(),3);await expectPulse(page,()=>page.locator('.real-group-jump button').filter({hasText:'G2'}).tap(),[[25]],'mode2 group jump haptic');
   await page.setViewportSize({width:390,height:780});
   const row=page.locator('.real-mode2-person').filter({has:page.locator('.real-mode2-name').filter({hasText:/^가나다$/})});
-  const face=row.locator('.real-attendance-button').filter({hasText:'대면'}),zoom=row.locator('.real-attendance-button').filter({hasText:'줌'}),name=row.locator('.real-mode2-name');
+  const face=row.locator('.real-attendance-button[data-status="IN_PERSON"]'),zoom=row.locator('.real-attendance-button[data-status="ZOOM"]'),name=row.locator('.real-mode2-name');
+  const beforeButton=await face.evaluate(e=>({text:e.innerText,shadow:getComputedStyle(e).boxShadow,background:getComputedStyle(e).backgroundImage}));assert.equal(beforeButton.text,'대면');
   await expectPulse(page,()=>face.tap(),[[50]],'haptic mode2 initial in-person');
+  const afterButton=await face.evaluate(e=>({text:e.innerText,icon:!!e.querySelector('svg'),shadow:getComputedStyle(e).boxShadow,background:getComputedStyle(e).backgroundImage,pressed:e.getAttribute('aria-pressed')}));assert.equal(afterButton.text,'');assert(afterButton.icon&&afterButton.pressed==='true');assert.notEqual(afterButton.shadow,beforeButton.shadow);assert(afterButton.background.includes('21, 113, 111'));pass('mode2 palette C in-person icon and recessed state');
   await expectPulse(page,()=>zoom.tap(),[[150,80,150]],'haptic mode2 changed status warning');
+  assert.equal(await face.innerText(),'대면');assert.equal(await zoom.innerText(),'');assert.equal(await zoom.locator('svg').count(),1);assert((await zoom.evaluate(e=>getComputedStyle(e).backgroundImage)).includes('57, 77, 143'));pass('mode2 palette C zoom icon and mutual exclusion');
   await expectPulse(page,()=>name.tap(),[[150,80,150]],'haptic mode2 existing status to absent warning');
   assert.equal(await name.evaluate(b=>getComputedStyle(b).textDecorationLine),'line-through');
   await expectPulse(page,()=>name.tap(),[[150,80,150]],'haptic mode2 absent removal warning');
@@ -123,7 +126,21 @@ try{
    const el=page.locator(selector);await el.evaluate(e=>e.scrollTop=0);const r=await el.boundingBox();await page.mouse.move(r.x+r.width/2,r.y+r.height/2);await page.mouse.wheel(0,180);await page.waitForFunction(sel=>document.querySelector(sel).scrollTop>0,selector);await el.evaluate(e=>e.scrollTop=0);pass('mode3 scroll gesture '+selector);
   }
   await page.locator('.real-inline-picker button').filter({hasText:'완료'}).click();assert.equal(await page.locator('.real-inline-picker').count(),0);assert.equal(await first.innerText(),'가나다');pass('mode3 close preserves assignments');
-  await page.evaluate(()=>{const panel=document.querySelector('#panel');panel.replaceChildren();AtHaptic.render(panel);});
+  await page.evaluate(()=>{
+   const panel=document.querySelector('#panel'),make=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;},button=(text,fn)=>{const b=make('button',text);b.type='button';b.onclick=fn;return b;};
+   const data={schema:'atasst-private-source-v1',people:[{person_id:'p1',display_name:'시험',gender:'남자',group_id:'g1',group_name:'G1',source_group_history:{},source_attendee_type:''}],vehicles:[],meeting_dates:[],appointments:[],seats:[],source_files:[]};
+   let menu;const refresh=()=>{panel.replaceChildren();menu.render(panel);};
+   const intake=AtSourceIntake105.create({make,button,authorized:()=>true,refresh,readState:async()=>({revision:2,sha256:'a'.repeat(64),data}),save:async()=>{throw Error('MUST_NOT_WRITE');},afterSave:()=>{}});
+   menu=AtSettings.create({make,button,authorized:()=>true,refresh,intake,readState:async()=>({revision:2,data}),checkRole:async()=> 'MASTER_ADMIN · ACTIVE · PASS'});
+   refresh();
+  });
+  assert.equal(await page.locator('[data-settings-section]').count(),8);pass('settings eight section menu');
+  await page.locator('[data-settings-section="people"]').tap();await page.getByText('서버 원본 확인',{exact:false}).first().waitFor();assert.equal(await page.locator('.at-import input[type=file]').count(),0);assert.equal(await page.locator('.at-import-scroll input').first().inputValue(),'p1');pass('settings scoped existing data edit');
+  await page.getByRole('button',{name:'‹ 설정 목록'}).tap();await page.locator('[data-settings-section="excel"]').tap();await page.getByText('고급 · 최초 전체 자료 등록',{exact:true}).tap();await page.getByRole('button',{name:'신규 전체 자료 작성'}).tap();await page.getByText('신규 전체 작성은 차단됩니다.',{exact:false}).waitFor();assert.equal(await page.locator('.at-import-scroll input').first().inputValue(),'p1');pass('settings existing source cannot start blank full replacement');
+  await page.getByRole('button',{name:'‹ 설정 목록'}).tap();await page.locator('[data-settings-section="versions"]').tap();await page.getByText('현재 버전: 2',{exact:true}).waitFor();pass('settings current version server read');
+  await page.getByRole('button',{name:'‹ 설정 목록'}).tap();await page.locator('[data-settings-section="permissions"]').tap();await page.getByRole('button',{name:'현재 권한 서버 재확인'}).tap();await page.getByText('MASTER_ADMIN · ACTIVE · PASS',{exact:true}).waitFor();pass('settings role read only');
+  await page.getByRole('button',{name:'‹ 설정 목록'}).tap();await page.locator('[data-settings-section="haptic"]').tap();assert.equal(await page.locator('[data-haptic]').count(),9);pass('settings haptic section accessible');
+
   for(const [kind,p] of Object.entries({select:[25],plus:[40],minus:[40,60,40],success:[50],zoom:[45,65,45],absent:[130],saved:[80],warning:[150,80,150],failure:[150,80,150,80,150]})){
    await expectPulse(page,()=>page.locator('[data-haptic="'+kind+'"]').tap(),[p],'settings haptic '+kind);
    assert((await page.locator('#at-haptic-result').innerText()).includes('진동 요청 수락'));

@@ -69,7 +69,14 @@
     total.replaceChildren();summary(total,[f+temp[0],z+temp[1]]);total.append(msg("정규 대면 "+f+"명 · 줌 "+z+"명 · 미참석 "+a.filter(x=>x==="ABSENT").length+"명 · 미선택 "+missing+"명"));
     finish.textContent=mode2Done?"카운팅 완료":"카운팅 완료하기";finish.disabled=mode2Done;finishStatus.textContent=mode2Done?"화면 집계 완료 · 수정 시 완료 상태 해제 · 서버 저장 아님":"미선택 "+missing+"명 · 완료 시 미참석 확인";
    }
-   function syncRow(p,row,name,inputs){const current=mode2.get(p.person_id);row.dataset.status=current||"UNSELECTED";name.classList.toggle("is-absent",current==="ABSENT");name.setAttribute("aria-pressed",String(current==="ABSENT"));name.setAttribute("aria-label",p.display_name+(current==="ABSENT"?" · 미참석, 터치하여 해제":" · 미참석 지정"));for(const i of inputs)i.setAttribute("aria-pressed",String(i.dataset.status===current));}
+   function attendanceIcon(status){
+    const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");svg.setAttribute("fill","none");svg.setAttribute("stroke","currentColor");svg.setAttribute("stroke-width","2");svg.setAttribute("stroke-linecap","round");svg.setAttribute("stroke-linejoin","round");svg.classList.add("real-attendance-icon");
+    const shape=(tag,attrs)=>{const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);svg.append(e);};
+    if(status==="IN_PERSON"){shape("circle",{cx:12,cy:7,r:3});shape("path",{d:"M5 21v-2a7 7 0 0 1 14 0v2"});}
+    else{shape("rect",{x:2,y:5,width:14,height:14,rx:3});shape("path",{d:"m16 10 6-4v12l-6-4"});}
+    return svg;
+   }
+   function syncRow(p,row,name,inputs){const current=mode2.get(p.person_id);row.dataset.status=current||"UNSELECTED";name.classList.toggle("is-absent",current==="ABSENT");name.setAttribute("aria-pressed",String(current==="ABSENT"));name.setAttribute("aria-label",p.display_name+(current==="ABSENT"?" · 미참석, 터치하여 해제":" · 미참석 지정"));for(const i of inputs){const selected=i.dataset.status===current;i.setAttribute("aria-pressed",String(selected));i.replaceChildren(selected?attendanceIcon(i.dataset.status):document.createTextNode(i.dataset.status==="IN_PERSON"?"대면":"줌"));}}
    function changed(p,row,name,inputs){mode2Done=false;syncRow(p,row,name,inputs);totals();if(mode2Pending&&mode2.has(p.person_id))names();onInput();}
    function names(){
     list.replaceChildren();jump.replaceChildren();const groups=new Map();
