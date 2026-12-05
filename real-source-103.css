@@ -36,3 +36,26 @@
 #panel .real-name-list button{min-height:44px}
 #panel .real-gender-col:nth-child(2) .real-name-list{gap:5px}
 #panel .real-name{font-size:clamp(12px,3.8vw,16px)}
+
+/* 120-7: operational touch reduction; original grid coordinates retained. */
+#nav{position:sticky;top:0;z-index:10;background:#f2f7f4;padding:6px 0}
+#panel .at-direct-modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+#panel .at-direct-modes>button{min-width:0;padding:6px}
+#panel .at-mode-options{margin:6px 0;font-size:13px}
+#panel .at-mode-options summary{cursor:pointer;min-height:36px;display:list-item;padding:8px 0;color:#145344}
+#panel .at-mode-options label{min-height:44px;display:flex;align-items:center;gap:4px}
+#panel .real-quickbar{display:flex;align-items:center;gap:6px;margin:6px 0}
+#panel .real-quickbar input{flex:1;min-width:0;width:100%;min-height:44px;padding:8px;border:1px solid #bfcfc7;border-radius:9px}
+#panel .real-quickbar button{flex-shrink:0;padding:7px}
+#panel .real-mode3-actions>button{flex:1;min-width:0;font-size:13px}
+#panel .real-zone-jump{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin:8px 0}
+#panel .real-zone-jump button{min-width:0;padding:4px;font-size:12px}
+#panel .real-mode3-summary .hint,#panel .real-picker-selection{margin:4px 0;font-size:13px}
+#panel .real-picker-bar{margin-bottom:4px}
+#panel .real-conflict{position:sticky;top:51px;z-index:3;background:#fff4df;border:2px solid #be7422;color:#743a08;border-radius:9px;padding:9px;font-size:14px}
+#panel .real-conflict[hidden]{display:none}
+#panel .real-conflict .real-quickbar button{flex:1}
+#panel .real-conflict .real-quickbar button:last-child{background:#9b3a24;color:#fff;border-color:#9b3a24}
+#panel .real-name.is-inperson,#panel .real-name.is-zoom,#panel .real-name.is-absent{text-decoration:line-through 4px #c62020}
+#panel .real-vehicle-results p{padding:9px;border:1px solid #c8ddd5;border-radius:8px}
+@media(max-width:440px){main{padding:8px}main>header,#panel{padding:9px}#panel .real-picker{padding:8px}#panel .real-picker-bar{top:-8px}}
