@@ -1,0 +1,14 @@
+{
+  "name": "atasst-draft-verification",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "dependencies": {
+    "firebase": "11.10.0",
+    "@firebase/rules-unit-testing": "4.0.0",
+    "firebase-tools": "14.0.0"
+  },
+  "scripts": {
+    "test:emulator": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test engine.test.mjs\""
+  }
+}

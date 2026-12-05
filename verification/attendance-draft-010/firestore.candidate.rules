@@ -1,0 +1,93 @@
+// 105 private intake candidate; NOT deployed. Payload semantic validation is client-side; do not treat these as operational records.
+// Based on the previously verified live master-only rules. Review the actual deployed rules before use.
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function personPath(id) {return /databases/$(database)/documents/people/$(id);}
+  function validPerson(id, uid) {return id is string && id.size() > 0 && id.matches('^[^/]+$') && exists(personPath(id)) && get(personPath(id)).data.user_account_uid == uid && get(personPath(id)).data.is_active == true;}
+  function eligibleMaster(uid, account) {return request.auth != null && request.auth.uid == uid && request.auth.token.firebase.sign_in_provider == 'google.com' && account.role == 'MASTER_ADMIN' && account.account_status == 'ACTIVE' && validPerson(account.person_id, uid);}
+  function master() {return request.auth != null && eligibleMaster(request.auth.uid,get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data);}
+  match /userAccounts/{uid} {allow get: if eligibleMaster(uid, resource.data); allow list,create,update,delete: if false;}
+  match /people/{p} {allow get: if master(); allow list,create,update,delete: if false;}
+  match /migrationSources/seatattend-v0292-103 {allow get: if master(); allow list,create,update,delete: if false;}
+  function sha(v) { return v is string && v.matches('^[0-9a-f]{64}$'); }
+  function statePath() {return /databases/$(database)/documents/sourceImportState/current;}
+  function batchPath(v) {return /databases/$(database)/documents/sourceImportBatches/$(v);}
+  function pointer(p) {return p.keys().hasAll(['sha256','revision','updated_by','updated_at']) && p.keys().hasOnly(['sha256','revision','updated_by','updated_at']) && sha(p.sha256) && p.revision is int && p.revision >= 1 && p.updated_by == request.auth.uid && p.updated_at == request.time;}
+  function nextPointer(p) {return pointer(p) && !exists(batchPath(p.sha256)) && existsAfter(batchPath(p.sha256)) && getAfter(batchPath(p.sha256)).data.sha256 == p.sha256 && getAfter(batchPath(p.sha256)).data.created_by == request.auth.uid && getAfter(batchPath(p.sha256)).data.created_at == request.time;}
+  match /sourceImportState/current {
+   allow get: if master();
+   allow create: if master() && nextPointer(request.resource.data) && request.resource.data.revision == 1;
+   allow update: if master() && nextPointer(request.resource.data) && resource.data.revision is int && request.resource.data.revision == resource.data.revision + 1;
+   allow list,delete: if false;
+  }
+  match /sourceImportBatches/{digest} {
+   allow get: if master() && sha(digest);
+   allow create: if master() && sha(digest) && request.resource.data.keys().hasAll(['schema','sha256','payload_json','created_by','created_at']) && request.resource.data.keys().hasOnly(['schema','sha256','payload_json','created_by','created_at']) && request.resource.data.schema == 'atasst-private-source-v1' && request.resource.data.sha256 == digest && request.resource.data.payload_json is string && request.resource.data.payload_json.size() > 0 && request.resource.data.payload_json.size() <= 262143 && request.resource.data.created_by == request.auth.uid && request.resource.data.created_at == request.time && existsAfter(statePath()) && getAfter(statePath()).data.sha256 == digest && getAfter(statePath()).data.updated_by == request.auth.uid && getAfter(statePath()).data.updated_at == request.time;
+   allow list,update,delete: if false;
+  }
+
+  // 1207-010 candidate OPEN writer, MASTER_ADMIN only; meeting/revision provisioning remains denied.
+  function mt(m){return /databases/$(database)/documents/attendanceMeetings/$(m);}
+  function rv(m,r){return /databases/$(database)/documents/attendanceMeetings/$(m)/attendanceRevisions/$(r);}
+  function it(m,r,p){return /databases/$(database)/documents/attendanceMeetings/$(m)/attendanceRevisions/$(r)/items/$(p);}
+  function so(m,s){return /databases/$(database)/documents/attendanceMeetings/$(m)/seatOccupancies/$(s);}
+  function safeId(x){return x is string && x.matches('^[A-Za-z0-9_-]{1,120} {allow read,write: if false;}
+ }
+}
+);}
+  function activeOpen(m,r){return get(mt(m)).data.meeting_id==m && get(mt(m)).data.active_revision_id==r && get(mt(m)).data.get('pending_revision_id',null)==null && get(rv(m,r)).data.meeting_id==m && get(rv(m,r)).data.state=='OPEN';}
+  function itemShape(x,p){
+   return x.keys().hasAll(['participant_key','participant_type','person_id','attendance_status','space','seat_id','item_revision','operation_id','updated_by','updated_at'])
+   && x.keys().hasOnly(['participant_key','participant_type','person_id','attendance_status','space','seat_id','item_revision','operation_id','updated_by','updated_at'])
+   && safeId(p) && x.participant_key==p && x.person_id==p && x.participant_type=='PERSON'
+   && get(personPath(p)).data.is_active==true
+   && x.attendance_status in ['IN_PERSON','ZOOM','ABSENT','UNSELECTED']
+   && (x.space==null || x.space in ['AUDIENCE','PLATFORM','OTHER'])
+   && (x.seat_id==null || (safeId(x.seat_id) && x.space=='AUDIENCE'))
+   && (x.attendance_status=='IN_PERSON' || (x.space==null && x.seat_id==null))
+   && x.item_revision is int && x.item_revision>=1 && safeId(x.operation_id)
+   && x.updated_by==request.auth.uid && x.updated_at==request.time;
+  }
+  function lockAfter(m,r,p,s){return s==null || (existsAfter(so(m,s)) && getAfter(so(m,s)).data.revision_id==r && getAfter(so(m,s)).data.participant_key==p && getAfter(so(m,s)).data.seat_id==s);}
+  function oldReleased(m,oldSeat,newSeat){return oldSeat==null || oldSeat==newSeat || !existsAfter(so(m,oldSeat));}
+  function lockShape(x,m,s){
+   return x.keys().hasAll(['revision_id','participant_key','seat_id','updated_by','updated_at']) && x.keys().hasOnly(['revision_id','participant_key','seat_id','updated_by','updated_at'])
+    && safeId(s) && x.seat_id==s && safeId(x.participant_key) && safeId(x.revision_id)
+    && x.updated_by==request.auth.uid && x.updated_at==request.time
+    && activeOpen(m,x.revision_id)
+    && existsAfter(it(m,x.revision_id,x.participant_key))
+    && getAfter(it(m,x.revision_id,x.participant_key)).data.seat_id==s
+    && getAfter(it(m,x.revision_id,x.participant_key)).data.updated_by==request.auth.uid
+    && getAfter(it(m,x.revision_id,x.participant_key)).data.updated_at==request.time;
+  }
+  match /attendanceMeetings/{m}{
+   allow get: if master(); allow list,create,update,delete: if false;
+   match /attendanceRevisions/{r}{
+    allow get: if master(); allow list,create,update,delete: if false;
+    match /items/{p}{
+     allow get,list: if master() && activeOpen(m,r);
+     allow create: if master() && activeOpen(m,r) && itemShape(request.resource.data,p) && request.resource.data.item_revision==1 && lockAfter(m,r,p,request.resource.data.seat_id);
+     allow update: if master() && activeOpen(m,r) && itemShape(request.resource.data,p)
+      && resource.data.participant_key==p && resource.data.person_id==p && resource.data.participant_type=='PERSON'
+      && request.resource.data.item_revision==resource.data.item_revision+1
+      && request.resource.data.operation_id!=resource.data.operation_id
+      && oldReleased(m,resource.data.seat_id,request.resource.data.seat_id)
+      && lockAfter(m,r,p,request.resource.data.seat_id);
+     allow delete: if false;
+    }
+   }
+   match /seatOccupancies/{s}{
+    allow get: if master(); allow list,update: if false;
+    allow create: if master() && lockShape(request.resource.data,m,s);
+    allow delete: if master() && activeOpen(m,resource.data.revision_id)
+     && existsAfter(it(m,resource.data.revision_id,resource.data.participant_key))
+     && getAfter(it(m,resource.data.revision_id,resource.data.participant_key)).data.seat_id!=s
+     && getAfter(it(m,resource.data.revision_id,resource.data.participant_key)).data.updated_by==request.auth.uid
+     && getAfter(it(m,resource.data.revision_id,resource.data.participant_key)).data.updated_at==request.time;
+   }
+  }
+
+  match /{document=**} {allow read,write: if false;}
+ }
+}
