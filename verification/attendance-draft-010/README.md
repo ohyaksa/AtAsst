@@ -59,3 +59,7 @@ Readback hardening: an older server revision is re-read up to three times (read-
 
 ## 1207-031 reopen execution candidate
 Server-only start and cursor copy transaction, default disabled. Validated active CLOSED source/version, reason and master link; create target and job with immutable item digests, preserve official pointer. Copy one canonical item and advance cursor atomically; exact last-cursor retry checks copied digest. No target activation or observation/seat lock migration yet. Tests use synthetic in-memory repository; Admin SDK create adapter added. No production changes.
+
+
+## 1207-031 read-only statistics UI candidate
+Monthly/range (max 367 days), all/regular selection, totals and group report copy. Browser reader verifies server snapshots and latest finalized pointer, rechecks period pointers; no globally atomic report snapshot. Master-only candidate meeting list and latest CLOSED canonical items get/list; no writes. CLOSED_STATS_ENABLED=false, operational Rules not verified. Browser synthetic reader test. No production changes.

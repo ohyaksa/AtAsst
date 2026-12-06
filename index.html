@@ -85,15 +85,15 @@ function sampleRoster(n=6){
 }
 function kstDate(){return new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());}
 
-let rosterLab=sampleRoster(),rosterNotice="",settingsEpoch=0,settingsCheck=null,sourceRead=null,sourceStateRead=null,sourceSave=null,draftBridge=null;
+let rosterLab=sampleRoster(),rosterNotice="",settingsEpoch=0,settingsCheck=null,sourceRead=null,sourceStateRead=null,sourceSave=null,draftBridge=null,closedStats=null;
 const nav=document.getElementById("nav"), panel=document.getElementById("panel"), state=document.getElementById("session");
-function setVerified(value) {if(verified&&!value)counts.fill(0);pendingModes.clear();if(value&&counts.some(Boolean))pendingModes.add(1);viewPositions.clear();renderedKey=null;draftBridge?.clear();ops?.clear();intake?.clear();settingsMenu?.clear();verified=value;mode=value?2:1;selectedModes=[mode];trialOn=false;trial=newTrial();rosterLab=sampleRoster();rosterNotice="";settingsEpoch++;page="attendance";render();}
+function setVerified(value) {if(verified&&!value)counts.fill(0);pendingModes.clear();if(value&&counts.some(Boolean))pendingModes.add(1);viewPositions.clear();renderedKey=null;draftBridge?.clear();closedStats?.clear();ops?.clear();intake?.clear();settingsMenu?.clear();verified=value;mode=value?2:1;selectedModes=[mode];trialOn=false;trial=newTrial();rosterLab=sampleRoster();rosterNotice="";settingsEpoch++;page="attendance";render();}
 function vibrate(step){globalThis.AtHaptic?.play(step>0?"plus":"minus");}
 function warnVibration(){globalThis.AtHaptic?.play("warning");}
 function make(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
 function trialButton(text,fn){const b=make("button",text);b.type="button";b.onclick=fn;return b;}
 const ops=globalThis.AtRealSource103?.create({make,button:trialButton,refresh:()=>render(),authorized:()=>verified,read:async path=>{if(!sourceRead)throw Error("SOURCE_UNAVAILABLE");return sourceRead(path);},vibrate,onInput:n=>markInput(n??mode),linked:()=>selectedModes.includes(2)&&selectedModes.includes(3),allowLinkedEdit:()=>!draftBridge?.current().connected});
-const intake=globalThis.AtSourceIntake105?.create({make,button:trialButton,authorized:()=>verified,refresh:()=>render(),readState:()=>{if(!sourceStateRead)throw Error("SOURCE_UNAVAILABLE");return sourceStateRead();},save:(doc,base)=>{if(!sourceSave)throw Error("SOURCE_UNAVAILABLE");return sourceSave(doc,base);},afterSave:()=>{draftBridge?.clear();ops?.clear();void ops?.load();}});
+const intake=globalThis.AtSourceIntake105?.create({make,button:trialButton,authorized:()=>verified,refresh:()=>render(),readState:()=>{if(!sourceStateRead)throw Error("SOURCE_UNAVAILABLE");return sourceStateRead();},save:(doc,base)=>{if(!sourceSave)throw Error("SOURCE_UNAVAILABLE");return sourceSave(doc,base);},afterSave:()=>{draftBridge?.clear();closedStats?.clear();ops?.clear();void ops?.load();}});
 function renderTrialStatus(){
  const target=document.getElementById("trial-result");if(!target||!trialOn||!verified)return;
  const result=compareTrial(selectedModes,trial);
@@ -177,7 +177,7 @@ function render(){
 
  if(page!=="attendance"){
   const h=document.createElement("h2");h.textContent=({appointments:"임명관리",vehicles:"차량관리",statistics:"통계",settings:"설정"})[page];panel.append(h);
-  if(page==="settings"&&verified&&settingsMenu){settingsMenu.render(panel);}else if(ops)ops.renderPage(panel,page);else panel.append(make("p","실제 자료 연결 모듈을 불러오지 못했습니다.","hint"));return;
+  if(page==="settings"&&verified&&settingsMenu){settingsMenu.render(panel);}else if(page==="statistics"&&verified&&closedStats){closedStats.render(panel);}else if(ops)ops.renderPage(panel,page);else panel.append(make("p","실제 자료 연결 모듈을 불러오지 못했습니다.","hint"));return;
  }
  const selector=make("div",undefined,"modes at-direct-modes");
  for(const n of verified?[1,2,3]:[1]){const b=trialButton(({"1":"1 숫자","2":"2 명단","3":"3 좌석"})[n],()=>{if(!verified&&n!==1||n===mode||!canLeave("attendance",n))return;globalThis.AtHaptic?.play("select");if(!selectedModes.includes(n)){selectedModes=selectedModes.length>1?permittedModes(verified,[...selectedModes,n]):[n];}mode=n;render();});b.setAttribute("aria-pressed",String(mode===n));selector.append(b);}
@@ -330,6 +330,8 @@ try {
  const sessionGuard=()=>{const epoch=settingsEpoch,uid=approvedUid;return {uid,same:()=>verified&&settingsEpoch===epoch&&approvedUid===uid&&auth.currentUser?.uid===uid};};
  // Hard release gate: production Rules and manifest are not yet verified.
  const DRAFT_CANDIDATE_UI_ENABLED=false;
+ const CLOSED_STATS_ENABLED=false; // Only after published Rules and official data mapping verified.
+ if(CLOSED_STATS_ENABLED){const {createClosedStatsReader,createClosedStatsUI}=await import('./closed-stats-ui.mjs');const authorized=()=>verified&&auth.currentUser?.uid===approvedUid;closedStats=createClosedStatsUI({make,button:trialButton,authorized,reader:createClosedStatsReader({db,sdk:dbSdk,authorized}),today:kstDate});}
  if(DRAFT_CANDIDATE_UI_ENABLED){
   const [{createObservationStore},{createAttendanceRuntime}]=await Promise.all([import("./attendance-mode-store.mjs"),import("./attendance-runtime.mjs")]);
   const store=createObservationStore({db,sdk:dbSdk,getUid:()=>approvedUid,sessionValid:uid=>verified&&uid===approvedUid&&auth.currentUser?.uid===uid});

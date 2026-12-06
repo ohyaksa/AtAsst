@@ -30,8 +30,10 @@ service cloud.firestore {
   function rv(m,r){return /databases/$(database)/documents/attendanceMeetings/$(m)/attendanceRevisions/$(r);}
   function safeId(x){return x is string && x.matches('^[A-Za-z0-9_-]{1,120}$');}
   function activeOpen(m,r){return get(mt(m)).data.meeting_id==m && get(mt(m)).data.active_revision_id==r && get(mt(m)).data.get('pending_revision_id',null)==null && get(rv(m,r)).data.meeting_id==m && get(rv(m,r)).data.state=='OPEN';}
-  match /attendanceMeetings/{m}{allow get: if master(); allow list,create,update,delete: if false;
-    match /attendanceRevisions/{r}{allow get: if master(); allow list,create,update,delete: if false;}
+  match /attendanceMeetings/{m}{allow get,list: if master(); allow create,update,delete: if false;
+    match /attendanceRevisions/{r}{allow get: if master(); allow list,create,update,delete: if false;
+      match /items/{p}{allow get,list: if master() && get(mt(m)).data.latest_finalized_revision_id==r && get(rv(m,r)).data.state=='CLOSED'; allow create,update,delete: if false;}
+    }
   }
   // Independent comparison inputs only; not canonical items or CLOSED records.
   function observationRevision(m,r){return get(rv(m,r)).data;}
