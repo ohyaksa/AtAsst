@@ -39,3 +39,7 @@ Server-only candidate uses an injected trusted transactional repository and veri
 The guest CAS test is retained intact in its own Emulator suite, with independent legacy fixture and phase logging; previous observation suite time-out occurred after 14 PASS. No failures are waived.
 
 Server Admin Firestore repository adapter added (no endpoint or credentials). Emulator suite uses privileged synthetic fixture and real transaction via a modular-SDK test facade, checks late observation digest mismatch, explicit discrepancy review, OPEN→FINALIZING, prior CLOSED pointer preservation, and post-freeze Rules denial. Official commit/recovery not enabled.
+
+
+## 1207-030 freeze serialization and recovery
+The prior real Emulator failed on nested arrays. Evidence and person statuses now use arrays of maps, not arrays of tuples. The master-only recovery candidate requires explicit reason, exact revision version/attempt/digest and current active revision; returns FINALIZING→OPEN without touching observations or previous CLOSED pointer, records bounded audit event. Default recovery gate is off. Real Emulator regression includes freeze, deny, recovery and subsequent save. No production writes.
