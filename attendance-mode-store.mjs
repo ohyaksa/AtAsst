@@ -43,11 +43,11 @@ export function createObservationStore({db,sdk,getUid,sessionValid,rotateSeats=n
  function validate(c,m,v,p){
   check(m&&v&&m.meeting_id===c.meetingId&&m.active_revision_id===c.revisionId&&!m.pending_revision_id&&v.meeting_id===c.meetingId&&v.state==='OPEN','REVISION_NOT_OPEN');
   validateBinding(c.binding,v);
-  check(p&&p.sha256===c.binding.sourceSha,'SOURCE_POINTER_CHANGED');
+  check((v.pinned_source_sha256===c.binding.sourceSha&&id(v.reopen_job_id)&&m.latest_finalized_revision_id===v.source_revision_id)||p&&p.sha256===c.binding.sourceSha,'SOURCE_POINTER_CHANGED');
  }
  async function connect(meetingId,revisionId,binding){
   check(id(meetingId)&&id(revisionId),'INVALID_MEETING_ID');const uid=actor(),c={meetingId,revisionId,binding,uid};
-  const [m,v,p]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c)),getDocFromServer(sourcePointer())]);guard(uid);validate(c,read(m),read(v),read(p));if(rotateSeats)c.version=read(v).version;return Object.freeze(c);
+  const [m,v,p]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c)),getDocFromServer(sourcePointer())]);guard(uid);validate(c,read(m),read(v),read(p));c.pinned=read(v).pinned_source_sha256===binding.sourceSha;if(rotateSeats)c.version=read(v).version;return Object.freeze(c);
  }
  // One authenticated resolution: read date pointer plus all three controls once.
  // load/save still perform their own server validation; no persistent cache.
@@ -57,7 +57,7 @@ export function createObservationStore({db,sdk,getUid,sessionValid,rotateSeats=n
   check(x&&x.date===date&&x.meeting_type===type&&x.source_sha256===binding.sourceSha&&id(x.meeting_id)&&id(x.revision_id),'TODAY_POINTER_MISSING_OR_MISMATCH');
   const c={meetingId:x.meeting_id,revisionId:x.revision_id,binding,uid};
   const [ms,vs,ps]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c)),getDocFromServer(sourcePointer())]);guard(uid);
-  const m=read(ms);validate(c,m,read(vs),read(ps));if(rotateSeats)c.version=read(vs).version;
+  const m=read(ms);validate(c,m,read(vs),read(ps));c.pinned=read(vs).pinned_source_sha256===binding.sourceSha;if(rotateSeats)c.version=read(vs).version;
   check(m.meeting_date===date&&m.meeting_type===type,'TODAY_MEETING_MISMATCH');
   return Object.freeze(c);
  }
@@ -160,7 +160,7 @@ export function createObservationStore({db,sdk,getUid,sessionValid,rotateSeats=n
      if(snap.metadata.fromCache||snap.metadata.hasPendingWrites){ready.delete(i);onOffline?.();return;}
      if(i===0){const m=read(snap);check(m&&m.meeting_id===c.meetingId&&m.active_revision_id===c.revisionId&&!m.pending_revision_id,'STALE_ACTIVE_REVISION');}
      if(i===1){const v=read(snap);check(v&&v.meeting_id===c.meetingId&&v.state==='OPEN','REVISION_NOT_OPEN');validateBinding(c.binding,v);}
-     if(i===2)check(read(snap)?.sha256===c.binding.sourceSha,'SOURCE_POINTER_CHANGED');
+     if(i===2&&!c.pinned)check(read(snap)?.sha256===c.binding.sourceSha,'SOURCE_POINTER_CHANGED');
      // Metadata-only notifications with the same verified content do not cause a full re-query.
      // An offline/pending interval invalidates readiness; the first fully verified recovery
      // must trigger a read even if the documents are unchanged.

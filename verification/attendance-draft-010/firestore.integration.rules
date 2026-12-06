@@ -48,15 +48,18 @@ service cloud.firestore {
   function selectedMode(s,n){
    return s is list && s.size()>0 && s.size()<=3 && s.hasOnly([1,2,3]) && s.toSet().size()==s.size() && ((n=='mode1' && 1 in s)||(n=='mode2' && 2 in s)||(n=='mode3' && 3 in s));
   }
+  function pinnedCorrection(meet,v){
+   return v.get('pinned_source_sha256','')==v.source_sha256 && safeId(v.get('reopen_job_id','')) && safeId(v.get('source_revision_id','')) && meet.latest_finalized_revision_id==v.source_revision_id;
+  }
   function observationOpen(m,r,n){
    let meet=get(mt(m)).data;
    let v=get(rv(m,r)).data;
    return master() && meet.meeting_id==m && meet.active_revision_id==r && meet.get('pending_revision_id',null)==null && v.meeting_id==m && v.state=='OPEN'
-    && sha(v.source_sha256) && get(statePath()).data.sha256==v.source_sha256
+    && sha(v.source_sha256) && (get(statePath()).data.sha256==v.source_sha256 || pinnedCorrection(meet,v))
     && v.roster_ids is list && v.roster_ids.size()<=150 && v.seat_ids is list && v.seat_ids.size()<=300
     && selectedMode(v.selected_modes,n) && meet.meeting_date is string && meet.meeting_date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && validObservationDay(meet,v,m,r);
   }
-  function sourceStillCurrent(m,r){return getAfter(statePath()).data.sha256==observationRevision(m,r).source_sha256;}
+  function sourceStillCurrent(m,r){return getAfter(statePath()).data==get(statePath()).data;}
   function obsMeta(x,m,r){return x.source_sha256==observationRevision(m,r).source_sha256 && x.revision is int && x.revision>=1 && safeId(x.operation_id) && x.updated_by==request.auth.uid && x.updated_at==request.time;}
   function countOK(v){return v is int && v>=0 && v<=9999;}
   function guestShape(x,n){let g=x.get('guest_counts',null);return g==null ? n!='mode3' : (n in ['mode2','mode3'] && g is list && g.size()==12 && countOK(g[0]) && countOK(g[1]) && countOK(g[2]) && countOK(g[3]) && countOK(g[4]) && countOK(g[5]) && countOK(g[6]) && countOK(g[7]) && countOK(g[8]) && countOK(g[9]) && countOK(g[10]) && countOK(g[11]) && x.counts[0]==g[0]+g[2]+g[4]+g[6]+g[8]+g[10] && x.counts[1]==g[1]+g[3]+g[5]+g[7]+g[9]+g[11]);}

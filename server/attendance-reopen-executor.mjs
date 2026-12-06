@@ -11,7 +11,7 @@ const int=x=>Number.isSafeInteger(x)&&x>=0;
 const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
 const digest=x=>createHash('sha256').update(JSON.stringify(stable(x))).digest('hex');
 const rp=(m,r)=>'attendanceMeetings/'+m+'/attendanceRevisions/'+r;
-export function createReopenExecutor({repository,verifyToken,readClosedItems,clock=()=>new Date(),enabled=false,allowActivate=false,verifyLegacyInventory=null,strictObservationInventory=false,sourceSummaryVersion=null}){
+export function createReopenExecutor({repository,verifyToken,readClosedItems,clock=()=>new Date(),enabled=false,allowActivate=false,verifyLegacyInventory=null,strictObservationInventory=false,sourceSummaryVersion=null,pinHistoricalSource=false}){
  check(typeof repository?.transaction==='function'&&typeof verifyToken==='function','TRUSTED_ADAPTER_REQUIRED');
  async function actor(req){check(enabled===true,'REOPEN_NOT_ENABLED');const v=await verifyToken(req.token);check(id(v?.uid)&&v.firebase?.sign_in_provider==='google.com','MASTER_REQUIRED');return v;}
  async function auth(tx,uid,authTime){const a=await tx.get('userAccounts/'+uid);check(a?.role==='MASTER_ADMIN'&&a.account_status==='ACTIVE'&&id(a.person_id),'MASTER_REQUIRED');requireCurrentSession(a,authTime);const p=await tx.get('people/'+a.person_id);check(p?.is_active===true&&p.user_account_uid===uid,'MASTER_LINK_INVALID');}
@@ -28,9 +28,19 @@ export function createReopenExecutor({repository,verifyToken,readClosedItems,clo
    check(!t,'REOPEN_TARGET_EXISTS');const items=await readClosedItems(tx,{meetingId,revisionId:sourceRevisionId});
    const plan=planReopen({meeting:m,sourceRevision:s,sourceItems:items,targetRevisionId,jobId});
    const byKey=new Map(items.map(i=>[i.participant_key,i])),hashes=plan.job.manifest_item_keys.map(k=>digest(byKey.get(k)));
+   let pin={};
+   if(pinHistoricalSource && s.finalized_summary?.schema_version===2){
+    const snap=s.finalization_candidate?.snapshot,hash=s.source_sha256;
+    check(/^[a-f0-9]{64}$/.test(hash)&&snap?.source_sha256===hash&&snap.meeting_id===meetingId&&snap.revision_id===sourceRevisionId&&snap.meeting_date===m.meeting_date&&snap.meeting_type===m.meeting_type&&s.finalization_candidate.digest===s.finalization_digest&&digest(snap)===s.finalization_digest,'FROZEN_EVIDENCE_REQUIRED');
+    const [batch,day]=await tx.getMany(['sourceImportBatches/'+hash,'attendanceMeetingDays/'+m.meeting_date]);
+    check(batch?.schema==='atasst-private-source-v1'&&batch.sha256===hash&&typeof batch.payload_json==='string'&&createHash('sha256').update(batch.payload_json).digest('hex')===hash,'SOURCE_PAYLOAD_INVALID');
+    validateBinding(bindingFromSource(JSON.parse(batch.payload_json),hash,s.selected_modes),s);
+    check(day?.date===m.meeting_date&&day.meeting_type===m.meeting_type&&day.meeting_id===meetingId&&day.revision_id===sourceRevisionId&&day.source_sha256===hash,'REOPEN_DATE_POINTER_MISMATCH');
+    pin={pinned_source_sha256:hash};
+   }
    const now=clock().toISOString();
-   tx.create(tp,{...plan.target,source_revision_id:sourceRevisionId});
-   tx.create(jp,{...plan.job,source_version:expectedVersion,manifest_item_digests:hashes,created_by:uid,created_at:now,reason});
+   tx.create(tp,{...plan.target,...pin,source_revision_id:sourceRevisionId});
+   tx.create(jp,{...plan.job,...pin,source_version:expectedVersion,manifest_item_digests:hashes,created_by:uid,created_at:now,reason});
    tx.update(mp,plan.meetingPatch);return {jobId,status:'RUNNING',copied:0,total:hashes.length,activationAllowed:false};
   });
  }
@@ -61,11 +71,13 @@ export function createReopenExecutor({repository,verifyToken,readClosedItems,clo
   return repository.transaction(async tx=>{
    await auth(tx,uid,authTime);const jp='attendanceReopenJobs/'+jobId,j=await tx.get(jp);check(j&&[j.meeting_id,j.source_revision_id,j.target_revision_id].every(id),'REOPEN_JOB_MISSING');
    const mp='attendanceMeetings/'+j.meeting_id,sp=rp(j.meeting_id,j.source_revision_id),tp=rp(j.meeting_id,j.target_revision_id);
-   const [m,s,t,p]=await tx.getMany([mp,sp,tp,'sourceImportState/current']);
+   const [m,s,t,current]=await tx.getMany([mp,sp,tp,'sourceImportState/current']);
    if(j.status==='COMPLETED'){check(m?.active_revision_id===j.target_revision_id&&m.latest_finalized_revision_id===j.source_revision_id&&!m.pending_revision_id&&t?.state==='OPEN'&&t.reopen_job_id===jobId,'REOPEN_REPLAY_MISMATCH');return {state:'OPEN',revisionId:j.target_revision_id,replayed:true};}
    check(j.status==='RUNNING'&&m?.active_revision_id===j.source_revision_id&&m.latest_finalized_revision_id===j.source_revision_id&&m.pending_revision_id===j.target_revision_id&&s?.state==='CLOSED'&&s.version===j.source_version&&t?.state==='COPY_IN_PROGRESS'&&t.reopen_job_id===jobId,'REOPEN_STATE_MISMATCH');
    check(Array.isArray(j.manifest_item_keys)&&Array.isArray(j.manifest_item_digests)&&j.manifest_count===j.manifest_item_keys.length&&j.manifest_count===j.manifest_item_digests.length&&new Set(j.manifest_item_keys).size===j.manifest_count&&j.copied_count===j.manifest_count&&j.next_index===j.manifest_count&&s.item_document_count===j.manifest_count&&j.manifest_count<=10149,'REOPEN_COPY_INCOMPLETE');
    const frozen=s.finalization_candidate,snap=frozen?.snapshot;check(frozen?.digest===s.finalization_digest&&snap&&digest(snap)===frozen.digest&&snap.meeting_id===j.meeting_id&&snap.revision_id===j.source_revision_id&&snap.meeting_date===m.meeting_date&&snap.meeting_type===m.meeting_type,'FROZEN_EVIDENCE_REQUIRED');
+   check(j.pinned_source_sha256===t.pinned_source_sha256,'REOPEN_SOURCE_CHANGED');
+   const p=j.pinned_source_sha256?{sha256:j.pinned_source_sha256}:current;
    check(p?.sha256===s.source_sha256&&snap.source_sha256===p.sha256,'SOURCE_POINTER_CHANGED');
    const batch=await tx.get('sourceImportBatches/'+p.sha256);check(batch?.schema==='atasst-private-source-v1'&&batch.sha256===p.sha256&&typeof batch.payload_json==='string'&&createHash('sha256').update(batch.payload_json).digest('hex')===p.sha256,'SOURCE_PAYLOAD_INVALID');
    const binding=bindingFromSource(JSON.parse(batch.payload_json),p.sha256,s.selected_modes);validateBinding(binding,s);

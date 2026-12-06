@@ -78,6 +78,22 @@ for(const [i,selected] of modes.entries())test('150 people / 300 seats: v2 close
  assert.equal(period(await mt(),old,'regular').total,named?people.length:null);
  if(named){assert.equal(old.finalized_summary.guest.categories.length,6);assert.equal(closedGroupReport(await mt(),old,items,'g').inPerson.length,people.length);}
  const jobId='again-'+i,targetRevisionId='rev-2',tp=mp+'/attendanceRevisions/'+targetRevisionId;
+ const historyCheck=i===2,ptr=db.doc('sourceImportState/current');
+ const changed=JSON.stringify({...raw,people:[],seats:[]}),changedHash=createHash('sha256').update(changed).digest('hex');
+ if(historyCheck){
+  now=new Date('2026-12-07T00:00:00Z');
+  await db.doc('sourceImportBatches/'+changedHash).create({schema:raw.schema,sha256:changedHash,payload_json:changed});
+  await ptr.update({revision:2,sha256:changedHash});
+  const batch=db.doc('sourceImportBatches/'+sha),saved=(await batch.get()).data();
+  await batch.delete();
+  const start=()=>api.reopen.start({token,jobId,meetingId,sourceRevisionId:revisionId,targetRevisionId,expectedVersion:2,reason:'test'});
+  await assert.rejects(start(),/SOURCE_PAYLOAD_INVALID/);
+  await batch.create({...saved,payload_json:changed});
+  await assert.rejects(start(),/SOURCE_PAYLOAD_INVALID/);
+  assert.equal((await db.doc(tp).get()).exists,false);
+  assert.equal((await db.doc('attendanceReopenJobs/'+jobId).get()).exists,false);
+  await batch.set(saved);
+ }
  await api.reopen.start({token,jobId,meetingId,sourceRevisionId:revisionId,targetRevisionId,expectedVersion:2,reason:'test'});
  for(let k=0;k<items.length;k++)await api.reopen.copy({token,jobId,expectedIndex:k});
  await api.reopen.activate({token,jobId});
@@ -94,6 +110,11 @@ for(const [i,selected] of modes.entries())test('150 people / 300 seats: v2 close
  }else await api.finalization.complete(corrected);
  const fresh=(await db.doc(tp).get()).data();
  assert.equal(period(await mt(),fresh,'all').total,people.length+4);assert.equal(period(await mt(),fresh,'regular').total,named?people.length:null);
+ if(historyCheck){
+  assert.equal(fresh.source_sha256,sha);
+  assert.equal((await ptr.get()).data().sha256,changedHash);
+  await ptr.update({revision:1,sha256:sha});
+ }
  assert.deepEqual((await db.doc(rp).get()).data(),old);
  assert.deepEqual((await db.collection(rp+'/items').get()).docs.map(d=>d.data()),items);
 });
