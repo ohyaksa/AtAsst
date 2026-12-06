@@ -29,6 +29,8 @@ async function readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now,state='
  check(date(m.meeting_date)&&m.meeting_date<=kst(now),'FUTURE_OR_INVALID_MEETING');
  const modes=v.selected_modes;check(Array.isArray(modes)&&modes.length>0&&modes.length<=3&&unique(modes)&&modes.every(x=>[1,2,3].includes(x)),'TRUSTED_MODE_SELECTION_REQUIRED');
  check(p?.sha256===v.source_sha256&&/^[a-f0-9]{64}$/.test(v.source_sha256),'SOURCE_POINTER_CHANGED');
+ const day=await tx.get('attendanceMeetingDays/'+m.meeting_date);
+ check(day?.date===m.meeting_date&&day.meeting_type===m.meeting_type&&day.meeting_id===meetingId&&day.revision_id===revisionId&&day.source_sha256===p.sha256,'FINALIZATION_DATE_POINTER_MISMATCH');
  const batch=await tx.get('sourceImportBatches/'+p.sha256);check(batch?.schema==='atasst-private-source-v1'&&batch.sha256===p.sha256&&typeof batch.payload_json==='string'&&sha(batch.payload_json)===p.sha256,'SOURCE_PAYLOAD_INVALID');
  const source=JSON.parse(batch.payload_json),binding=bindingFromSource(source,p.sha256);validateBinding(binding,v);
  const people=[...binding.personIds].sort(),seatIds=[...binding.seatIds].sort(),records={},evidence=[];

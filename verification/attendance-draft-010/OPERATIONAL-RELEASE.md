@@ -77,3 +77,5 @@ Actual Firebase Admin SDK verification (verifyIdToken(token,true)) against loopb
 
 ## 1207-045 maximum-roster canonical lifecycle regression
 Added actual Admin SDK Emulator full 150-person / 300-position three-mode close, 150 canonical row copies, 453 observation/lock copies, reopen activation, and second close after a correction. Reject early activation and tampered copied row; verify original CLOSED and latest pointer remain intact until new close. Timings logged for test environment only. Synthetic dates, identities and memberships; no production write or new deployment contract.
+
+1207-045 finalization day binding: mandatory transactional lookup of day pointer and exact date, type, meeting ID, revision ID, source SHA before preview/freeze/complete. Missing or changed pointer aborts with zero official writes; previous CLOSED pointer preserved. Recovery remains available for an otherwise exact frozen attempt (does not close or change day pointer). Domain tests and actual Admin SDK Emulator negative/positive test added. No change to published or candidate Rules.
