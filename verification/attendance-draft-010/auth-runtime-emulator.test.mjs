@@ -24,7 +24,7 @@ before(async()=>{
  ['sourceImportState/current',{sha256:hash,revision:1}],['sourceImportBatches/'+hash,{schema:raw.schema,sha256:hash,payload_json:payload}],
  ['testMemberships/m1',{person_id:'p1',membership_id:'m1',group_id:'g1',valid_from:'2026-01-01',valid_to:null}],['testMemberships/m2',{person_id:'p2',membership_id:'m2',group_id:'g1',valid_from:'2026-01-01',valid_to:null}],['testGroups/g1',{group_id:'g1'}]])batch.create(db.doc(path),value);await batch.commit();
  const readVerifiedMemberships=async(tx,c)=>({verified:true,meetingDate:c.meetingDate,sourceSha:c.sourceSha,memberships:await tx.getMany(['testMemberships/m1','testMemberships/m2']),groups:[await tx.get('testGroups/g1')]});
- runtime=createCandidateRuntime({db,auth,projectId:project,expectedProjectId:project,mode:'DEMO_ONLY',clock,restrictedMode3:true,readVerifiedMemberships});
+ runtime=createCandidateRuntime({db,auth,projectId:project,expectedProjectId:project,mode:'DEMO_ONLY',clock,restrictedMode3:true,readVerifiedMemberships,readNameMatches:async(tx,name)=>(await tx.list('people',150)).filter(x=>typeof x.data.display_name==='string'&&x.data.display_name.normalize('NFC').trim()===name).map(x=>x.id)});
 });
 after(async()=>{if(db)await db.terminate();if(app)await deleteApp(app);});
 test('actual Auth Emulator verified tokens and restricted runtime enforce identity and linked master before writes',{timeout:45000},async()=>{
@@ -52,4 +52,39 @@ test('actual Auth Emulator verified tokens and restricted runtime enforce identi
  await runtime.finalization.complete({...request,token:master.idToken,expectedVersion:1,attemptId:'verified-close',expectedDigest:p.digest});
  assert.equal((await runtime.finalization.inspectAttempt({...request,token:master.idToken,attemptId:'verified-close',expectedDigest:p.digest})).state,'CLOSED_CONFIRMED');
  assert.equal((await db.doc(rp).get()).data().finalized_summary.all.zoom_count,1);
+});
+
+test('actual Auth Emulator disabled account linking and reset preparation cannot bypass pending review',{timeout:45000},async()=>{
+ const token=master.idToken;
+ await db.doc('people/new-admin').create({is_active:true,display_name:'Synthetic Admin'});
+ await db.doc('people/name-duplicate').create({is_active:true,display_name:'Synthetic Admin'});
+ const input={token,personId:'new-admin',name:'Synthetic Admin',operationId:'enroll-demo',reason:'synthetic enrollment'};
+ await assert.rejects(runtime.enrollment.reserve(input),/DUPLICATE_OR_UNVERIFIED_NAME/);
+ await db.doc('people/name-duplicate').delete();
+ const reservation=await runtime.enrollment.reserve(input);
+ assert.equal(reservation.state,'RESERVED');assert((await runtime.enrollment.reserve(input)).replayed);
+ const target=await auth.createUser({email:reservation.alias,password:'test-only-246',disabled:false});
+ const link={token,operationId:input.operationId,targetUid:target.uid};
+ await assert.rejects(runtime.enrollment.linkDisabled(link),/DISABLED_PASSWORD_ACCOUNT_REQUIRED/);
+ assert(!(await db.doc('userAccounts/'+target.uid).get()).exists);
+ await auth.updateUser(target.uid,{disabled:true});
+ assert.equal((await runtime.enrollment.linkDisabled(link)).state,'LINKED_SUSPENDED');
+ assert((await runtime.enrollment.linkDisabled(link)).replayed);
+ const a=(await db.doc('userAccounts/'+target.uid).get()).data();
+ assert.equal(a.account_status,'SUSPENDED');assert.equal(a.must_change_password,true);
+ assert.equal((await db.doc('people/new-admin').get()).data().user_account_uid,target.uid);
+ await assert.rejects(runtime.admin.change({token,targetUid:target.uid,expectedStatus:'SUSPENDED',expectedVersion:0,nextStatus:'ACTIVE',operationId:'premature-active',reason:'synthetic'}),/ADMIN_AUTH_REVIEW_PENDING/);
+ assert.equal((await auth.getUser(target.uid)).disabled,true);
+ // Existing independent ADMIN: preparation changes Firestore only, never password or Auth.
+ const existing=await auth.createUser({email:'existing-admin@example.invalid',password:'test-only-357'});
+ await db.doc('people/existing-admin').create({is_active:true,user_account_uid:existing.uid});
+ await db.doc('userAccounts/'+existing.uid).create({role:'ADMIN',account_status:'ACTIVE',person_id:'existing-admin',admin_status_version:0,auth_not_before:null});
+ const reset={token,targetUid:existing.uid,operationId:'reset-demo',expectedVersion:0,reason:'synthetic recovery'};
+ assert.equal((await runtime.enrollment.prepareReset(reset)).state,'RESET_PREPARED');assert((await runtime.enrollment.prepareReset(reset)).replayed);
+ const after=(await db.doc('userAccounts/'+existing.uid).get()).data();assert.equal(after.account_status,'SUSPENDED');assert.equal(after.must_change_password,true);assert.equal(after.admin_status_version,1);assert.equal(after.auth_not_before,null);
+ assert.equal((await auth.getUser(existing.uid)).disabled,false);
+ const login=await post('signInWithPassword',{email:'existing-admin@example.invalid',password:'test-only-357',returnSecureToken:true});assert.equal((await auth.verifyIdToken(login.idToken,true)).uid,existing.uid);
+ await assert.rejects(runtime.provisioner.create({...req(),token:login.idToken}),/MASTER_REQUIRED/);
+ await assert.rejects(runtime.admin.change({token,targetUid:existing.uid,expectedStatus:'SUSPENDED',expectedVersion:1,nextStatus:'ACTIVE',operationId:'reset-bypass',reason:'synthetic'}),/ADMIN_AUTH_REVIEW_PENDING/);
+ assert.equal((await db.doc('userAccounts/'+existing.uid).get()).data().account_status,'SUSPENDED');
 });
