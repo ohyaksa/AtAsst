@@ -75,3 +75,7 @@ Reopen preserves raw Firestore field types (including Timestamp) rather than str
 
 ## 1207-032 commit readback
 Latest prior runtime regression showed COMMIT_UNKNOWN during mode2 save. Replaced listener-influenced readback with a backend read-only transaction checking exact revision, operation, actor, payload, and active session. No write replay; failure stays COMMIT_UNKNOWN. Also recheck busy after reconciliation read to prevent applying stale snapshots during save. Root cause not yet proven; regression rerun required.
+
+
+## 1207-032 reopen activation candidate
+Separate default-OFF activation gate. Requires frozen evidence digest, unchanged source pointer and roster/seat binding, exact canonical copy manifest, trusted transaction-bound legacy inventory verifier, current date pointer, exact mode observations/lock evidence, empty target observation docs. One bounded transaction copies observations, sets target OPEN, moves active/date pointers, completes job, leaves latest CLOSED unchanged. Prior source not modified. Up to 470 copy writes/5MB candidate guard; oversized cases rejected, not truncated. Legacy inventory verifier and live canonical data mapping are NOT supplied. Domain synthetic tests only; no production changes.
