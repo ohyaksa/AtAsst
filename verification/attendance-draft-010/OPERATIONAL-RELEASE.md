@@ -45,3 +45,5 @@ PC unavailable; live preflight remains deferred. Isolated synthetic lifecycle Em
 
 ## 1207-041 connection read optimization
 connectToday resolves the day pointer and three controls once, returning an authenticated in-memory context. UI bridge and compare reuse it rather than resolving then reconnecting; binding is rechecked and load/save retain all independent server validation. Expected entry/compare control read count drops 8→4 (SDK calls, not billed reads). No caching or weakening of Security Rules. Legacy resolveToday API remains compatible.
+
+Scale Emulator test: 150 synthetic people, 300 positions, 150 occupied seats, all three modes, 303 independent saves, 453 document sets, 606 read/write plus readback transactions (SDK calls), exact comparison, duplicate seat denial, corrected zoom and released lock, out-of-roster denial. Instrumented counts and elapsed timings are emulator/SDK observations, not billed usage or smartphone latency. No production access.
