@@ -3,7 +3,7 @@
  * inside transaction. No production deployment configuration is supplied.
  */
 import {createHash} from 'node:crypto';
-import {validateCanonicalClose} from './canonical-close.mjs';
+import {validateCanonicalClose,buildInitialMode3Items} from './canonical-close.mjs';
 import {bindingFromSource,validateBinding,normalizeObservation,guestTotals} from '../attendance-mode-store.mjs';
 import {compareSavedModes,resolvePriorityPreview} from '../attendance-comparison.mjs';
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
@@ -71,7 +71,7 @@ async function readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now,state='
  if(priority.preferredMode===1)canonicalBlockers.push('AGGREGATE_ONLY_CANONICAL_CONTRACT_PENDING');
  return {mp,rp,m,v,source,candidate:{...candidate,canonicalBlockers}};
 }
-export function createFinalizationCandidate({repository,verifyToken,clock=()=>new Date(),allowFreeze=false,allowRecovery=false,allowClose=false,readCanonicalInputs=null}){
+export function createFinalizationCandidate({repository,verifyToken,clock=()=>new Date(),allowFreeze=false,allowRecovery=false,allowClose=false,readCanonicalInputs=null,allowInitialMaterialization=false}){
  check(typeof repository?.transaction==='function'&&typeof verifyToken==='function','TRUSTED_ADAPTER_REQUIRED');
  async function actor(token){const x=await verifyToken(token);check(id(x?.uid)&&x.firebase?.sign_in_provider==='google.com','MASTER_REQUIRED');return x.uid;}
  async function execute(request,freeze){const {meetingId,revisionId,expectedVersion}=request;
@@ -120,9 +120,19 @@ export function createFinalizationCandidate({repository,verifyToken,clock=()=>ne
    check(candidate.blockers.length===0,'INCOMPLETE_FINALIZATION_INPUT');
    if(m.latest_finalized_revision_id!=null){check(id(m.latest_finalized_revision_id)&&m.latest_finalized_revision_id!==revisionId,'INVALID_FINALIZED_POINTER');const previous=await tx.get(mp+'/attendanceRevisions/'+m.latest_finalized_revision_id);check(previous?.state==='CLOSED'&&previous.meeting_id===meetingId&&int(previous.revision_no)&&previous.revision_no<v.revision_no,'INVALID_FINALIZED_POINTER');}
    const data=await readCanonicalInputs(tx,{meetingId,revisionId,meetingDate:m.meeting_date,sourceSha:candidate.snapshot.source_sha256});
-   const summary=validateCanonicalClose(candidate,{...data,source,meetingDate:m.meeting_date});
+   let items=data?.items,createItems=false;
+   if(allowInitialMaterialization===true&&Array.isArray(items)&&items.length===0){
+    check(m.latest_finalized_revision_id==null&&v.revision_no===1&&v.item_document_count===0&&data.inventoryVerified===true,'INITIAL_CANONICAL_INVENTORY_REQUIRED');
+    items=buildInitialMode3Items(candidate,{...data,source,meetingDate:m.meeting_date});
+    check(typeof tx.create==='function','CANONICAL_CREATE_REQUIRED');
+    const existing=await tx.getMany(items.map(i=>rp+'/items/'+i.participant_key));
+    check(existing.length===items.length&&existing.every(x=>x===null),'CANONICAL_TARGET_EXISTS');
+    createItems=true;
+   }
+   const summary=validateCanonicalClose(candidate,{...data,items,source,meetingDate:m.meeting_date});
+   if(createItems)for(const item of items)tx.create(rp+'/items/'+item.participant_key,item);
    const finalized_summary={schema_version:1,calculated_at:now.toISOString(),...summary};
-   tx.update(rp,{state:'CLOSED',version:expectedVersion+1,closed_at:now.toISOString(),finalized_summary,item_document_count:data.items.length,finalization_attempt_id:attemptId,finalization_digest:expectedDigest});
+   tx.update(rp,{state:'CLOSED',version:expectedVersion+1,closed_at:now.toISOString(),finalized_summary,item_document_count:items.length,finalization_attempt_id:attemptId,finalization_digest:expectedDigest});
    tx.update(mp,{latest_finalized_revision_id:revisionId});
    return {state:'CLOSED',version:expectedVersion+1,finalized_summary,official:true};
   });

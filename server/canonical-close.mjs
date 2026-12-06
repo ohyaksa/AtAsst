@@ -41,6 +41,27 @@ export function validateCanonicalClose(candidate,{items,memberships,groups,sourc
  if(candidate.guest.categories){for(const x of candidate.guest.categories)check((guestCounts.get(x.id+':IN_PERSON')??0)===x.inPerson&&(guestCounts.get(x.id+':ZOOM')??0)===x.zoom,'CANONICAL_GUEST_CATEGORY_MISMATCH');}else check(candidate.guest.inPerson===0&&candidate.guest.zoom===0,'GUEST_CATEGORY_UNCONFIRMED');
  return {all,regular};
 }
+// First close only: mode 3 gives exact positions; verified membership history is mandatory.
+// Never synthesize guest identities, seat choices, names, or membership dates.
+export function buildInitialMode3Items(candidate,{source,memberships,groups,meetingDate}){
+ check(candidate?.preferred_mode===3&&candidate.blockers?.length===0,'MODE3_INITIAL_MAPPING_REQUIRED');
+ check(candidate.guest?.inPerson===0&&candidate.guest?.zoom===0&&candidate.guest.categories?.length===6&&candidate.guest.categories.every(x=>x.inPerson===0&&x.zoom===0),'GUEST_IDENTITY_MAPPING_REQUIRED');
+ check(validDate(meetingDate)&&candidate.snapshot.meeting_date===meetingDate&&Array.isArray(source?.people)&&source.people.length<=150&&Array.isArray(source?.seats)&&Array.isArray(memberships)&&Array.isArray(groups),'CANONICAL_INPUTS_REQUIRED');
+ const people=new Map(source.people.map(x=>[x.person_id,x])),seats=new Map(source.seats.map(x=>[x.seat_id,x]));
+ check(people.size===source.people.length&&seats.size===source.seats.length&&candidate.person_statuses?.length===people.size,'CANONICAL_MANIFEST_MISMATCH');
+ const items=candidate.person_statuses.map(x=>{
+  const p=people.get(x.person_id);check(p&&typeof p.display_name==='string'&&p.display_name.trim().length>0&&p.display_name.length<=300,'CANONICAL_NAME_REQUIRED');
+  const history=memberships.filter(m=>m.person_id===x.person_id);
+  check(history.every(m=>id(m.membership_id)&&id(m.group_id)&&validDate(m.valid_from)&&(m.valid_to==null||validDate(m.valid_to)&&m.valid_from<m.valid_to)),'INVALID_MEMBERSHIP_HISTORY');
+  const matches=history.filter(m=>m.valid_from<=meetingDate&&(m.valid_to==null||meetingDate<m.valid_to));check(matches.length===1,'MEMBERSHIP_AT_MEETING_UNRESOLVED');
+  check(['IN_PERSON','ZOOM','ABSENT'].includes(x.status),'CANONICAL_PERSON_MISMATCH');
+  const space=x.status==='IN_PERSON'?spaceFor(seats.get(x.seatId)?.kind):null;
+  check(x.status==='IN_PERSON'?!!space:x.seatId==null,'CANONICAL_POSITION_MISMATCH');
+  return {participant_type:'PERSON',participant_key:'person_'+x.person_id,person_id:x.person_id,guest_attendance_id:null,guest_category:null,display_name:p.display_name,attendance_status:x.status,space,seat_id:space==='AUDIENCE'?x.seatId:null,group_id_at_meeting:matches[0].group_id,membership_id_at_meeting:matches[0].membership_id,snapshot_state:'RESOLVED'};
+ });
+ validateCanonicalClose(candidate,{items,memberships,groups,source,meetingDate});
+ return items;
+}
 export function groupAttendanceReport(items,groupId){
  check(id(groupId)&&Array.isArray(items),'INVALID_GROUP_REPORT');
  const rows=items.filter(i=>i.participant_type==='PERSON'&&i.group_id_at_meeting===groupId);check(rows.every(i=>i.snapshot_state==='RESOLVED'&&['IN_PERSON','ZOOM','ABSENT'].includes(i.attendance_status)),'GROUP_SNAPSHOT_UNRESOLVED');
