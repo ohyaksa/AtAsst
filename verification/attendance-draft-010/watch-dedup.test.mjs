@@ -1,0 +1,15 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {bindingFromSource,createObservationStore} from '../../attendance-mode-store.mjs';
+test('watch suppresses identical verified events but rechecks after offline and real changes',()=>{const source={people:[{person_id:'p'}],seats:[]},sourceSha='a'.repeat(64),binding=bindingFromSource(source,sourceSha),callbacks=[],stops=[];let changes=0,offline=0,errors=0;
+ const sdk={doc:(_,...p)=>p.join('/'),collection:(_,...p)=>p.join('/'),onSnapshot:(ref,_o,cb,err)=>{callbacks.push({ref,cb,err});return ()=>stops.push(ref);}};
+ const store=createObservationStore({db:{},sdk,getUid:()=> 'm',sessionValid:x=>x==='m'}),ctx={uid:'m',meetingId:'m1',revisionId:'r1',binding};
+ const snap=(v,cache=false,pending=false)=>({exists:()=>v!=null,data:()=>v,metadata:{fromCache:cache,hasPendingWrites:pending}});
+ const query=(docs=[],cache=false,pending=false)=>({docs:docs.map(([id,data])=>({id,data:()=>data})),metadata:{fromCache:cache,hasPendingWrites:pending}});
+ const m={meeting_id:'m1',active_revision_id:'r1',pending_revision_id:null},r={meeting_id:'m1',state:'OPEN',source_sha256:sourceSha,roster_ids:['p'],seat_ids:[]},p={sha256:sourceSha},row={revision:1,operation_id:'op',status:'ZOOM'};
+ const stop=store.watch(ctx,2,{onChange:()=>changes++,onOffline:()=>offline++,onError:()=>errors++});assert.equal(callbacks.length,5);
+ [snap(m),snap(r),snap(p),snap(null),query()].forEach((x,i)=>callbacks[i].cb(x));assert.equal(changes,1);
+ [snap(m),snap(r),snap(p),snap(null),query()].forEach((x,i)=>callbacks[i].cb(x));assert.equal(changes,1);
+ callbacks[4].cb(query([['p',row]]));assert.equal(changes,2);callbacks[4].cb(query([['p',row]]));assert.equal(changes,2);
+ callbacks[4].cb(query([['p',row]],true));assert.equal(offline,1);callbacks[4].cb(query([['p',row]]));assert.equal(changes,3);
+ callbacks[4].cb(query([['p',row]],false,true));assert.equal(offline,2);callbacks[4].cb(query([['p',row]]));assert.equal(changes,4);
+ callbacks[1].cb(snap({...r,state:'CLOSED'}));assert.equal(errors,1);assert.equal(stops.length,5);callbacks[4].cb(query());assert.equal(changes,4);stop();assert.equal(stops.length,5);
+});

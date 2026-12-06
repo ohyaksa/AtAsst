@@ -1,0 +1,48 @@
+name: AtAsst attendance draft 010
+on:
+  push:
+    paths:
+      - 'attendance-draft-engine.mjs'
+      - 'attendance-mode-store.mjs'
+      - 'attendance-ui-bridge.mjs'
+      - 'attendance-runtime.mjs'
+      - 'attendance-comparison.mjs'
+      - 'closed-stats-ui.mjs'
+      - 'server/**'
+      - 'index.html'
+      - 'real-source-103.js'
+      - 'verification/attendance-draft-010/**'
+      - '.github/workflows/atasst-attendance-draft-010.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  emulator:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [canonical, observations, source, runtime, guest, finalization, management, lifecycle, scale, admin-sdk, auth-runtime]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: verification/attendance-draft-010
+    env:
+      CI: 'true'
+      ATASST_DRAFT_CONFIRM: demo-atasst-draft-010
+      FIREBASE_CLI_DISABLE_USAGE_REPORTING: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+      - run: python3 test_firebase_readonly_preflight.py
+      - run: npm run test:domain
+      - run: npm run test:${{ matrix.suite }}

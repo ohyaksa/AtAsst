@@ -1,0 +1,29 @@
+{
+  "name": "atasst-draft-verification",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "dependencies": {
+    "firebase": "11.10.0",
+    "@firebase/rules-unit-testing": "4.0.0",
+    "firebase-tools": "14.0.0"
+  },
+  "scripts": {
+    "test:domain": "node --test comparison.test.mjs finalization-candidate.test.mjs canonical-close.test.mjs closed-statistics.test.mjs reopen-executor.test.mjs admin-status.test.mjs reopen-activation.test.mjs admin-enrollment.test.mjs candidate-runtime.test.mjs published-baseline.test.mjs meeting-provisioner.test.mjs admin-auth-review.test.mjs watch-dedup.test.mjs canonical-inventory.test.mjs",
+    "test:canonical": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit engine.test.mjs\"",
+    "test:observations": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit mode-store.test.mjs\"",
+    "test:source": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit source-regression.test.mjs\"",
+    "test:runtime": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit runtime.test.mjs\"",
+    "test:emulator": "npm run test:canonical && npm run test:observations && npm run test:source && npm run test:runtime && npm run test:guest && npm run test:finalization && npm run test:management && npm run test:lifecycle && npm run test:scale && npm run test:admin-sdk && npm run test:auth-runtime",
+    "test:guest": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit guest.test.mjs\"",
+    "test:finalization": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit finalization-emulator.test.mjs\"",
+    "test:management": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit management-emulator.test.mjs\"",
+    "test:lifecycle": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit lifecycle-emulator.test.mjs\"",
+    "test:scale": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit scale-emulator.test.mjs\"",
+    "test:admin-sdk": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit admin-sdk-emulator.test.mjs\"",
+    "test:auth-runtime": "firebase emulators:exec --config firebase.json --only firestore,auth --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit auth-runtime-emulator.test.mjs\""
+  },
+  "devDependencies": {
+    "firebase-admin": "14.5.1"
+  }
+}

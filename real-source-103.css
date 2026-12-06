@@ -267,3 +267,44 @@
 #panel .real-mode2-key-icon .real-attendance-icon{width:17px;height:17px}
 #panel .real-mode2-person .real-attendance-button[data-press="down"] .real-switch-cap{transform:translateY(4px);box-shadow:inset 0 3px 5px #0005,inset 0 -1px 1px #fff7}
 #panel .real-mode2-person .real-attendance-button[data-press="down"]{transform:none;box-shadow:inset 0 3px 5px #0006}
+
+/* 1207-023 appointment strip: both guide duties on the first line */
+#panel .real-appointment-meeting{margin:5px 0}
+#panel .real-guide-strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin:5px 0;padding:5px;background:#fff2b9;border:1px solid #e2c665;border-radius:7px;color:#533c05}
+#panel .real-guide-cell{min-width:0;display:flex;gap:4px;align-items:baseline;font-size:12px;overflow-wrap:anywhere}
+#panel .real-guide-cell strong{flex:none;font-size:11px}
+#panel .real-appointment-meeting p{white-space:pre-wrap;margin:5px 0;font-size:13px}
+
+#panel .at-split-excel{margin:6px 0;padding:7px;border:1px solid #b9d2c6;border-radius:8px;background:#f7fbf9}
+#panel .at-split-excel h4{margin:0 0 5px;color:#145344;font-size:13px}
+#panel .at-split-excel input{max-width:100%;margin-top:5px}
+
+/* 1207-024 A: 20% gender stripe, 80% state face; 30px physical switch height. */
+#panel .real-inline-picker .real-name-list .real-name.real-name-3d{
+ --state-bg:#f8fafc;--state-edge:#bbc6d0;--state-wall:#a8b5c1;--state-ink:#344d63;--gender:#a8c9f1;
+ display:flex;align-items:stretch;position:relative;padding:0;overflow:hidden;isolation:isolate;
+ border:1px solid var(--state-edge);border-radius:6px;background:var(--state-bg);
+ box-shadow:inset 0 2px 0 #ffffffce,inset 0 -3px 0 var(--state-wall),0 1px 1px #0002;
+ color:var(--state-ink);text-decoration:none;transform:none;outline:0;
+}
+#panel .real-inline-picker .real-name-list .real-name.real-name-3d[data-gender="여자"]{--gender:#f0b3c3}
+#panel .real-inline-picker .real-name-list .real-name.real-name-3d[data-name-state="pending"]{--state-bg:#fff1cb;--state-edge:#d9c28a;--state-wall:#c6ac6f;--state-ink:#815300}
+#panel .real-inline-picker .real-name-list .real-name.real-name-3d[data-name-state="seat"]{--state-bg:#d8eee2;--state-edge:#9ac1ac;--state-wall:#7eaa93;--state-ink:#145344}
+#panel .real-inline-picker .real-name-list .real-name.real-name-3d[data-name-state="zoom"]{--state-bg:#e8e0f6;--state-edge:#c4b8dc;--state-wall:#aa9bc6;--state-ink:#59418d}
+#panel .real-inline-picker .real-name-list .real-name.real-name-3d[data-name-state="absent"]{--state-bg:#f9e0e3;--state-edge:#dcb3ba;--state-wall:#c59aa4;--state-ink:#8a3038}
+#panel .real-inline-picker .real-name-list .real-name.real-name-3d .real-name-gender{
+ flex:0 0 20%;width:20%;min-width:0;box-sizing:border-box;display:flex;align-items:center;justify-content:center;
+ background:var(--gender);border-right:1px solid #0002;box-shadow:inset 0 2px 0 #fff9,inset 0 -3px 0 #0002;
+}
+#panel .real-inline-picker .real-name-list .real-name.real-name-3d .real-name-gender svg{width:90%;max-width:13px;height:13px;pointer-events:none}
+#panel .real-inline-picker .real-name-list .real-name.real-name-3d .real-name-text{flex:0 0 80%;width:80%;box-sizing:border-box;min-width:0;display:flex;align-items:center;justify-content:center;padding:0 1px 2px;text-align:center;overflow-wrap:anywhere;word-break:break-all;font-size:clamp(9px,2.9vw,12px);line-height:1.05}
+#panel .real-inline-picker .real-name-list .real-name.real-name-3d:is([data-name-state="seat"],[data-name-state="zoom"],[data-name-state="absent"]){box-shadow:inset 0 3px 5px #0004,inset 0 -1px 0 #fff9;outline:0}
+#panel .real-inline-picker .real-name-list .real-name.real-name-3d[data-name-state="absent"] .real-name-text{text-decoration:line-through 2px #c62020}
+#panel .real-inline-picker .real-name-list .real-name.real-name-3d:active{box-shadow:inset 0 3px 5px #0005;transform:translateY(1px)}
+#panel .real-inline-picker .real-name-list .real-name.real-name-3d:focus-visible{outline:2px solid #145344;outline-offset:1px}
+
+/* Guest entry is collapsed by default and does not alter the seat/name workspace. */
+#panel .real-guest-editor{margin:8px 0;padding:7px;border:1px solid #bacdc2;border-radius:8px}
+#panel .real-guest-fields{display:grid;grid-template-columns:minmax(0,1.7fr) repeat(2,minmax(0,1fr));align-items:center;gap:4px;margin:8px 0;font-size:12px}
+#panel .real-guest-fields input{min-width:0;width:100%;box-sizing:border-box;text-align:center;padding:4px}
+#panel .real-guest-editor summary{font-weight:700;color:#145344}
