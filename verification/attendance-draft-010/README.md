@@ -63,3 +63,7 @@ Server-only start and cursor copy transaction, default disabled. Validated activ
 
 ## 1207-031 read-only statistics UI candidate
 Monthly/range (max 367 days), all/regular selection, totals and group report copy. Browser reader verifies server snapshots and latest finalized pointer, rechecks period pointers; no globally atomic report snapshot. Master-only candidate meeting list and latest CLOSED canonical items get/list; no writes. CLOSED_STATS_ENABLED=false, operational Rules not verified. Browser synthetic reader test. No production changes.
+
+
+## 1207-031 admin status candidate
+Existing linked ADMIN only: inspect and optional suspend/reactivate with actor Google master, reverse UID link, status/version CAS, reason and atomic audit operation ID. No MASTER_ADMIN edits or self edits, no password/credentials, no Firebase Auth provisioning, no role expansion. Proposed admin_status_version field and adminStatusEvents collection require review; gate false, no operational writer/endpoint. Recovery of Auth credentials and first provisioning remain separate. Existing master-only Rules unchanged for identity.
