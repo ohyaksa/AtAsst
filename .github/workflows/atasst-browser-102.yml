@@ -35,3 +35,16 @@ jobs:
           "$RUNNER_TEMP/atasst-browser-102/node_modules/.bin/playwright" install --with-deps chromium
       - name: Test exact checked-out UI without network access to Firebase
         run: node verification/browser-102/browser.test.mjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Exercise the release menu with isolated Auth and Firestore
+        working-directory: verification/attendance-draft-010
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+          for module in app auth firestore; do
+            curl --fail --retry 3 "https://www.gstatic.com/firebasejs/11.10.0/firebase-${module}.js" -o "$RUNNER_TEMP/firebase-${module}.js"
+          done
+          node release-lab.mjs --check

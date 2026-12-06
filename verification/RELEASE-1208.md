@@ -4,7 +4,7 @@
 
 #1 → #2 → #3 순서로 기준을 승계한다. 병합은 별도 승인 사항이다. 검토 시점 main 7d83d1b, #1 325b5f5, #2 c22344e, #3 7ac5ea0. 각 쌍에 대해 git merge-tree --write-tree로 충돌과 결과 트리를 확인한다. 승인 시점에 base가 이동하면 재검사한다.
 
-verification/attendance-draft-010에서 CI와 같은 의존성을 설치한다. ATASST_DRAFT_CONFIRM=demo-atasst-draft-010으로 설정하고 Firebase CLI emulators:exec --only firestore,auth --project demo-atasst-draft-010 "node local-server.mjs"로 실행한다. 후보 통합 Rules, 합성 MASTER와 양방향 성원 연결, 해시가 일치하는 원본 배치·포인터, 오늘의 KST 일정, 날짜별 소속 이력을 시험 전용 프로젝트에 준비한다. 브라우저에서 http://127.0.0.1:8788/ 를 연다. SDK 로딩에는 인터넷이 필요하다. 로그인은 Auth Emulator를 사용한다. 에뮬레이터 종료 시 시험 데이터의 보존 여부를 확인한다. 운영 Pages에는 후보를 켜는 URL 옵션이 없다.
+verification/attendance-draft-010에서 CI와 같은 의존성을 설치한다. node release-lab.mjs를 실행한다. 임시 설정으로 통합 Rules와 두 Emulator를 기동하고 비어 있는 demo DB에만 합성 MASTER·명단·좌석·오늘 일정·소속 이력을 만든다. 브라우저에서 http://127.0.0.1:8788/ 를 연다. SDK 로딩에는 인터넷이 필요하다. 로그인은 Auth Emulator를 사용한다. 에뮬레이터 종료 시 시험 데이터의 보존 여부를 확인한다. 운영 Pages에는 후보를 켜는 URL 옵션이 없다.
 
 ## 운영 읽기 실사 및 서버 승인
 

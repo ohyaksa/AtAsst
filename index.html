@@ -419,7 +419,8 @@ try {
    await authSdk.setPersistence(auth,authSdk.browserLocalPersistence);
    const provider=new authSdk.GoogleAuthProvider();
    provider.setCustomParameters({prompt:"select_account"});
-   const credential=await authSdk.signInWithPopup(auth,provider);
+   const email='release-master@example.invalid';
+   const credential=localRelease?await authSdk.signInWithCredential(auth,authSdk.GoogleAuthProvider.credential(JSON.stringify({sub:email,email,email_verified:true}))):await authSdk.signInWithPopup(auth,provider);
    const user=credential.user;
    stage="인증 제공자 확인";
    const token=await authSdk.getIdTokenResult(user,true);
