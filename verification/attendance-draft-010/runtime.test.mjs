@@ -31,3 +31,17 @@ test('runtime connects today, guards pending input, protects independent mode st
   day.date='2026-12-07';assert(rt.current().dayChanged);await assert.rejects(rt.save(3),/MEETING_DAY_CHANGED/);
  }finally{rt.clear();}
 });
+
+test('linked peer server updates preserve independent local pending records and stop on disconnect',{timeout:45000},async()=>{
+ const day={date:'2026-12-06',state:'ONE',types:['WEEKEND']},state=new Map(),pending=new Set(),other=makeStore('mode-other');let seq=0,last;
+ const rt=createAttendanceRuntime({store,source:()=>({source,sourceSha}),today:()=>day,capture:n=>state.get(n),restore:(n,x)=>state.set(n,{mode:n,values:new Map(x.values),counts:[...x.counts],guestCounts:x.guestCounts}),isPending:n=>pending.has(n),clearPending:n=>pending.delete(n),authorized:()=>true,linkedModes:()=>[2,3],notify:x=>last=x,operationId:()=> 'peer-'+(++seq)});
+ const wait=async fn=>{for(let i=0;i<150;i++){if(fn())return;await new Promise(r=>setTimeout(r,40));}throw Error('PEER_TIMEOUT');};
+ try{
+  await rt.connect(2);assert.equal(last.peerMode,3);assert.equal(last.peerState,'SYNCED');
+  const c2=await other.connect(m,r,binding);await other.save(c2,3,{personId:'p30',value:'ZOOM',expectedRevision:0,operationId:'peer-remote'});
+  await wait(()=>state.get(3)?.values.get('p30')==='ZOOM');
+  pending.add(3);state.get(3).values.set('p31','ABSENT');await other.save(c2,3,{personId:'p32',value:'ZOOM',expectedRevision:0,operationId:'peer-remote2'});
+  await wait(()=>last.peerState==='LOCAL_PENDING');assert.equal(state.get(3).values.get('p31'),'ABSENT');assert(!state.get(3).values.has('p32'));
+  assert(!state.get(2).values.has('p30'));rt.clear();assert.equal(rt.current().peerMode,null);
+ }finally{rt.clear();}
+});

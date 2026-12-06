@@ -70,5 +70,5 @@ export function createDraftUIBridge({store,source,capture,restore,operationId=()
   }catch(err){if(e===epoch)blocked=true;throw Object.assign(new Error(err.message),{code:err.code??'SAVE_FAILED',saved});}
   finally{if(e===epoch){busy=false;emit();if(queued&&!blocked)void reconcile(e);}}
  }
- return Object.freeze({clear,current,dirty,open,openToday,save,reload});
+ return Object.freeze({clear,current,context:()=>session,dirty,open,openToday,save,reload});
 }
