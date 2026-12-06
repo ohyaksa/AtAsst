@@ -7,6 +7,7 @@ import {createFinalizationCandidate} from './attendance-finalization.mjs';
 import {createReopenExecutor} from './attendance-reopen-executor.mjs';
 import {createAdminStatusCandidate} from './admin-status-candidate.mjs';
 import {createAdminEnrollmentCandidate} from './admin-enrollment-candidate.mjs';
+import {createMeetingProvisioner} from './meeting-provisioner.mjs';
 export function createCandidateRuntime({db,auth,projectId,expectedProjectId,clock,readClosedItems,readCanonicalInputs,verifyLegacyInventory,readNameMatches,mode='DISABLED'}){
  if(mode!=='DEMO_ONLY'||typeof projectId!=='string'||projectId!=='demo-atasst-draft-010'||expectedProjectId!==projectId||db?.projectId!==projectId||auth?.app?.options?.projectId!==projectId)throw Error('DEMO_RUNTIME_ONLY');
  if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.ATASST_DRAFT_CONFIRM!==projectId)throw Error('DEMO_EMULATORS_REQUIRED');
@@ -16,5 +17,6 @@ export function createCandidateRuntime({db,auth,projectId,expectedProjectId,cloc
  const reopen=createReopenExecutor({repository,verifyToken,clock,readClosedItems,verifyLegacyInventory,enabled:true,allowActivate:typeof verifyLegacyInventory==='function'});
  const admin=createAdminStatusCandidate({repository,verifyToken,clock,enabled:true});
  const enrollment=createAdminEnrollmentCandidate({project:projectId,repository,verifyToken,clock,authReader:auth,readNameMatches,enabled:true});
- return Object.freeze({finalization,reopen,admin,enrollment});
+ const provisioner=createMeetingProvisioner({repository,verifyToken,clock,enabled:true});
+ return Object.freeze({finalization,reopen,admin,enrollment,provisioner});
 }
