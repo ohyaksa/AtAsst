@@ -15,3 +15,7 @@
 
 ## Known cost / reliability
 Reads include source pointer and revision validation. Spark limits must be monitored with actual usage, not guaranteed. Multi-person save is per-item CAS; partial commits require explicit recovery; no automatic resubmission of unknown operations. Uncommitted data remains memory-only.
+
+
+## 1207-033 ADMIN PC enrollment/reset preparation (candidate only)
+Preserve Google MASTER_ADMIN and name+password ADMIN, no public signup. Alias algorithm matches existing isolated test; reserve a unique person and alias only with trusted canonical name inventory. New proposed paths adminEnrollmentJobs/adminAliasReservations/adminPersonReservations/adminResetReservations are not approved production paths. PC operator creates a DISABLED password Auth account separately; candidate links existing UID and person atomically with SUSPENDED, must_change_password=true and auth_not_before=null. Reset preparation suspends existing ADMIN, records operation/lock, preserves cutoff; no password handled or Auth mutations, no automatic activation. Existing test minimum 6, max 128, numeric allowed; actual password change must reject reuse. auth_not_before units and old-token rejection, trusted name query, PC IAM and Auth phase completion need verification/approval. Default gate off. No account or live Rules changes.
