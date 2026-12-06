@@ -1,5 +1,6 @@
 /* Read-only comparison and finalization planning. NOT a canonical writer.
    Mode 1 cannot establish regular/guest identity. Mode 3 has no guest counts yet. */
+import {guestTotals} from './attendance-mode-store.mjs';
 const count=x=>Number.isSafeInteger(x)&&x>=0&&x<=9999;
 const assert=(x,msg)=>{if(!x)throw Error(msg);};
 const zones=['platform','left','center','right','other'];
@@ -19,7 +20,9 @@ export function summarizeMode(n,record,source){
  for(const id of ids){const v=record.values.get(id);if(v==null||v==='UNSELECTED'){missing++;continue;}let status=v;if(n===3&&v!=='ZOOM'&&v!=='ABSENT'){assert(seats.get(v)&&!used.has(v),'INVALID_OR_DUPLICATE_SEAT');used.add(v);z[seats.get(v)]++;status='IN_PERSON';}assert(['IN_PERSON','ZOOM','ABSENT'].includes(status),'INVALID_STATUS');people.set(id,status);if(status==='IN_PERSON')inPerson++;else if(status==='ZOOM')zoom++;else absent++;}
  const regular={inPerson,zoom,absent,total:inPerson+zoom};
  // Mode 2 stores anonymous guest totals only; Mode 3 has no approved guest input contract.
- const guest=n===2?(assert(record.counts?.length===2&&record.counts.every(count),'INVALID_GUEST_COUNTS'),{inPerson:record.counts[0],zoom:record.counts[1]}):null;
+ const details=record.guestCounts??null;
+ if(details!=null){const totals=guestTotals(details);assert(record.counts?.length===2&&totals.every((v,i)=>v===record.counts[i]),'GUEST_TOTAL_MISMATCH');}
+ const guest=n===2||details!=null?(assert(record.counts?.length===2&&record.counts.every(count),'INVALID_GUEST_COUNTS'),{inPerson:record.counts[0],zoom:record.counts[1],...(details!=null?{categories:GUEST_CATEGORIES.map(([id,label],i)=>({id,label,inPerson:details[i*2],zoom:details[i*2+1]}))}:{})}):null;
  const combined=guest?{inPerson:inPerson+guest.inPerson,zoom:zoom+guest.zoom}:null;
  return {mode:n,ready:missing===0&&(n===3||record.countRevision>0),regular,guest,people,missing,zones:n===3?z:null,inPerson:combined?.inPerson??null,zoom:combined?.zoom??null,total:combined?combined.inPerson+combined.zoom:null};
 }
@@ -31,7 +34,7 @@ export function compareSavedModes(selected,records,source){
  for(let i=0;i<modes.length;i++)for(let j=i+1;j<modes.length;j++){const x=modes[i],y=modes[j],a=summaries[x],b=summaries[y],pair=x+'+'+y;if(!a.ready||!b.ready)continue;
   for(const [k,label] of [['inPerson','대면'],['zoom','줌'],['total','총 참석']])add(pair,label,a[k],b[k]);
   if(x===1&&y===3){for(const k of zones)add(pair,'구역 '+k,a.zones[k],null);} // Cannot compare full headcount with regular-only seat positions.
-  if(x===2&&y===3){let diff=0;for(const [p,v] of a.people)if(b.people.get(p)!==v)diff++;add(pair,'성원별 불일치 건수',diff,0);add(pair,'임시 대면',a.guest?.inPerson,b.guest?.inPerson);add(pair,'임시 줌',a.guest?.zoom,b.guest?.zoom);}
+  if(x===2&&y===3){let diff=0;for(const [p,v] of a.people)if(b.people.get(p)!==v)diff++;add(pair,'성원별 불일치 건수',diff,0);add(pair,'임시 대면',a.guest?.inPerson,b.guest?.inPerson);add(pair,'임시 줌',a.guest?.zoom,b.guest?.zoom);if(a.guest?.categories&&b.guest?.categories)for(let i=0;i<GUEST_CATEGORIES.length;i++){add(pair,GUEST_CATEGORIES[i][1]+' 대면',a.guest.categories[i].inPerson,b.guest.categories[i].inPerson);add(pair,GUEST_CATEGORIES[i][1]+' 줌',a.guest.categories[i].zoom,b.guest.categories[i].zoom);}}
  }
  return {state:checks.some(c=>c.state==='MISMATCH')?'MISMATCH':checks.some(c=>c.state==='PENDING')?'PENDING':modes.length===1?'SINGLE':'MATCH',checks,summaries,official:false};
 }
@@ -61,11 +64,11 @@ export function resolvePriorityPreview(selected,records,source){
   if(status==='IN_PERSON'){regular.inPerson++;if(highest===3&&!seatId)result.pendingSeats.push(id);}else if(status==='ZOOM')regular.zoom++;else regular.absent++;
  }
  regular.total=regular.inPerson+regular.zoom;result.regular=regular;
- if(s2?.guest&&records[2].countRevision>0){result.guest={...s2.guest};result.guestSource=2;}
+ if(s3?.guest&&records[3].countRevision>0){result.guest={...s3.guest};result.guestSource=3;}else if(s2?.guest&&records[2].countRevision>0){result.guest={...s2.guest};result.guestSource=2;}
  if(result.unselected.length)result.blockers.push('UNSELECTED_PERSONS');
  if(result.pendingSeats.length)result.blockers.push('SEAT_ASSIGNMENT_PENDING');
  if(result.conflicts.length)result.blockers.push('INDEPENDENT_RECORD_CONFLICT');
- if(highest===3)result.blockers.push('MODE3_GUEST_CONTRACT_PENDING');
+ if(highest===3&&result.guestSource!==3)result.blockers.push('MODE3_GUEST_CONTRACT_PENDING');
  if(!result.guest)result.blockers.push('GUEST_TOTAL_UNCONFIRMED');
  if(!result.unselected.length&&result.guest){const inPerson=regular.inPerson+result.guest.inPerson,zoom=regular.zoom+result.guest.zoom;result.totals={inPerson,zoom,total:inPerson+zoom};}
  if(independent.state==='MISMATCH')result.blockers.push('MODE_COMPARISON_MISMATCH');

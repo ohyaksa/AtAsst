@@ -21,3 +21,7 @@ Added monthly appointment filter and search, direct appointment data editor entr
 
 ## 1207-027
 Restored original gender stripe colors while preserving pastel attendance state faces. Added read-only preferred-record preview 3 > 2 > 1 with per-person origin and explicit conflicts, mode2 fallback without seat fabrication, no mode1 identity inference, no invented guest totals. Official finalization remains blocked, independent raw records preserved. No production changes.
+
+
+## 1207-028 guest aggregate contract
+Six ordered categories, each [in-person, zoom]. Optional guest_counts on mode2 aggregate for backward compatibility; existing 2-count legacy records remain unclassified, never inferred as category OTHER. Mode3 aggregate requires explicit 12 values; zeros are explicit. Both totals must equal sums, CAS and Rules enforce shape and no removal of saved detail. Mode3 details take priority in preview; guest seats/zone allocation remains unknown, canonical writes still denied. No UI yet. Emulator suites separated into independent CI jobs, runtime isolated with diagnostic phase logs. No production changes.

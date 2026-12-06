@@ -1,0 +1,33 @@
+import {test,before,after} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {initializeTestEnvironment,assertFails} from '@firebase/rules-unit-testing';
+import * as sdk from 'firebase/firestore';
+import {bindingFromSource,createObservationStore,planChanges} from '../../attendance-mode-store.mjs';
+import {createDraftUIBridge} from '../../attendance-ui-bridge.mjs';
+import {createAttendanceRuntime} from '../../attendance-runtime.mjs';
+const project='demo-atasst-draft-010',m='mode-meeting',r='mode-rev',mp='attendanceMeetings/'+m,rp=mp+'/attendanceRevisions/'+r;
+const source={people:Array.from({length:150},(_,i)=>({person_id:'p'+i})),seats:[{seat_id:'a'},{seat_id:'b'},{seat_id:'c'}]},sourceSha='a'.repeat(64),binding=bindingFromSource(source,sourceSha);
+let env,store,c;
+const db=uid=>env.authenticatedContext(uid,{firebase:{sign_in_provider:'google.com'}}).firestore();
+const makeStore=(uid)=>createObservationStore({db:db(uid),sdk,getUid:()=>uid,sessionValid:x=>x===uid});
+before(async()=>{
+ if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');
+ env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:readFileSync(new URL('./firestore.integration.rules',import.meta.url),'utf8')}});
+ await env.withSecurityRulesDisabled(async ctx=>{const d=ctx.firestore(),b=sdk.writeBatch(d);for(const uid of ['mode-master','mode-other','mode-admin']){b.set(sdk.doc(d,'userAccounts',uid),{role:uid==='mode-admin'?'ADMIN':'MASTER_ADMIN',account_status:'ACTIVE',person_id:'id-'+uid});b.set(sdk.doc(d,'people','id-'+uid),{is_active:true,user_account_uid:uid});}b.set(sdk.doc(d,'sourceImportState','current'),{sha256:sourceSha,revision:2});b.set(sdk.doc(d,mp),{meeting_id:m,active_revision_id:r,pending_revision_id:null});b.set(sdk.doc(d,rp),{meeting_id:m,state:'OPEN',source_sha256:sourceSha,roster_ids:[...binding.personIds],seat_ids:[...binding.seatIds]});await b.commit();});
+ store=makeStore('mode-master');c=await store.connect(m,r,binding);
+});
+after(async()=>env?.cleanup());
+test('runtime connects today, guards pending input, protects independent mode state and blocks new KST day',{timeout:45000},async()=>{
+ const state=new Map(),pending=new Set([1]),day={date:'2026-12-06',state:'ONE',types:['WEEKEND']};let seq=0;
+ const rt=createAttendanceRuntime({store,source:()=>({source,sourceSha}),today:()=>day,capture:n=>state.get(n),restore:(n,x)=>state.set(n,{mode:n,values:new Map(x.values),counts:[...x.counts]}),isPending:n=>pending.has(n),clearPending:n=>pending.delete(n),authorized:()=>true,operationId:()=> 'rt-'+(++seq)});
+ await env.withSecurityRulesDisabled(async ctx=>{const d=ctx.firestore();await sdk.updateDoc(sdk.doc(d,mp),{meeting_date:day.date,meeting_type:day.types[0]});await sdk.setDoc(sdk.doc(d,'attendanceMeetingDays',day.date),{date:day.date,meeting_type:day.types[0],source_sha256:sourceSha,meeting_id:m,revision_id:r});});
+ try{
+  console.log('RUNTIME phase 1: pending guard');await assert.rejects(rt.connect(1),/LOCAL_INPUT_REQUIRES_CONFIRMATION/);assert(pending.has(1));
+  console.log('RUNTIME phase 2: open mode1');await rt.connect(1,{discard:true});assert(!pending.has(1));state.get(1).counts[0]++;
+  await assert.rejects(rt.connect(2),/UNSAVED_CONNECTED_INPUT/);assert.equal(rt.current().mode,1);
+  console.log('RUNTIME phase 3: save mode1');await rt.save(1);console.log('RUNTIME phase 4: open mode2');await rt.connect(2);state.get(2).values.set('p15','ZOOM');console.log('RUNTIME phase 5: save mode2');await rt.save(2);
+  console.log('RUNTIME phase 6: open mode3');await rt.connect(3);assert.equal(state.get(2).values.get('p15'),'ZOOM');assert.equal(state.get(3).values.has('p15'),false);
+  day.date='2026-12-07';assert(rt.current().dayChanged);await assert.rejects(rt.save(3),/MEETING_DAY_CHANGED/);
+ }finally{rt.clear();}
+});

@@ -16,6 +16,10 @@ permissions:
   contents: read
 jobs:
   emulator:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [canonical, observations, source, runtime]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -38,4 +42,4 @@ jobs:
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           npm ci --no-audit --no-fund
       - run: npm run test:domain
-      - run: npm run test:emulator
+      - run: npm run test:${{ matrix.suite }}
