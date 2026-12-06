@@ -43,5 +43,6 @@ jobs:
       - run: |
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           npm ci --no-audit --no-fund
+      - run: python3 test_firebase_readonly_preflight.py
       - run: npm run test:domain
       - run: npm run test:${{ matrix.suite }}
