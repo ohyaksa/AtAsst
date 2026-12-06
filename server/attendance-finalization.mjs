@@ -122,7 +122,7 @@ export function createFinalizationCandidate({repository,verifyToken,clock=()=>ne
    const data=await readCanonicalInputs(tx,{meetingId,revisionId,meetingDate:m.meeting_date,sourceSha:candidate.snapshot.source_sha256});
    const summary=validateCanonicalClose(candidate,{...data,source,meetingDate:m.meeting_date});
    const finalized_summary={schema_version:1,calculated_at:now.toISOString(),...summary};
-   tx.update(rp,{state:'CLOSED',version:expectedVersion+1,closed_at:now.toISOString(),finalized_summary,finalization_attempt_id:attemptId,finalization_digest:expectedDigest});
+   tx.update(rp,{state:'CLOSED',version:expectedVersion+1,closed_at:now.toISOString(),finalized_summary,item_document_count:data.items.length,finalization_attempt_id:attemptId,finalization_digest:expectedDigest});
    tx.update(mp,{latest_finalized_revision_id:revisionId});
    return {state:'CLOSED',version:expectedVersion+1,finalized_summary,official:true};
   });

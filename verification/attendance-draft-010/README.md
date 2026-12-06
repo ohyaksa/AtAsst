@@ -47,3 +47,5 @@ The prior real Emulator failed on nested arrays. Evidence and person statuses no
 
 ## 1207-030 canonical close candidate
 Existing participant keys person_/guest_, historical membership [valid_from,valid_to), legacy finalized_summary count keys preserved. Server complete re-reads all frozen observations with stable digest, exact attempt/version, checks previous CLOSED pointer, validates already-existing canonical items and group membership via a trusted transaction-bound reader, then atomically writes CLOSED and latest_finalized_revision_id. Gate defaults OFF and no operational reader/provisioner is supplied; no anonymous guest identities, space, or memberships invented. Mode1-only cannot map to legacy individual schema. Group report function uses verified historical item snapshots. Tests are candidate domain tests, not operational authorization.
+
+Actual close path added to synthetic domain and Emulator tests using already-provisioned canonical items and test-only membership/group paths. These are not operational membership paths. Canonical item count written on close for historical reopen compatibility. Prior finalized record remains immutable.
