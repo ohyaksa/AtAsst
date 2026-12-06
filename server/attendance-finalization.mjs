@@ -3,12 +3,15 @@
  * inside transaction. No production deployment configuration is supplied.
  */
 import {createHash} from 'node:crypto';
+import {validateCanonicalClose} from './canonical-close.mjs';
 import {bindingFromSource,validateBinding,normalizeObservation,guestTotals} from '../attendance-mode-store.mjs';
 import {compareSavedModes,resolvePriorityPreview} from '../attendance-comparison.mjs';
 const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const json=x=>JSON.stringify(x);
+const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
+const digestOf=x=>sha(json(stable(x)));
 const unique=a=>new Set(a).size===a.length;
 const int=x=>Number.isSafeInteger(x)&&x>=0;
 const sorted=a=>[...a].sort((x,y)=>x[0].localeCompare(y[0],'en'));
@@ -16,12 +19,12 @@ const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!Number.isNaN(
 const kst=now=>new Date(now.getTime()+9*3600000).toISOString().slice(0,10);
 function meta(x,hash){check(x&&x.source_sha256===hash&&int(x.revision)&&x.revision>0&&id(x.operation_id)&&id(x.updated_by),'INVALID_OBSERVATION');}
 // Fixed roster/seat manifests make missing documents part of the transaction read set.
-async function readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now}){
+async function readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now,state='OPEN'}){
  const mp='attendanceMeetings/'+meetingId,rp=mp+'/attendanceRevisions/'+revisionId;
  const [account,m,v,p]=await tx.getMany(['userAccounts/'+uid,mp,rp,'sourceImportState/current']);
  check(account?.role==='MASTER_ADMIN'&&account.account_status==='ACTIVE'&&id(account.person_id),'MASTER_REQUIRED');
  const owner=await tx.get('people/'+account.person_id);check(owner?.is_active===true&&owner.user_account_uid===uid,'MASTER_LINK_INVALID');
- check(m?.meeting_id===meetingId&&m.active_revision_id===revisionId&&!m.pending_revision_id&&v?.meeting_id===meetingId&&v.revision_id===revisionId&&v.state==='OPEN','REVISION_NOT_OPEN');
+ check(m?.meeting_id===meetingId&&m.active_revision_id===revisionId&&!m.pending_revision_id&&v?.meeting_id===meetingId&&v.revision_id===revisionId&&v.state===state,state==='OPEN'?'REVISION_NOT_OPEN':'REVISION_NOT_FINALIZING');
  check(int(v.version)&&v.version===expectedVersion&&int(v.revision_no)&&v.revision_no>0,'STALE_REVISION_VERSION');
  check(date(m.meeting_date)&&m.meeting_date<=kst(now),'FUTURE_OR_INVALID_MEETING');
  const modes=v.selected_modes;check(Array.isArray(modes)&&modes.length>0&&modes.length<=3&&unique(modes)&&modes.every(x=>[1,2,3].includes(x)),'TRUSTED_MODE_SELECTION_REQUIRED');
@@ -58,17 +61,17 @@ async function readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now}){
  // A mismatch is reviewable under the approved priority. Missing independent observations are not silently completed.
  for(const n of modes)if(!comparison.summaries[n].ready)blockers.push('MODE_'+n+'_INCOMPLETE');
  const discrepancies=comparison.checks.filter(x=>x.state!=='MATCH');
- const snapshot={schema_version:1,meeting_id:meetingId,revision_id:revisionId,revision_no:v.revision_no,version:v.version,meeting_date:m.meeting_date,meeting_type:m.meeting_type,source_sha256:p.sha256,selected_modes:[...modes].sort(),evidence};
- const digest=sha(json(snapshot));
+ const snapshot={schema_version:1,meeting_id:meetingId,revision_id:revisionId,revision_no:v.revision_no,version:state==='FINALIZING'?v.version-1:v.version,meeting_date:m.meeting_date,meeting_type:m.meeting_type,source_sha256:p.sha256,selected_modes:[...modes].sort(),evidence};
+ const digest=digestOf(snapshot);
  const candidate={digest,snapshot,preferred_mode:priority.preferredMode,totals:priority.totals,regular:priority.regular,guest:priority.guest,person_statuses:sorted(priority.people).map(([person_id,v])=>({person_id,...v})),conflicts:priority.conflicts,discrepancies,blockers,official:false};
  // The historical canonical schema needs individual guest rows and membership-at-meeting snapshots;
  // this aggregate observation candidate must not fabricate either.
  const canonicalBlockers=['CANONICAL_MAPPING_NOT_APPROVED','MEMBERSHIP_AT_MEETING_NOT_VERIFIED'];
  if(priority.guest&&(priority.guest.inPerson||priority.guest.zoom))canonicalBlockers.push('GUEST_IDENTITY_MAPPING_NOT_APPROVED');
  if(priority.preferredMode===1)canonicalBlockers.push('AGGREGATE_ONLY_CANONICAL_CONTRACT_PENDING');
- return {mp,rp,v,candidate:{...candidate,canonicalBlockers}};
+ return {mp,rp,m,v,source,candidate:{...candidate,canonicalBlockers}};
 }
-export function createFinalizationCandidate({repository,verifyToken,clock=()=>new Date(),allowFreeze=false,allowRecovery=false}){
+export function createFinalizationCandidate({repository,verifyToken,clock=()=>new Date(),allowFreeze=false,allowRecovery=false,allowClose=false,readCanonicalInputs=null}){
  check(typeof repository?.transaction==='function'&&typeof verifyToken==='function','TRUSTED_ADAPTER_REQUIRED');
  async function actor(token){const x=await verifyToken(token);check(id(x?.uid)&&x.firebase?.sign_in_provider==='google.com','MASTER_REQUIRED');return x.uid;}
  async function execute(request,freeze){const {meetingId,revisionId,expectedVersion}=request;
@@ -104,5 +107,25 @@ export function createFinalizationCandidate({repository,verifyToken,clock=()=>ne
    return {state:'OPEN',version:expectedVersion+1,event,official:false};
   });
  }
- return Object.freeze({preview:request=>execute(request,false),freeze:request=>execute(request,true),recover});
+ // This writer is disabled unless a trusted, transaction-bound legacy canonical reader is configured.
+ async function complete(request){
+  const {meetingId,revisionId,expectedVersion,attemptId,expectedDigest}=request;
+  check(allowClose===true&&typeof readCanonicalInputs==='function','CANONICAL_CLOSE_NOT_ENABLED');
+  check(id(meetingId)&&id(revisionId)&&int(expectedVersion)&&id(attemptId),'INVALID_REQUEST');
+  const uid=await actor(request.token),now=clock();check(now instanceof Date&&!Number.isNaN(now.getTime()),'INVALID_CLOCK');
+  return repository.transaction(async tx=>{
+   const plan=await readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now,state:'FINALIZING'});
+   const {m,v,mp,rp,source,candidate}=plan;
+   check(v.finalization_attempt_id===attemptId&&v.finalization_candidate?.digest===expectedDigest&&candidate.digest===expectedDigest,'STALE_FINALIZATION_ATTEMPT');
+   check(candidate.blockers.length===0,'INCOMPLETE_FINALIZATION_INPUT');
+   if(m.latest_finalized_revision_id!=null){check(id(m.latest_finalized_revision_id)&&m.latest_finalized_revision_id!==revisionId,'INVALID_FINALIZED_POINTER');const previous=await tx.get(mp+'/attendanceRevisions/'+m.latest_finalized_revision_id);check(previous?.state==='CLOSED'&&previous.meeting_id===meetingId&&int(previous.revision_no)&&previous.revision_no<v.revision_no,'INVALID_FINALIZED_POINTER');}
+   const data=await readCanonicalInputs(tx,{meetingId,revisionId,meetingDate:m.meeting_date,sourceSha:candidate.snapshot.source_sha256});
+   const summary=validateCanonicalClose(candidate,{...data,source,meetingDate:m.meeting_date});
+   const finalized_summary={schema_version:1,calculated_at:now.toISOString(),...summary};
+   tx.update(rp,{state:'CLOSED',version:expectedVersion+1,closed_at:now.toISOString(),finalized_summary,finalization_attempt_id:attemptId,finalization_digest:expectedDigest});
+   tx.update(mp,{latest_finalized_revision_id:revisionId});
+   return {state:'CLOSED',version:expectedVersion+1,finalized_summary,official:true};
+  });
+ }
+ return Object.freeze({preview:request=>execute(request,false),freeze:request=>execute(request,true),recover,complete});
 }

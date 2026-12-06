@@ -43,3 +43,7 @@ Server Admin Firestore repository adapter added (no endpoint or credentials). Em
 
 ## 1207-030 freeze serialization and recovery
 The prior real Emulator failed on nested arrays. Evidence and person statuses now use arrays of maps, not arrays of tuples. The master-only recovery candidate requires explicit reason, exact revision version/attempt/digest and current active revision; returns FINALIZING→OPEN without touching observations or previous CLOSED pointer, records bounded audit event. Default recovery gate is off. Real Emulator regression includes freeze, deny, recovery and subsequent save. No production writes.
+
+
+## 1207-030 canonical close candidate
+Existing participant keys person_/guest_, historical membership [valid_from,valid_to), legacy finalized_summary count keys preserved. Server complete re-reads all frozen observations with stable digest, exact attempt/version, checks previous CLOSED pointer, validates already-existing canonical items and group membership via a trusted transaction-bound reader, then atomically writes CLOSED and latest_finalized_revision_id. Gate defaults OFF and no operational reader/provisioner is supplied; no anonymous guest identities, space, or memberships invented. Mode1-only cannot map to legacy individual schema. Group report function uses verified historical item snapshots. Tests are candidate domain tests, not operational authorization.
