@@ -25,10 +25,11 @@ export function createDraftUIBridge({store,source,capture,restore,operationId=()
  }
  async function reconcile(e){
   if(e!==epoch||busy||refreshing||!queued||!session||!baseline||blocked)return;
-  queued=false;refreshing=true;const c=session,n=baseline.mode;
+  queued=false;refreshing=true;const c=session,n=baseline.mode,prior=baseline;
   try{
    const next=await store.load(c,n);guard(e);
-   if(busy){queued=true;return;}
+   if(busy||baseline!==prior){queued=true;return;}
+   if(blocked||offline)return;
    if(sameBaseline(baseline,next)){remotePending=false;}
    else if(dirty()){remotePending=true;} // preserve all unsaved local edits; explicit save still uses CAS.
    else{baseline=next;restore(n,next);remotePending=false;}
@@ -62,9 +63,10 @@ export function createDraftUIBridge({store,source,capture,restore,operationId=()
  }
  async function save(n){
   if(busy||blocked||offline||!session||baseline?.mode!==n)throw Error('DRAFT_NOT_READY');
-  const e=epoch,c=session,b=baseline;busy=true;let saved=0;emit();
+  const e=epoch,c=session,b=baseline;
+  const initial=capture(n),changes=planChanges(b,initial,c.binding);
+  busy=true;let saved=0;emit();
   try{
-   const initial=capture(n),changes=planChanges(b,initial,c.binding);
    if(n===2&&typeof store.saveMode2Chunk==='function'){
     for(let i=0;i<changes.length;i+=10){guard(e);const chunk=changes.slice(i,i+10).map(x=>({...x,operationId:operationId()}));const count=await store.saveMode2Chunk(c,chunk);guard(e);if(count!==chunk.length)throw Error('COMMIT_UNKNOWN');saved+=count;}
    }else for(const change of changes){guard(e);await store.save(c,n,{...change,operationId:operationId()});guard(e);saved++;}

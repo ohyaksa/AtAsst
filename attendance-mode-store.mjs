@@ -191,8 +191,20 @@ export function planChanges(baseline,current,binding){
    const old=baseline.values.get(p)??null,value=current.values.get(p)??null;
    if(old!==value)changes.push({personId:p,expectedRevision:baseline.revisions.get(p)??0,value});
   }
-  // Release explicit seat removals before new claims. Direct seat swaps remain conflict-blocked.
-  if(n===3){const rank=x=>x.personId==null?0:normalizeObservation(3,x.personId,x.value,binding).position_id?2:1;changes.sort((a,b)=>rank(a)-rank(b));}
+  if(n===3){
+   // Each move is a separate transaction. Release the destination before claiming it.
+   const occupiedSeats=new Set([...baseline.values.values()].filter(v=>binding.seatIds.includes(v)));
+   const pending=[...changes];
+   changes.length=0;
+   while(pending.length){
+    const i=pending.findIndex(change=>!occupiedSeats.has(change.value));
+    check(i>=0,'SEAT_MOVE_CYCLE');
+    const [change]=pending.splice(i,1);
+    occupiedSeats.delete(baseline.values.get(change.personId));
+    if(binding.seatIds.includes(change.value))occupiedSeats.add(change.value);
+    changes.push(change);
+   }
+  }
  }
  return changes;
 }
