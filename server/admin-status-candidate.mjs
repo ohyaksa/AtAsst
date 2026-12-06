@@ -16,6 +16,7 @@ export function createAdminStatusCandidate({repository,verifyToken,clock=()=>new
    if(event){check(Object.entries(intent).every(([k,v])=>event[k]===v),'OPERATION_ID_CONFLICT');return {account_status:a.account_status,version:a.admin_status_version??0,replayed:true,applied_status:nextStatus};}
    check(a.account_status===expectedStatus&&(a.admin_status_version??0)===expectedVersion,'STALE_ADMIN_STATUS');
    check(nextStatus!=='ACTIVE'||p.is_active===true,'ADMIN_PERSON_INACTIVE');
+   if(nextStatus==='ACTIVE'){const [enrollment,reset]=await Promise.all([tx.get('adminPersonReservations/'+a.person_id),tx.get('adminResetReservations/'+targetUid)]);check(!enrollment&&!reset,'ADMIN_AUTH_REVIEW_PENDING');}
    const at=clock().toISOString();tx.update('userAccounts/'+targetUid,{account_status:nextStatus,admin_status_version:expectedVersion+1});tx.create(auditPath,{...intent,operation_id:operationId,at,to_version:expectedVersion+1});return {account_status:nextStatus,version:expectedVersion+1,replayed:false};
   });
  }
