@@ -79,3 +79,5 @@ Latest prior runtime regression showed COMMIT_UNKNOWN during mode2 save. Replace
 
 ## 1207-032 reopen activation candidate
 Separate default-OFF activation gate. Requires frozen evidence digest, unchanged source pointer and roster/seat binding, exact canonical copy manifest, trusted transaction-bound legacy inventory verifier, current date pointer, exact mode observations/lock evidence, empty target observation docs. One bounded transaction copies observations, sets target OPEN, moves active/date pointers, completes job, leaves latest CLOSED unchanged. Prior source not modified. Up to 470 copy writes/5MB candidate guard; oversized cases rejected, not truncated. Legacy inventory verifier and live canonical data mapping are NOT supplied. Domain synthetic tests only; no production changes.
+
+Administrator settings now has an injected adminManager UI (lookup, reason, confirmation, expected status/version, operation ID; re-query on unknown). Production passes no adapter: controls remain disabled. Synthetic browser test only. No account issuance, credentials reset, API endpoint or live permissions changes.
