@@ -35,19 +35,21 @@ export function createDraftUIBridge({store,source,capture,restore,operationId=()
   }catch(err){if(e===epoch){offline=true;if(['REVISION_NOT_OPEN','SOURCE_BINDING_MISMATCH','STALE_SESSION','permission-denied','STALE_ACTIVE_REVISION','SOURCE_POINTER_CHANGED'].includes(err.code??err.message))blocked=true;}}
   finally{if(e===epoch){refreshing=false;emit();if(queued&&!busy&&!blocked)void reconcile(e);}}
  }
- async function open(meetingId,revisionId,n){
+ async function openInternal(meetingId,revisionId,n,prepared=null){
   if(busy)throw Error('UI_BUSY');if(dirty())throw Error('UNSAVED_INPUT');
   clear();const e=epoch;busy=true;
   try{const {source:raw,sourceSha}=source(),binding=bindingFromSource(raw,sourceSha);
-   const c=await store.connect(meetingId,revisionId,binding);guard(e);const b=await store.load(c,n);guard(e);restore(n,b);session=c;baseline=b;return current();
+   if(prepared&&(!eq(prepared.binding,binding)||prepared.meetingId!==meetingId||prepared.revisionId!==revisionId))throw Error('SOURCE_BINDING_MISMATCH');
+   const c=prepared??await store.connect(meetingId,revisionId,binding);guard(e);const b=await store.load(c,n);guard(e);restore(n,b);session=c;baseline=b;return current();
   }finally{if(e===epoch){busy=false;if(session)start(session,n,e);emit();}}
  }
+ async function open(meetingId,revisionId,n){return openInternal(meetingId,revisionId,n);}
  async function openToday(date,type,n){
   if(busy||dirty())throw Error('UNSAVED_INPUT_OR_BUSY');
-  const e=epoch;busy=true;let selected;
-  try{const {source:raw,sourceSha}=source(),binding=bindingFromSource(raw,sourceSha);selected=await store.resolveToday(date,type,binding);guard(e);}
+  const e=epoch;busy=true;let selected,prepared=null;
+  try{const {source:raw,sourceSha}=source(),binding=bindingFromSource(raw,sourceSha);if(typeof store.connectToday==='function'){prepared=await store.connectToday(date,type,binding);selected=prepared;}else selected=await store.resolveToday(date,type,binding);guard(e);}
   finally{if(e===epoch)busy=false;}
-  guard(e);return open(selected.meetingId,selected.revisionId,n);
+  guard(e);return openInternal(selected.meetingId,selected.revisionId,n,prepared);
  }
  // Explicit reload/discard required; failures leave local data in place until a verified server read succeeds.
  async function reload({discard=false}={}){

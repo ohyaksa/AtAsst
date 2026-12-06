@@ -41,3 +41,7 @@ New dependency-free server/firebase_readonly_preflight.py uses authorized operat
 
 ## 1207-040 offline end-to-end regression
 PC unavailable; live preflight remains deferred. Isolated synthetic lifecycle Emulator test covers original four collections, initial provision, all three independent mode saves, explicit six-category zero, first freeze/close, prior CLOSED statistics, reopen cursor + observation/seat lock activation, correction, stale canonical data rejection and second close, latest-only statistics and original data preservation. Canonical rows/membership and inventory verification are synthetic fixtures; NOT a production mapping or deployed runtime. No production data writes. Test uses modular SDK facade with absent-read guard for create.
+
+
+## 1207-041 connection read optimization
+connectToday resolves the day pointer and three controls once, returning an authenticated in-memory context. UI bridge and compare reuse it rather than resolving then reconnecting; binding is rechecked and load/save retain all independent server validation. Expected entry/compare control read count drops 8→4 (SDK calls, not billed reads). No caching or weakening of Security Rules. Legacy resolveToday API remains compatible.
