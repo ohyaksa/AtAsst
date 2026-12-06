@@ -1,0 +1,55 @@
+/* Real Admin SDK + Auth Emulator; synthetic IdP tokens only, no live Google OAuth. */
+import {test,before,after} from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {initializeApp,deleteApp} from 'firebase-admin/app';
+import {getFirestore} from 'firebase-admin/firestore';
+import {getAuth} from 'firebase-admin/auth';
+import {createCandidateRuntime} from '../../server/candidate-runtime.mjs';
+const project='demo-atasst-draft-010',host='http://127.0.0.1:9099',day='2026-12-06',mid='meeting-'+day,rid='rev-1',mp='attendanceMeetings/'+mid,rp=mp+'/attendanceRevisions/'+rid;
+let app,db,auth,master,outsider,password,runtime;
+const clock=()=>new Date('2026-12-06T01:00:00Z');
+const raw={schema:'atasst-private-source-v1',people:[{person_id:'p1',display_name:'Synthetic One'},{person_id:'p2',display_name:'Synthetic Two'}],seats:[{seat_id:'s1',kind:'left'}],meeting_dates:[{date:day,meeting_type:'WEEKEND'}]},payload=JSON.stringify(raw),hash=createHash('sha256').update(payload).digest('hex');
+const req=()=>({token:master.idToken,meetingDate:day,meetingType:'WEEKEND',selectedModes:[3],expectedSourceSha:hash,expectedSourceRevision:1});
+async function post(method,body){const res=await fetch(host+'/identitytoolkit.googleapis.com/v1/accounts:'+method+'?key=demo-only-key',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const out=await res.json();if(!res.ok)throw Error(out.error?.message||'EMULATOR_AUTH_FAILED');return out;}
+async function google(email){return post('signInWithIdp',{requestUri:'http://localhost',postBody:new URLSearchParams({providerId:'google.com',id_token:JSON.stringify({sub:email,email,email_verified:true,name:'Synthetic User'})}).toString(),returnSecureToken:true});}
+before(async()=>{
+ if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');
+ app=initializeApp({projectId:project},'auth-runtime-isolated');db=getFirestore(app);auth=getAuth(app);
+ master=await google('master@example.invalid');outsider=await google('outsider@example.invalid');
+ password=await post('signUp',{email:'password@example.invalid',password:'test-only-123',returnSecureToken:true});
+ const batch=db.batch();for(const [path,value] of [
+ ['userAccounts/'+master.localId,{role:'MASTER_ADMIN',account_status:'ACTIVE',person_id:'owner'}],['people/owner',{is_active:true,user_account_uid:master.localId}],
+ ['userAccounts/'+password.localId,{role:'MASTER_ADMIN',account_status:'ACTIVE',person_id:'bad-provider'}],['people/bad-provider',{is_active:true,user_account_uid:password.localId}],
+ ['sourceImportState/current',{sha256:hash,revision:1}],['sourceImportBatches/'+hash,{schema:raw.schema,sha256:hash,payload_json:payload}],
+ ['testMemberships/m1',{person_id:'p1',membership_id:'m1',group_id:'g1',valid_from:'2026-01-01',valid_to:null}],['testMemberships/m2',{person_id:'p2',membership_id:'m2',group_id:'g1',valid_from:'2026-01-01',valid_to:null}],['testGroups/g1',{group_id:'g1'}]])batch.create(db.doc(path),value);await batch.commit();
+ const readVerifiedMemberships=async(tx,c)=>({verified:true,meetingDate:c.meetingDate,sourceSha:c.sourceSha,memberships:await tx.getMany(['testMemberships/m1','testMemberships/m2']),groups:[await tx.get('testGroups/g1')]});
+ runtime=createCandidateRuntime({db,auth,projectId:project,expectedProjectId:project,mode:'DEMO_ONLY',clock,restrictedMode3:true,readVerifiedMemberships});
+});
+after(async()=>{if(db)await db.terminate();if(app)await deleteApp(app);});
+test('actual Auth Emulator verified tokens and restricted runtime enforce identity and linked master before writes',{timeout:45000},async()=>{
+ const verified=await auth.verifyIdToken(master.idToken,true);assert.equal(verified.uid,master.localId);assert.equal(verified.firebase.sign_in_provider,'google.com');
+ await assert.rejects(runtime.provisioner.create({...req(),token:'invalid-token'}));
+ await assert.rejects(runtime.provisioner.create({...req(),token:outsider.idToken}),/MASTER_REQUIRED/);
+ await assert.rejects(runtime.provisioner.create({...req(),token:password.idToken}),/MASTER_REQUIRED/);
+ assert(!(await db.doc(mp).get()).exists);
+ await db.doc('userAccounts/'+master.localId).update({account_status:'SUSPENDED'});
+ await assert.rejects(runtime.provisioner.create(req()),/MASTER_REQUIRED/);
+ await db.doc('userAccounts/'+master.localId).update({account_status:'ACTIVE'});
+ await db.doc('people/owner').update({is_active:false});
+ await assert.rejects(runtime.provisioner.create(req()),/MASTER_LINK_INVALID/);
+ await db.doc('people/owner').update({is_active:true});
+ assert.equal((await runtime.provisioner.preview(req())).state,'READY');assert.equal((await runtime.provisioner.create(req())).state,'CREATED');
+ const obs=rp+'/modeObservations/mode3',meta={source_sha256:hash,revision:1,operation_id:'synthetic',updated_by:master.localId};
+ const batch=db.batch();for(const [path,value] of [[obs,{...meta,counts:[0,0],guest_counts:Array(12).fill(0)}],[obs+'/items/p1',{...meta,person_id:'p1',status:'IN_PERSON',position_id:'s1'}],[obs+'/items/p2',{...meta,person_id:'p2',status:'ZOOM',position_id:null}],[obs+'/seatLocks/s1',{person_id:'p1',position_id:'s1',source_sha256:hash}]])batch.create(db.doc(path),value);await batch.commit();
+ const request={token:master.idToken,meetingId:mid,revisionId:rid,expectedVersion:0};const p=await runtime.finalization.preview(request);assert.equal(p.totals.total,2);
+ await runtime.finalization.freeze({...request,attemptId:'verified-close',expectedDigest:p.digest});
+ assert.equal((await runtime.finalization.inspectAttempt({...request,attemptId:'verified-close',expectedDigest:p.digest})).state,'FROZEN_CONFIRMED');
+ await auth.updateUser(master.localId,{disabled:true});await assert.rejects(runtime.finalization.complete({...request,expectedVersion:1,attemptId:'verified-close',expectedDigest:p.digest}));
+ assert.equal((await db.doc(rp).get()).data().state,'FINALIZING');
+ await auth.updateUser(master.localId,{disabled:false});
+ master=await google('master@example.invalid');
+ await runtime.finalization.complete({...request,token:master.idToken,expectedVersion:1,attemptId:'verified-close',expectedDigest:p.digest});
+ assert.equal((await runtime.finalization.inspectAttempt({...request,token:master.idToken,attemptId:'verified-close',expectedDigest:p.digest})).state,'CLOSED_CONFIRMED');
+ assert.equal((await db.doc(rp).get()).data().finalized_summary.all.zoom_count,1);
+});
