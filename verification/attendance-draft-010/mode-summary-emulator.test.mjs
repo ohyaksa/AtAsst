@@ -8,9 +8,10 @@ import {getFirestore,Timestamp} from 'firebase-admin/firestore';
 import {createCandidateRuntime} from '../../server/candidate-runtime.mjs';
 import {closedGroupReport,closedPeriodReport} from '../../server/closed-statistics.mjs';
 const projectId='demo-atasst-draft-010',modes=[[1],[2],[3],[1,2],[1,3],[2,3],[1,2,3]];
-const people=[{person_id:'a',display_name:'Synthetic A'},{person_id:'b',display_name:'Synthetic B'}];
+const people=Array.from({length:150},(_,i)=>({person_id:['a','b'][i]??'person-'+i,display_name:'Synthetic '+i}));
+const seats=Array.from({length:300},(_,i)=>({seat_id:['one','two'][i]??'seat-'+i,kind:i%2?'right':'left'}));
 const dates=modes.map((_,i)=>'2026-11-'+String(i+1).padStart(2,'0'));
-const raw={schema:'atasst-private-source-v1',people,seats:[{seat_id:'one',kind:'left'},{seat_id:'two',kind:'right'}],meeting_dates:dates.map(date=>({date,meeting_type:'A'}))};
+const raw={schema:'atasst-private-source-v1',people,seats,meeting_dates:dates.map(date=>({date,meeting_type:'A'}))};
 const payload_json=JSON.stringify(raw),sha=createHash('sha256').update(payload_json).digest('hex');
 const meta={updated_by:'master',source_sha256:sha,updated_at:new Date(),operation_id:'first',revision:1};
 const counts=[1,2,...Array(10).fill(0)];
@@ -30,26 +31,29 @@ before(async()=>{
 });
 after(async()=>{if(db)await db.terminate();if(app)await deleteApp(app);});
 
-for(const [i,selected] of modes.entries())test('v2 close, reopen, correct and report modes '+selected.join('+'),async()=>{
+for(const [i,selected] of modes.entries())test('150 people / 300 seats: v2 close, reopen, correct and report modes '+selected.join('+'),async()=>{
  const day=dates[i],meetingId='meeting-'+day,revisionId='rev-1',token='master',mp='attendanceMeetings/'+meetingId,rp=mp+'/attendanceRevisions/'+revisionId;
  now=new Date(day+'T01:00:00Z');
  await api.provisioner.create({token,meetingDate:day,meetingType:'A',selectedModes:selected,expectedSourceSha:sha,expectedSourceRevision:1});
  const seed=db.batch();
  for(const n of selected){
   const path=rp+'/modeObservations/mode'+n;
-  seed.create(db.doc(path),{...meta,counts:n===1?[0,2,0,1,0,2]:[1,2],...(n===1?{}:{guest_counts:counts})});
+  seed.create(db.doc(path),{...meta,counts:n===1?[0,people.length,0,1,0,2]:[1,2],...(n===1?{}:{guest_counts:counts})});
   if(n>1)for(const [j,p] of people.entries()){
-   const seat=j?'two':'one';
+   const seat=seats[j].seat_id;
    seed.create(db.doc(path+'/items/'+p.person_id),{...meta,person_id:p.person_id,status:'IN_PERSON',position_id:n===3?seat:null});
    if(n===3)seed.create(db.doc(path+'/seatLocks/'+seat),{person_id:p.person_id,position_id:seat,source_sha256:sha});
   }
  }
  await seed.commit();
  if(selected.includes(3)){
-  const x={token,meetingId,revisionId,expectedVersion:0,operationId:'swap',moves:[{personId:'a',fromSeat:'one',toSeat:'two',revision:1},{personId:'b',fromSeat:'two',toSeat:'one',revision:1}]};
+  const rotating=selected.length===3?people:people.slice(0,2);
+  const moves=rotating.map((person,j)=>({personId:person.person_id,fromSeat:seats[j].seat_id,toSeat:seats[(j+1)%rotating.length].seat_id,revision:1}));
+  const x={token,meetingId,revisionId,expectedVersion:0,operationId:'swap',moves};
   await assert.rejects(api.rotateSeats({...x,token:'unlinked'}),/MASTER_REQUIRED/);
   const r=await Promise.all([api.rotateSeats(x),api.rotateSeats(x)]);
   assert.equal(r.filter(x=>x.replayed).length,1);
+  for(const result of r)assert.equal(result.saved,rotating.length);
   await assert.rejects(api.rotateSeats({...x,operationId:'stale'}),/STALE_SEAT_MOVE/);
  }
  const request={token,meetingId,revisionId,expectedVersion:0};
@@ -66,18 +70,18 @@ for(const [i,selected] of modes.entries())test('v2 close, reopen, correct and re
  }
  await api.finalization.complete(ready);
  const old=(await db.doc(rp).get()).data(),items=(await db.collection(rp+'/items').get()).docs.map(d=>d.data()),named=Math.max(...selected)>1;
- assert.equal(old.finalized_summary.schema_version,2);assert.equal(items.length,named?2:0);assert(items.every(x=>x.participant_type==='PERSON'));
+ assert.equal(old.finalized_summary.schema_version,2);assert.equal(items.length,named?people.length:0);assert(items.every(x=>x.participant_type==='PERSON'));
  if(Math.max(...selected)===2)assert(items.every(x=>x.space===null&&x.seat_id===null));
  const mt=async()=>(await db.doc(mp).get()).data();
  const period=(meeting,revision,view)=>closedPeriodReport([{meeting,revision}],{from:day,to:day,view});
- assert.equal(period(await mt(),old,'all').total,5);
- assert.equal(period(await mt(),old,'regular').total,named?2:null);
- if(named){assert.equal(old.finalized_summary.guest.categories.length,6);assert.equal(closedGroupReport(await mt(),old,items,'g').inPerson.length,2);}
+ assert.equal(period(await mt(),old,'all').total,people.length+3);
+ assert.equal(period(await mt(),old,'regular').total,named?people.length:null);
+ if(named){assert.equal(old.finalized_summary.guest.categories.length,6);assert.equal(closedGroupReport(await mt(),old,items,'g').inPerson.length,people.length);}
  const jobId='again-'+i,targetRevisionId='rev-2',tp=mp+'/attendanceRevisions/'+targetRevisionId;
  await api.reopen.start({token,jobId,meetingId,sourceRevisionId:revisionId,targetRevisionId,expectedVersion:2,reason:'test'});
  for(let k=0;k<items.length;k++)await api.reopen.copy({token,jobId,expectedIndex:k});
  await api.reopen.activate({token,jobId});
- for(const n of selected){const ref=db.doc(tp+'/modeObservations/mode'+n);await ref.update(n===1?{counts:[0,2,0,2,0,2],revision:2,operation_id:'edit'}:{counts:[2,2],guest_counts:[2,2,...Array(10).fill(0)],revision:2,operation_id:'edit'});}
+ for(const n of selected){const ref=db.doc(tp+'/modeObservations/mode'+n);await ref.update(n===1?{counts:[0,people.length,0,2,0,2],revision:2,operation_id:'edit'}:{counts:[2,2],guest_counts:[2,2,...Array(10).fill(0)],revision:2,operation_id:'edit'});}
  const corrected=await close({...request,revisionId:targetRevisionId,expectedVersion:1},'corrected');
  if(i===2){
   const history=db.doc('personGroupMemberships/a');
@@ -89,7 +93,7 @@ for(const [i,selected] of modes.entries())test('v2 close, reopen, correct and re
   await api.finalization.complete(corrected);await next.delete();await history.update({valid_to:null});
  }else await api.finalization.complete(corrected);
  const fresh=(await db.doc(tp).get()).data();
- assert.equal(period(await mt(),fresh,'all').total,6);assert.equal(period(await mt(),fresh,'regular').total,named?2:null);
+ assert.equal(period(await mt(),fresh,'all').total,people.length+4);assert.equal(period(await mt(),fresh,'regular').total,named?people.length:null);
  assert.deepEqual((await db.doc(rp).get()).data(),old);
  assert.deepEqual((await db.collection(rp+'/items').get()).docs.map(d=>d.data()),items);
 });
