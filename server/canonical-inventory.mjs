@@ -19,3 +19,16 @@ export async function verifyRestrictedReopenInventory(tx,{meeting,sourceRevision
  check(Array.isArray(keys)&&new Set(keys).size===keys.length&&keys.length===old.length&&keys.length===copy.length&&old.every(x=>x.participant_type==='PERSON'&&keys.includes(x.participant_key))&&copy.every(x=>x.participant_type==='PERSON'&&keys.includes(x.participant_key))&&occupancy.length===0,'LEGACY_INVENTORY_MISMATCH');
  return true; // executor independently checks exact old and target hashes and frozen locks.
 }
+
+// Supply membership history only from an independently verified, trusted reader.
+// Do not guess production collection names, validity dates or identity links.
+export function createRestrictedCanonicalReader(readVerifiedMemberships){
+ check(typeof readVerifiedMemberships==='function','MEMBERSHIP_READER_REQUIRED');
+ return async(tx,context)=>{
+  const items=await readCanonicalInventory(tx,{...context,max:150});
+  check(items.every(x=>x.participant_type==='PERSON'),'RESTRICTED_CANONICAL_PERSON_ONLY');
+  const h=await readVerifiedMemberships(tx,context);
+  check(h?.verified===true&&h.meetingDate===context.meetingDate&&h.sourceSha===context.sourceSha&&Array.isArray(h.memberships)&&Array.isArray(h.groups)&&h.memberships.length<=2000&&h.groups.length<=150,'MEMBERSHIP_EVIDENCE_UNVERIFIED');
+  return {items,memberships:h.memberships,groups:h.groups,inventoryVerified:true};
+ };
+}

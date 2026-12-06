@@ -1,6 +1,7 @@
-import {test,before,after} from 'node:test';import assert from 'node:assert/strict';
+import {test,before,after} from 'node:test';import assert from 'node:assert/strict';import {createHash} from 'node:crypto';
+import {createMeetingProvisioner} from '../../server/meeting-provisioner.mjs';import {createFinalizationCandidate} from '../../server/attendance-finalization.mjs';import {createReopenExecutor} from '../../server/attendance-reopen-executor.mjs';
 import {initializeApp,deleteApp} from 'firebase-admin/app';import {getFirestore} from 'firebase-admin/firestore';
-import {createFirestoreFinalizationRepository} from '../../server/firestore-finalization-repository.mjs';import {readCanonicalInventory,verifyRestrictedReopenInventory} from '../../server/canonical-inventory.mjs';
+import {createFirestoreFinalizationRepository} from '../../server/firestore-finalization-repository.mjs';import {readCanonicalInventory,verifyRestrictedReopenInventory,createRestrictedCanonicalReader} from '../../server/canonical-inventory.mjs';
 const project='demo-atasst-draft-010',base='attendanceMeetings/sdk-test/attendanceRevisions/',old=base+'r/items/person_p',copy=base+'r2/items/person_p',occupancy='attendanceMeetings/sdk-test/seatOccupancies/s1';
 const item={participant_key:'person_p',participant_type:'PERSON',person_id:'p',attendance_status:'ZOOM'};
 const ctx={meeting:{meeting_id:'sdk-test'},sourceRevision:{revision_id:'r',finalization_candidate:{preferred_mode:3,guest:{inPerson:0,zoom:0}}},targetRevision:{revision_id:'r2'},job:{meeting_id:'sdk-test',source_revision_id:'r',target_revision_id:'r2',manifest_item_keys:['person_p']}};
@@ -20,4 +21,27 @@ test('actual Admin SDK query in a transaction detects unexpected canonical docum
  assert.deepEqual((await db.doc(old).get()).data(),item);assert.equal((await db.doc(copy).get()).data().attendance_status,'ABSENT');
  await assert.rejects(repo.transaction(async tx=>{tx.update(copy,{attendance_status:'ZOOM'});await tx.list(base+'r/items',150);}),/READ_AFTER_WRITE/);
  assert.equal((await db.doc(copy).get()).data().attendance_status,'ABSENT');
+});
+
+test('actual Admin SDK restricted first close and corrected re-close use complete inventory and historical evidence',{timeout:45000},async()=>{
+ const day='2026-12-06',mid='meeting-'+day,rid='rev-1',target='rev-2',mp='attendanceMeetings/'+mid,rp=mp+'/attendanceRevisions/'+rid,tp=mp+'/attendanceRevisions/'+target;
+ const raw={schema:'atasst-private-source-v1',people:[{person_id:'p1',display_name:'Synthetic 1'},{person_id:'p2',display_name:'Synthetic 2'}],seats:[{seat_id:'s1',kind:'left'}],meeting_dates:[{date:day,meeting_type:'WEEKEND'}]},payload=JSON.stringify(raw),hash=createHash('sha256').update(payload).digest('hex');
+ const clock=()=>new Date('2026-12-06T01:00:00Z'),verifyToken=async token=>token==='test-token'?{uid:'master',firebase:{sign_in_provider:'google.com'}}:null;
+ const rows=[['userAccounts/master',{role:'MASTER_ADMIN',account_status:'ACTIVE',person_id:'owner'}],['people/owner',{is_active:true,user_account_uid:'master'}],['sourceImportState/current',{sha256:hash,revision:1}],['sourceImportBatches/'+hash,{schema:raw.schema,sha256:hash,payload_json:payload}],['testMemberships/m1',{person_id:'p1',membership_id:'m1',group_id:'g1',valid_from:'2026-01-01',valid_to:null}],['testMemberships/m2',{person_id:'p2',membership_id:'m2',group_id:'g1',valid_from:'2026-01-01',valid_to:null}],['testGroups/g1',{group_id:'g1'}]];
+ const batch=db.batch();for(const [path,value] of rows)batch.create(db.doc(path),value);await batch.commit();
+ const prov=createMeetingProvisioner({repository:repo,verifyToken,clock,enabled:true});
+ await prov.create({token:'test-token',meetingDate:day,meetingType:'WEEKEND',selectedModes:[3],expectedSourceSha:hash,expectedSourceRevision:1});
+ const obs=rp+'/modeObservations/mode3',meta={source_sha256:hash,revision:1,operation_id:'op',updated_by:'master'};
+ const b=db.batch();b.create(db.doc(obs),{...meta,counts:[0,0],guest_counts:Array(12).fill(0)});b.create(db.doc(obs+'/items/p1'),{...meta,person_id:'p1',status:'IN_PERSON',position_id:'s1'});b.create(db.doc(obs+'/items/p2'),{...meta,person_id:'p2',status:'ZOOM',position_id:null});b.create(db.doc(obs+'/seatLocks/s1'),{person_id:'p1',position_id:'s1',source_sha256:hash});await b.commit();
+ let evidence=true;const reader=createRestrictedCanonicalReader(async(tx,c)=>({verified:evidence,meetingDate:c.meetingDate,sourceSha:c.sourceSha,memberships:await tx.getMany(['testMemberships/m1','testMemberships/m2']),groups:[await tx.get('testGroups/g1')]}));
+ const api=createFinalizationCandidate({repository:repo,verifyToken,clock,allowFreeze:true,allowClose:true,allowInitialMaterialization:true,allowCorrectionMaterialization:true,readCanonicalInputs:reader});
+ const request={token:'test-token',meetingId:mid,revisionId:rid,expectedVersion:0},p=await api.preview(request);await api.freeze({...request,attemptId:'first',expectedDigest:p.digest});
+ evidence=false;await assert.rejects(api.complete({...request,expectedVersion:1,attemptId:'first',expectedDigest:p.digest}),/MEMBERSHIP_EVIDENCE_UNVERIFIED/);assert(!(await db.doc(rp+'/items/person_p1').get()).exists);
+ evidence=true;await api.complete({...request,expectedVersion:1,attemptId:'first',expectedDigest:p.digest});const old=(await db.doc(rp).get()).data();assert.equal(old.state,'CLOSED');assert.equal(old.finalized_summary.all.zoom_count,1);
+ const reopen=createReopenExecutor({repository:repo,verifyToken,clock,enabled:true,allowActivate:true,readClosedItems:(tx,c)=>readCanonicalInventory(tx,{...c,max:150}),verifyLegacyInventory:verifyRestrictedReopenInventory});
+ await reopen.start({token:'test-token',meetingId:mid,sourceRevisionId:rid,targetRevisionId:target,jobId:'actual-sdk-reopen',expectedVersion:2,reason:'synthetic'});
+ await reopen.copy({token:'test-token',jobId:'actual-sdk-reopen',expectedIndex:0});await reopen.copy({token:'test-token',jobId:'actual-sdk-reopen',expectedIndex:1});await reopen.activate({token:'test-token',jobId:'actual-sdk-reopen'});
+ await db.doc(tp+'/modeObservations/mode3/items/p2').update({status:'ABSENT',revision:2,operation_id:'correct'});
+ const req={...request,revisionId:target,expectedVersion:1},q=await api.preview(req);await api.freeze({...req,attemptId:'second',expectedDigest:q.digest});await api.complete({...req,expectedVersion:2,attemptId:'second',expectedDigest:q.digest});
+ assert.deepEqual((await db.doc(rp).get()).data(),old);assert.equal((await db.doc(rp+'/items/person_p2').get()).data().attendance_status,'ZOOM');assert.equal((await db.doc(tp+'/items/person_p2').get()).data().attendance_status,'ABSENT');assert.equal((await db.doc(mp).get()).data().latest_finalized_revision_id,target);
 });
