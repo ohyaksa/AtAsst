@@ -18,3 +18,6 @@ Historical mock uses person_/guest_ keys and six guest categories. Do not silent
 
 ## 1207-022 management and release boundaries
 Added monthly appointment filter and search, direct appointment data editor entry, editable vehicle guidance copied by user (no delivery, no permanent guidance-message schema). Existing data source and versioning retained. Mode2 zero temporary aggregate must be explicitly saved. getAfter source pointer check prevents mixing a source revision switch and observation change in one atomic write. UI changes confined to development PR. Current operational UI remains 018. Comparison preview is read-only, cannot authorize a CLOSED write. Trusted finalization and reopen must be transaction/lease based, use a frozen manifest, preserve previous CLOSED, validate participant_key namespace and membership-at-date snapshots; no physical mapping approved here. Current ADMIN remains not enabled; no production rule, account, or document changes.
+
+## 1207-027
+Restored original gender stripe colors while preserving pastel attendance state faces. Added read-only preferred-record preview 3 > 2 > 1 with per-person origin and explicit conflicts, mode2 fallback without seat fabrication, no mode1 identity inference, no invented guest totals. Official finalization remains blocked, independent raw records preserved. No production changes.

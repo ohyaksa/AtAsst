@@ -45,3 +45,29 @@ export function periodSummary(rows,from,to,view='all'){
  const latest=new Map();for(const r of rows){if(r.state!=='CLOSED'||r.meeting_date<from||r.meeting_date>to)continue;assert(typeof r.meeting_id==='string'&&Number.isSafeInteger(r.revision_no)&&r.revision_no>0,'INVALID_CLOSED');const old=latest.get(r.meeting_id);if(!old||old.revision_no<r.revision_no)latest.set(r.meeting_id,r);else if(old.revision_no===r.revision_no)throw Error('DUPLICATE_CLOSED_REVISION');}
  const result={meetingCount:latest.size,inPerson:0,zoom:0,total:0,absent:0};for(const r of latest.values()){const x=r.summary?.[view];assert(x&&['inPerson','zoom','absent'].every(k=>count(x[k])),'SUMMARY_UNAVAILABLE');for(const k of ['inPerson','zoom','absent'])result[k]+=x[k];}result.total=result.inPerson+result.zoom;return result;
 }
+
+// Preferred-record preview is separate from independent comparison and canonical writes.
+export function resolvePriorityPreview(selected,records,source){
+ const independent=compareSavedModes(selected,records,source),priority=[3,2,1].filter(n=>selected.includes(n)),highest=priority[0];
+ const result={priority,preferredMode:highest,official:false,people:new Map(),conflicts:[],pendingSeats:[],unselected:[],regular:null,guest:null,guestSource:null,totals:null,zones:null,blockers:[]};
+ if(highest===1){const a=independent.summaries[1];if(a.ready){result.totals={inPerson:a.inPerson,zoom:a.zoom,total:a.total};result.zones={...a.zones};}else result.blockers.push('MODE1_NOT_SAVED');result.blockers.push('NO_PERSON_LEVEL_SOURCE');return result;}
+ const s2=independent.summaries[2],s3=independent.summaries[3],seats=new Map((source.seats??[]).map(s=>[s.seat_id,s.kind]));
+ const regular={inPerson:0,zoom:0,absent:0,total:0};
+ for(const p of source.people){const id=p.person_id,v3=s3?.people.get(id),v2=s2?.people.get(id);
+  if(v3&&v2&&v3!==v2)result.conflicts.push({personId:id,preferredMode:3,mode3:v3,mode2:v2});
+  const status=v3??v2;if(!status){result.unselected.push(id);continue;}
+  const raw=v3?records[3].values.get(id):null,seatId=v3==='IN_PERSON'&&seats.has(raw)?raw:null;
+  result.people.set(id,{status,sourceMode:v3?3:2,seatId});
+  if(status==='IN_PERSON'){regular.inPerson++;if(highest===3&&!seatId)result.pendingSeats.push(id);}else if(status==='ZOOM')regular.zoom++;else regular.absent++;
+ }
+ regular.total=regular.inPerson+regular.zoom;result.regular=regular;
+ if(s2?.guest&&records[2].countRevision>0){result.guest={...s2.guest};result.guestSource=2;}
+ if(result.unselected.length)result.blockers.push('UNSELECTED_PERSONS');
+ if(result.pendingSeats.length)result.blockers.push('SEAT_ASSIGNMENT_PENDING');
+ if(result.conflicts.length)result.blockers.push('INDEPENDENT_RECORD_CONFLICT');
+ if(highest===3)result.blockers.push('MODE3_GUEST_CONTRACT_PENDING');
+ if(!result.guest)result.blockers.push('GUEST_TOTAL_UNCONFIRMED');
+ if(!result.unselected.length&&result.guest){const inPerson=regular.inPerson+result.guest.inPerson,zoom=regular.zoom+result.guest.zoom;result.totals={inPerson,zoom,total:inPerson+zoom};}
+ if(independent.state==='MISMATCH')result.blockers.push('MODE_COMPARISON_MISMATCH');
+ return result;
+}

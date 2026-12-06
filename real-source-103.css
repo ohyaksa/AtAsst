@@ -281,13 +281,13 @@
 
 /* 1207-024 A: 20% gender stripe, 80% state face; 30px physical switch height. */
 #panel .real-inline-picker .real-name-list .real-name.real-name-3d{
- --state-bg:#f8fafc;--state-edge:#bbc6d0;--state-wall:#a8b5c1;--state-ink:#344d63;--gender:#d3e5fa;
+ --state-bg:#f8fafc;--state-edge:#bbc6d0;--state-wall:#a8b5c1;--state-ink:#344d63;--gender:#a8c9f1;
  display:flex;align-items:stretch;position:relative;padding:0;overflow:hidden;isolation:isolate;
  border:1px solid var(--state-edge);border-radius:6px;background:var(--state-bg);
  box-shadow:inset 0 2px 0 #ffffffce,inset 0 -3px 0 var(--state-wall),0 1px 1px #0002;
  color:var(--state-ink);text-decoration:none;transform:none;outline:0;
 }
-#panel .real-inline-picker .real-name-list .real-name.real-name-3d[data-gender="여자"]{--gender:#f8dce5}
+#panel .real-inline-picker .real-name-list .real-name.real-name-3d[data-gender="여자"]{--gender:#f0b3c3}
 #panel .real-inline-picker .real-name-list .real-name.real-name-3d[data-name-state="pending"]{--state-bg:#fff1cb;--state-edge:#d9c28a;--state-wall:#c6ac6f;--state-ink:#815300}
 #panel .real-inline-picker .real-name-list .real-name.real-name-3d[data-name-state="seat"]{--state-bg:#d8eee2;--state-edge:#9ac1ac;--state-wall:#7eaa93;--state-ink:#145344}
 #panel .real-inline-picker .real-name-list .real-name.real-name-3d[data-name-state="zoom"]{--state-bg:#e8e0f6;--state-edge:#c4b8dc;--state-wall:#aa9bc6;--state-ink:#59418d}

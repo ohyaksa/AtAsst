@@ -160,7 +160,7 @@ function renderDraftControls(parent,n){
  const save=trialButton("모드 "+n+" 임시 저장",()=>run(async()=>{const r=await draftBridge.save(n);globalThis.AtHaptic?.play("saved");draftMessage="서버 임시 저장 확인 · "+r.saved+"건 · 공식 확정 아님";}));
  const reload=trialButton("서버 기록 다시 확인",()=>run(async()=>{const discard=draftBridge.dirty();if(discard&&!confirm("미저장 입력을 버리고 서버 기록을 불러올까요?"))return;await draftBridge.reload(n,{discard});draftMessage="서버 기록 재확인 완료";}));
  const s=draftBridge.current();save.id="at-draft-save";open.disabled=s.busy;save.disabled=s.mode!==n||s.blocked||s.busy||s.offline||s.dayChanged;reload.disabled=s.mode!==n||s.busy||s.dayChanged;statusLine.textContent=draftMessage||"집회별 독립 임시 기록";
- const compare=trialButton("저장된 모드 상호 검증",()=>run(async()=>{const x=await draftBridge.compare(selectedModes);const diff=x.checks.filter(c=>c.state==="MISMATCH").length,wait=x.checks.filter(c=>c.state==="PENDING").length;draftMessage="임시 검증 · "+({MATCH:"일치",MISMATCH:"불일치",PENDING:"미완료",SINGLE:"단일 모드"})[x.state]+" · 불일치 "+diff+"건 · 보류 "+wait+"건 · 공식 확정 아님";}));
+ const compare=trialButton("저장된 모드 상호 검증",()=>run(async()=>{const x=await draftBridge.compare(selectedModes);const diff=x.checks.filter(c=>c.state==="MISMATCH").length,wait=x.checks.filter(c=>c.state==="PENDING").length;draftMessage="임시 검증 · "+({MATCH:"일치",MISMATCH:"불일치",PENDING:"미완료",SINGLE:"단일 모드"})[x.state]+" · 불일치 "+diff+"건 · 보류 "+wait+"건 · 우선 모드 "+x.priority.preferredMode+" · "+(x.priority.totals?"우선 집계 "+x.priority.totals.total+"명":"우선 합계 미확정")+" · 좌석 미배정 "+x.priority.pendingSeats.length+"명 · 공식 확정 아님";}));
  compare.disabled=s.busy||s.offline||s.blocked;wrap.append(open,save,reload,compare,statusLine);parent.append(wrap);
 }
 function render(){
