@@ -26,8 +26,9 @@ test('actual Admin SDK query in a transaction detects unexpected canonical docum
 test('actual Admin SDK restricted first close and corrected re-close use complete inventory and historical evidence',{timeout:45000},async()=>{
  const day='2026-12-06',mid='meeting-'+day,rid='rev-1',target='rev-2',mp='attendanceMeetings/'+mid,rp=mp+'/attendanceRevisions/'+rid,tp=mp+'/attendanceRevisions/'+target;
  const raw={schema:'atasst-private-source-v1',people:[{person_id:'p1',display_name:'Synthetic 1'},{person_id:'p2',display_name:'Synthetic 2'}],seats:[{seat_id:'s1',kind:'left'}],meeting_dates:[{date:day,meeting_type:'WEEKEND'}]},payload=JSON.stringify(raw),hash=createHash('sha256').update(payload).digest('hex');
- const clock=()=>new Date('2026-12-06T01:00:00Z'),verifyToken=async token=>token==='test-token'?{uid:'master',firebase:{sign_in_provider:'google.com'}}:null;
+ const clock=()=>new Date('2026-12-06T01:00:00Z'),verifyToken=async token=>['test-token','other-token'].includes(token)?{uid:token==='test-token'?'master':'other-master',firebase:{sign_in_provider:'google.com'}}:null;
  const rows=[['userAccounts/master',{role:'MASTER_ADMIN',account_status:'ACTIVE',person_id:'owner'}],['people/owner',{is_active:true,user_account_uid:'master'}],['sourceImportState/current',{sha256:hash,revision:1}],['sourceImportBatches/'+hash,{schema:raw.schema,sha256:hash,payload_json:payload}],['testMemberships/m1',{person_id:'p1',membership_id:'m1',group_id:'g1',valid_from:'2026-01-01',valid_to:null}],['testMemberships/m2',{person_id:'p2',membership_id:'m2',group_id:'g1',valid_from:'2026-01-01',valid_to:null}],['testGroups/g1',{group_id:'g1'}]];
+ rows.push(['userAccounts/other-master',{role:'MASTER_ADMIN',account_status:'ACTIVE',person_id:'other-owner'}],['people/other-owner',{is_active:true,user_account_uid:'other-master'}]);
  const batch=db.batch();for(const [path,value] of rows)batch.create(db.doc(path),value);await batch.commit();
  const prov=createMeetingProvisioner({repository:repo,verifyToken,clock,enabled:true});
  await prov.create({token:'test-token',meetingDate:day,meetingType:'WEEKEND',selectedModes:[3],expectedSourceSha:hash,expectedSourceRevision:1});
@@ -43,8 +44,14 @@ test('actual Admin SDK restricted first close and corrected re-close use complet
  evidence=true;const dp=db.doc('attendanceMeetingDays/'+day);await dp.update({revision_id:'wrong'});await assert.rejects(api.complete({...request,expectedVersion:1,attemptId:'first',expectedDigest:p.digest}),/FINALIZATION_DATE_POINTER_MISMATCH/);assert(!(await db.doc(rp+'/items/person_p1').get()).exists);await dp.update({revision_id:rid});await api.complete({...request,expectedVersion:1,attemptId:'first',expectedDigest:p.digest});const old=(await db.doc(rp).get()).data();assert.equal(old.state,'CLOSED');assert.equal(old.finalized_summary.all.zoom_count,1);
  const reopen=createReopenExecutor({repository:repo,verifyToken,clock,enabled:true,allowActivate:true,readClosedItems:(tx,c)=>readCanonicalInventory(tx,{...c,max:150}),verifyLegacyInventory:verifyRestrictedReopenInventory,strictObservationInventory:true});
  await reopen.start({token:'test-token',meetingId:mid,sourceRevisionId:rid,targetRevisionId:target,jobId:'actual-sdk-reopen',expectedVersion:2,reason:'synthetic'});
- await reopen.copy({token:'test-token',jobId:'actual-sdk-reopen',expectedIndex:0});await reopen.copy({token:'test-token',jobId:'actual-sdk-reopen',expectedIndex:1});
- const unexpected=db.doc(tp+'/modeObservations/mode3/items/extra');await unexpected.create({...meta,person_id:'extra',status:'ABSENT',position_id:null});await assert.rejects(reopen.activate({token:'test-token',jobId:'actual-sdk-reopen'}),/OBSERVATION_INVENTORY_MISMATCH/);await unexpected.delete();await reopen.activate({token:'test-token',jobId:'actual-sdk-reopen'});
+ const simultaneousCopies=await Promise.all(['test-token','other-token'].map(token=>reopen.copy({token,jobId:'actual-sdk-reopen',expectedIndex:0})));
+ assert.equal(simultaneousCopies.filter(copy=>copy.replayed).length,1);
+ assert(simultaneousCopies.every(copy=>copy.copied===1));
+ await reopen.copy({token:'test-token',jobId:'actual-sdk-reopen',expectedIndex:1});
+ const unexpected=db.doc(tp+'/modeObservations/mode3/items/extra');await unexpected.create({...meta,person_id:'extra',status:'ABSENT',position_id:null});await assert.rejects(reopen.activate({token:'test-token',jobId:'actual-sdk-reopen'}),/OBSERVATION_INVENTORY_MISMATCH/);await unexpected.delete();
+ const activations=await Promise.all(['test-token','other-token'].map(token=>reopen.activate({token,jobId:'actual-sdk-reopen'})));
+ assert.equal(activations.filter(activation=>activation.replayed).length,1);
+ assert(activations.every(activation=>activation.revisionId===target));
  await db.doc(tp+'/modeObservations/mode3/items/p2').update({status:'ABSENT',revision:2,operation_id:'correct'});
  const req={...request,revisionId:target,expectedVersion:1},q=await api.preview(req);await api.freeze({...req,attemptId:'second',expectedDigest:q.digest});await api.complete({...req,expectedVersion:2,attemptId:'second',expectedDigest:q.digest});
  assert.deepEqual((await db.doc(rp).get()).data(),old);assert.equal((await db.doc(rp+'/items/person_p2').get()).data().attendance_status,'ZOOM');assert.equal((await db.doc(tp+'/items/person_p2').get()).data().attendance_status,'ABSENT');assert.equal((await db.doc(mp).get()).data().latest_finalized_revision_id,target);
