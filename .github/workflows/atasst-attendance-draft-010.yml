@@ -7,7 +7,7 @@ on:
       - 'attendance-ui-bridge.mjs'
       - 'attendance-runtime.mjs'
       - 'attendance-comparison.mjs'
-      - 'server/attendance-finalization.mjs'
+      - 'server/**'
       - 'index.html'
       - 'real-source-103.js'
       - 'verification/attendance-draft-010/**'
@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [canonical, observations, source, runtime, guest]
+        suite: [canonical, observations, source, runtime, guest, finalization]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
