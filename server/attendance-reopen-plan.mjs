@@ -5,7 +5,7 @@ const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(v);
 export function planReopen({meeting,sourceRevision,sourceItems,targetRevisionId,jobId}){
  const closed=selectClosed(meeting,sourceRevision);check(closed&&meeting.active_revision_id===closed.revision_id&&!meeting.pending_revision_id,'CLOSED_ACTIVE_REQUIRED');
  check(id(targetRevisionId)&&targetRevisionId!==closed.revision_id&&id(jobId),'INVALID_REOPEN_ID');
- check(Array.isArray(sourceItems)&&Number.isSafeInteger(sourceRevision.item_document_count)&&sourceItems.length===sourceRevision.item_document_count&&sourceItems.length===closed.finalized_summary.all.item_count,'REOPEN_MANIFEST_COUNT_MISMATCH');
+ check(Array.isArray(sourceItems)&&Number.isSafeInteger(sourceRevision.item_document_count)&&sourceItems.length===sourceRevision.item_document_count&&sourceItems.length===(closed.finalized_summary.schema_version===2?(closed.finalized_summary.regular?.item_count??0):closed.finalized_summary.all.item_count),'REOPEN_MANIFEST_COUNT_MISMATCH');
  const keys=sourceItems.map(x=>x.participant_key);check(keys.every(id)&&new Set(keys).size===keys.length,'INVALID_REOPEN_MANIFEST');
  const sorted=[...keys].sort();
  return {meetingPatch:{pending_revision_id:targetRevisionId},target:{meeting_id:meeting.meeting_id,revision_id:targetRevisionId,revision_no:closed.revision_no+1,state:'COPY_IN_PROGRESS',version:0,item_document_count:0,reopen_job_id:jobId},job:{meeting_id:meeting.meeting_id,source_revision_id:closed.revision_id,target_revision_id:targetRevisionId,manifest_item_keys:sorted,manifest_count:sorted.length,next_index:0,copied_count:0,last_committed_item_key:null,status:'RUNNING'},activationAllowed:false};

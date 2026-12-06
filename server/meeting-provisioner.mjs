@@ -1,3 +1,4 @@
+import {requireCurrentSession} from './account-session.mjs';
 /* Trusted initial meeting provisioner. Explicit selected modes, no attendance creation.
  * Default OFF; use only in approved runtime. No client access to provisioning paths.
  */
@@ -23,7 +24,7 @@ export function createMeetingProvisioner({repository,verifyToken,clock=()=>new D
   const modes=[...selectedModes].sort(),mid='meeting-'+meetingDate,rid='rev-1',mp='attendanceMeetings/'+mid,rp=mp+'/attendanceRevisions/'+rid,dp='attendanceMeetingDays/'+meetingDate;
   return repository.transaction(async tx=>{
    const [account,pointer,m,v,d]=await tx.getMany(['userAccounts/'+uid,'sourceImportState/current',mp,rp,dp]);
-   check(account?.role==='MASTER_ADMIN'&&account.account_status==='ACTIVE'&&id(account.person_id),'MASTER_REQUIRED');
+   check(account?.role==='MASTER_ADMIN'&&account.account_status==='ACTIVE'&&id(account.person_id),'MASTER_REQUIRED');requireCurrentSession(account,token.auth_time);
    const owner=await tx.get('people/'+account.person_id);check(owner?.is_active===true&&owner.user_account_uid===uid,'MASTER_LINK_INVALID');
    check(pointer?.sha256===expectedSourceSha&&pointer.revision===expectedSourceRevision,'STALE_SOURCE_POINTER');
    const batch=await tx.get('sourceImportBatches/'+expectedSourceSha);

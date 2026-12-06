@@ -1,8 +1,10 @@
+import {requireCurrentSession} from './account-session.mjs';
 /* Server-only candidate, deliberately not imported by web UI. No canonical CLOSED writer.
  * Adapter contract: trusted server transaction get/getMany/update; verified token and master account
  * inside transaction. No production deployment configuration is supplied.
  */
 import {createHash} from 'node:crypto';
+import {buildModeItems,modeSummary} from './mode-summary.mjs';
 import {verifyObservationInventory} from './canonical-inventory.mjs';
 import {validateCanonicalClose,buildInitialMode3Items,buildCorrectedMode3Items} from './canonical-close.mjs';
 import {bindingFromSource,validateBinding,normalizeObservation,guestTotals} from '../attendance-mode-store.mjs';
@@ -20,10 +22,10 @@ const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!Number.isNaN(
 const kst=now=>new Date(now.getTime()+9*3600000).toISOString().slice(0,10);
 function meta(x,hash){check(x&&x.source_sha256===hash&&int(x.revision)&&x.revision>0&&id(x.operation_id)&&id(x.updated_by),'INVALID_OBSERVATION');}
 // Fixed roster/seat manifests make missing documents part of the transaction read set.
-async function readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now,state='OPEN',strictObservationInventory=false}){
+export async function readPlan(tx,{meetingId,revisionId,expectedVersion,uid,authTime,now,state='OPEN',strictObservationInventory=false}){
  const mp='attendanceMeetings/'+meetingId,rp=mp+'/attendanceRevisions/'+revisionId;
  const [account,m,v,p]=await tx.getMany(['userAccounts/'+uid,mp,rp,'sourceImportState/current']);
- check(account?.role==='MASTER_ADMIN'&&account.account_status==='ACTIVE'&&id(account.person_id),'MASTER_REQUIRED');
+ check(account?.role==='MASTER_ADMIN'&&account.account_status==='ACTIVE'&&id(account.person_id),'MASTER_REQUIRED');requireCurrentSession(account,authTime);
  const owner=await tx.get('people/'+account.person_id);check(owner?.is_active===true&&owner.user_account_uid===uid,'MASTER_LINK_INVALID');
  check(m?.meeting_id===meetingId&&m.active_revision_id===revisionId&&!m.pending_revision_id&&v?.meeting_id===meetingId&&v.revision_id===revisionId&&v.state===state,state==='OPEN'?'REVISION_NOT_OPEN':'REVISION_NOT_FINALIZING');
  check(int(v.version)&&v.version===expectedVersion&&int(v.revision_no)&&v.revision_no>0,'STALE_REVISION_VERSION');
@@ -75,19 +77,21 @@ async function readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now,state='
  if(priority.preferredMode===1)canonicalBlockers.push('AGGREGATE_ONLY_CANONICAL_CONTRACT_PENDING');
  return {mp,rp,m,v,source,candidate:{...candidate,canonicalBlockers}};
 }
-export function createFinalizationCandidate({repository,verifyToken,clock=()=>new Date(),allowFreeze=false,allowRecovery=false,allowClose=false,readCanonicalInputs=null,allowInitialMaterialization=false,allowCorrectionMaterialization=false,strictObservationInventory=false}){
+export function createFinalizationCandidate({repository,verifyToken,clock=()=>new Date(),allowFreeze=false,allowRecovery=false,allowClose=false,readCanonicalInputs=null,allowInitialMaterialization=false,allowCorrectionMaterialization=false,modeSummaryV2=false,strictObservationInventory=false}){
  check(typeof repository?.transaction==='function'&&typeof verifyToken==='function','TRUSTED_ADAPTER_REQUIRED');
- async function actor(token){const x=await verifyToken(token);check(id(x?.uid)&&x.firebase?.sign_in_provider==='google.com','MASTER_REQUIRED');return x.uid;}
+ async function actor(token){const x=await verifyToken(token);check(id(x?.uid)&&x.firebase?.sign_in_provider==='google.com','MASTER_REQUIRED');return x;}
  async function execute(request,freeze){const {meetingId,revisionId,expectedVersion}=request;
-  check(id(meetingId)&&id(revisionId)&&int(expectedVersion),'INVALID_REQUEST');const uid=await actor(request.token),now=clock();check(now instanceof Date&&!Number.isNaN(now.getTime()),'INVALID_CLOCK');
+  check(id(meetingId)&&id(revisionId)&&int(expectedVersion),'INVALID_REQUEST');const {uid,auth_time:authTime}=await actor(request.token),now=clock();check(now instanceof Date&&!Number.isNaN(now.getTime()),'INVALID_CLOCK');
   return repository.transaction(async tx=>{
-   const plan=await readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now,strictObservationInventory});
+   const plan=await readPlan(tx,{meetingId,revisionId,expectedVersion,uid,authTime,now,strictObservationInventory});
+   if(modeSummaryV2)plan.candidate.canonicalBlockers=['MEMBERSHIP_AND_INVENTORY_CHECK_AT_CLOSE'].filter(()=>plan.candidate.preferred_mode!==1);
+   if(modeSummaryV2&&plan.candidate.snapshot.evidence.some(e=>e.mode===2&&!Array.isArray(e.aggregate?.guest_counts)))plan.candidate.blockers.push('MODE2_GUEST_CATEGORIES_UNCOLLECTED');
    if(!freeze)return plan.candidate;
    check(allowFreeze===true,'FREEZE_NOT_ENABLED');check(id(request.attemptId),'INVALID_ATTEMPT');
    check(request.expectedDigest===plan.candidate.digest,'STALE_FINALIZATION_SNAPSHOT');
    check(plan.candidate.blockers.length===0,'INCOMPLETE_FINALIZATION_INPUT');
    check(!plan.candidate.discrepancies.length||request.acceptDiscrepancies===true,'DISCREPANCIES_REQUIRE_REVIEW');
-   const frozen={...plan.candidate,attempt_id:request.attemptId,actor_uid:uid,started_at:now.toISOString(),version:expectedVersion+1};
+   const frozen={...plan.candidate,...(modeSummaryV2?{target_summary_schema:2}:{}),attempt_id:request.attemptId,actor_uid:uid,started_at:now.toISOString(),version:expectedVersion+1};
    check(Buffer.byteLength(json(frozen),'utf8')<700000,'SNAPSHOT_TOO_LARGE');
    tx.update(plan.rp,{state:'FINALIZING',version:expectedVersion+1,finalization_attempt_id:request.attemptId,finalization_started_at:now.toISOString(),finalization_candidate:frozen});
    return frozen; // never CLOSED; canonical mapping/release approval remains a separate gate.
@@ -97,11 +101,11 @@ export function createFinalizationCandidate({repository,verifyToken,clock=()=>ne
   const {meetingId,revisionId,expectedVersion,attemptId,expectedDigest}=request;
   check(allowRecovery===true,'RECOVERY_NOT_ENABLED');check(id(meetingId)&&id(revisionId)&&int(expectedVersion)&&id(attemptId),'INVALID_REQUEST');
   const reason=typeof request.reason==='string'?request.reason.trim():'';check(reason.length>0&&reason.length<=300,'RECOVERY_REASON_REQUIRED');
-  const uid=await actor(request.token),now=clock();check(now instanceof Date&&!Number.isNaN(now.getTime()),'INVALID_CLOCK');
+  const {uid,auth_time:authTime}=await actor(request.token),now=clock();check(now instanceof Date&&!Number.isNaN(now.getTime()),'INVALID_CLOCK');
   return repository.transaction(async tx=>{
    const mp='attendanceMeetings/'+meetingId,rp=mp+'/attendanceRevisions/'+revisionId;
    const [a,m,v]=await tx.getMany(['userAccounts/'+uid,mp,rp]);
-   check(a?.role==='MASTER_ADMIN'&&a.account_status==='ACTIVE'&&id(a.person_id),'MASTER_REQUIRED');
+   check(a?.role==='MASTER_ADMIN'&&a.account_status==='ACTIVE'&&id(a.person_id),'MASTER_REQUIRED');requireCurrentSession(a,authTime);
    const owner=await tx.get('people/'+a.person_id);check(owner?.is_active===true&&owner.user_account_uid===uid,'MASTER_LINK_INVALID');
    check(m?.meeting_id===meetingId&&m.active_revision_id===revisionId&&!m.pending_revision_id&&v?.meeting_id===meetingId&&v.revision_id===revisionId&&v.state==='FINALIZING','REVISION_NOT_FINALIZING');
    check(v.version===expectedVersion&&v.finalization_attempt_id===attemptId&&v.finalization_candidate?.digest===expectedDigest,'STALE_FINALIZATION_ATTEMPT');
@@ -116,18 +120,22 @@ export function createFinalizationCandidate({repository,verifyToken,clock=()=>ne
   const {meetingId,revisionId,expectedVersion,attemptId,expectedDigest}=request;
   check(allowClose===true&&typeof readCanonicalInputs==='function','CANONICAL_CLOSE_NOT_ENABLED');
   check(id(meetingId)&&id(revisionId)&&int(expectedVersion)&&id(attemptId),'INVALID_REQUEST');
-  const uid=await actor(request.token),now=clock();check(now instanceof Date&&!Number.isNaN(now.getTime()),'INVALID_CLOCK');
+  const {uid,auth_time:authTime}=await actor(request.token),now=clock();check(now instanceof Date&&!Number.isNaN(now.getTime()),'INVALID_CLOCK');
   return repository.transaction(async tx=>{
-   const plan=await readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now,state:'FINALIZING',strictObservationInventory});
+   const plan=await readPlan(tx,{meetingId,revisionId,expectedVersion,uid,authTime,now,state:'FINALIZING',strictObservationInventory});
    const {m,v,mp,rp,source,candidate}=plan;
+   check((v.finalization_candidate?.target_summary_schema??1)===(modeSummaryV2?2:1),'FROZEN_SCHEMA_MISMATCH');
    check(v.finalization_attempt_id===attemptId&&v.finalization_candidate?.digest===expectedDigest&&candidate.digest===expectedDigest,'STALE_FINALIZATION_ATTEMPT');
    check(candidate.blockers.length===0,'INCOMPLETE_FINALIZATION_INPUT');
    if(m.latest_finalized_revision_id!=null){check(id(m.latest_finalized_revision_id)&&m.latest_finalized_revision_id!==revisionId,'INVALID_FINALIZED_POINTER');const previous=await tx.get(mp+'/attendanceRevisions/'+m.latest_finalized_revision_id);check(previous?.state==='CLOSED'&&previous.meeting_id===meetingId&&int(previous.revision_no)&&previous.revision_no<v.revision_no,'INVALID_FINALIZED_POINTER');}
-   const data=await readCanonicalInputs(tx,{meetingId,revisionId,meetingDate:m.meeting_date,sourceSha:candidate.snapshot.source_sha256});
+   const data=await readCanonicalInputs(tx,{meetingId,revisionId,meetingDate:m.meeting_date,sourceSha:candidate.snapshot.source_sha256,personIds:candidate.person_statuses.map(p=>p.person_id)});
    let items=data?.items,createItems=false,correctionPatches=[];
-   if(allowInitialMaterialization===true&&Array.isArray(items)&&items.length===0){
+   if(modeSummaryV2){
+    check(data?.inventoryVerified===true&&Array.isArray(items)&&((m.latest_finalized_revision_id==null&&v.revision_no===1&&items.length===0&&v.item_document_count===0)||(m.latest_finalized_revision_id!=null&&id(v.reopen_job_id))),'V2_REVISION_PROVENANCE_REQUIRED');
+   }
+   if(allowInitialMaterialization===true&&Array.isArray(items)&&items.length===0&&(!modeSummaryV2||m.latest_finalized_revision_id==null)){
     check(m.latest_finalized_revision_id==null&&v.revision_no===1&&v.item_document_count===0&&data.inventoryVerified===true,'INITIAL_CANONICAL_INVENTORY_REQUIRED');
-    items=buildInitialMode3Items(candidate,{...data,source,meetingDate:m.meeting_date});
+    items=modeSummaryV2?buildModeItems(candidate,{...data,source,meetingDate:m.meeting_date},false):buildInitialMode3Items(candidate,{...data,source,meetingDate:m.meeting_date});
     check(typeof tx.create==='function','CANONICAL_CREATE_REQUIRED');
     const existing=await tx.getMany(items.map(i=>rp+'/items/'+i.participant_key));
     check(existing.length===items.length&&existing.every(x=>x===null),'CANONICAL_TARGET_EXISTS');
@@ -143,11 +151,12 @@ export function createFinalizationCandidate({repository,verifyToken,clock=()=>ne
     const oldAndCopy=await tx.getMany(keys.flatMap(k=>[oldPath+'/items/'+k,rp+'/items/'+k])),byKey=new Map(items.map(x=>[x.participant_key,x]));
     check(byKey.size===keys.length&&oldAndCopy.length===keys.length*2,'CORRECTION_MANIFEST_MISMATCH');
     for(let i=0;i<keys.length;i++){const row=oldAndCopy[i*2],copy=oldAndCopy[i*2+1];check(row&&copy&&byKey.has(keys[i])&&row.participant_key===keys[i]&&copy.participant_key===keys[i]&&digestOf(row)===hashes[i]&&digestOf(copy)===hashes[i]&&digestOf(byKey.get(keys[i]))===hashes[i],'CORRECTION_COPY_CHANGED');}
-    const next=buildCorrectedMode3Items(candidate,{...data,items,source,meetingDate:m.meeting_date});
+    check(modeSummaryV2?old.finalized_summary?.schema_version===2:old.finalized_summary?.schema_version!==2,'CORRECTION_SCHEMA_MISMATCH');
+    const next=modeSummaryV2?buildModeItems(candidate,{...data,items,source,meetingDate:m.meeting_date},true):buildCorrectedMode3Items(candidate,{...data,items,source,meetingDate:m.meeting_date});
     correctionPatches=next.filter(x=>{const y=byKey.get(x.participant_key);return ['attendance_status','space','seat_id'].some(k=>x[k]!==y[k]);}).map(x=>({path:rp+'/items/'+x.participant_key,patch:{attendance_status:x.attendance_status,space:x.space,seat_id:x.seat_id}}));
     items=next;
    }
-   const summary=validateCanonicalClose(candidate,{...data,items,source,meetingDate:m.meeting_date});
+   const summary=modeSummaryV2?modeSummary(candidate,items):validateCanonicalClose(candidate,{...data,items,source,meetingDate:m.meeting_date});
    if(createItems)for(const item of items)tx.create(rp+'/items/'+item.participant_key,item);
    for(const x of correctionPatches)tx.update(x.path,x.patch);
    const finalized_summary={schema_version:1,calculated_at:now.toISOString(),...summary};
@@ -160,17 +169,17 @@ export function createFinalizationCandidate({repository,verifyToken,clock=()=>ne
  async function inspectAttempt(request){
   const {meetingId,revisionId,expectedVersion,attemptId,expectedDigest}=request;
   check(id(meetingId)&&id(revisionId)&&int(expectedVersion)&&id(attemptId)&&typeof expectedDigest==='string'&&/^[a-f0-9]{64}$/.test(expectedDigest),'INVALID_REQUEST');
-  const uid=await actor(request.token);
+  const {uid,auth_time:authTime}=await actor(request.token);
   return repository.transaction(async tx=>{
    const mp='attendanceMeetings/'+meetingId,rp=mp+'/attendanceRevisions/'+revisionId;
    const [a,m,v]=await tx.getMany(['userAccounts/'+uid,mp,rp]);
-   check(a?.role==='MASTER_ADMIN'&&a.account_status==='ACTIVE'&&id(a.person_id),'MASTER_REQUIRED');
+   check(a?.role==='MASTER_ADMIN'&&a.account_status==='ACTIVE'&&id(a.person_id),'MASTER_REQUIRED');requireCurrentSession(a,authTime);
    const owner=await tx.get('people/'+a.person_id);check(owner?.is_active===true&&owner.user_account_uid===uid,'MASTER_LINK_INVALID');
    check(m?.meeting_id===meetingId&&v?.meeting_id===meetingId&&v.revision_id===revisionId&&int(v.version),'ATTEMPT_REVISION_MISSING');
    const f=v.finalization_candidate,snap=f?.snapshot;
    const exact=f?.attempt_id===attemptId&&f.digest===expectedDigest&&snap?.meeting_id===meetingId&&snap.revision_id===revisionId&&snap.version===expectedVersion&&digestOf(snap)===expectedDigest&&f.version===expectedVersion+1&&v.finalization_attempt_id===attemptId;
    const base={revisionId,version:v.version,latest:m.latest_finalized_revision_id===revisionId,readOnly:true};
-   if(exact&&v.state==='CLOSED'&&v.version===expectedVersion+2&&v.finalization_digest===expectedDigest&&v.finalized_summary?.schema_version===1)return {...base,state:'CLOSED_CONFIRMED',official:true};
+   if(exact&&v.state==='CLOSED'&&v.version===expectedVersion+2&&v.finalization_digest===expectedDigest&&[1,2].includes(v.finalized_summary?.schema_version))return {...base,state:'CLOSED_CONFIRMED',official:true};
    if(exact&&v.state==='FINALIZING'&&v.version===expectedVersion+1&&m.active_revision_id===revisionId&&!m.pending_revision_id)return {...base,state:'FROZEN_CONFIRMED',official:false};
    if(Array.isArray(v.recovery_events)&&v.recovery_events.some(e=>e.attempt_id===attemptId&&e.digest===expectedDigest)&&v.version>=expectedVersion+2)return {...base,state:'RECOVERY_RECORDED',official:false};
    return {...base,state:'UNCONFIRMED',official:false};

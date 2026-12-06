@@ -64,12 +64,15 @@ export function createDraftUIBridge({store,source,capture,restore,operationId=()
  async function save(n){
   if(busy||blocked||offline||!session||baseline?.mode!==n)throw Error('DRAFT_NOT_READY');
   const e=epoch,c=session,b=baseline;
-  const initial=capture(n),changes=planChanges(b,initial,c.binding);
+  const initial=capture(n),changes=planChanges(b,initial,c.binding,typeof store.saveSeatCycle==='function');
   busy=true;let saved=0;emit();
   try{
    if(n===2&&typeof store.saveMode2Chunk==='function'){
     for(let i=0;i<changes.length;i+=10){guard(e);const chunk=changes.slice(i,i+10).map(x=>({...x,operationId:operationId()}));const count=await store.saveMode2Chunk(c,chunk);guard(e);if(count!==chunk.length)throw Error('COMMIT_UNKNOWN');saved+=count;}
-   }else for(const change of changes){guard(e);await store.save(c,n,{...change,operationId:operationId()});guard(e);saved++;}
+   }else for(const change of changes){guard(e);
+    if(change.moves)saved+=await store.saveSeatCycle(c,change.moves,operationId());
+    else{await store.save(c,n,{...change,operationId:operationId()});saved++;}
+    guard(e);}
    const next=await store.load(c,n);guard(e);
    // Caller locks UI during save. Additional unexpected changes are not overwritten.
    if(dirtyState({...initial,values:initial.values??new Map()},capture(n)))throw Error('LOCAL_CHANGED_DURING_SAVE');

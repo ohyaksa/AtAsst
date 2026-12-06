@@ -1,4 +1,5 @@
 // Actual Rules tests; deliberately NOT part of test:local. Requires isolated emulator.
+import {combinedRules} from './combined-rules.mjs';
 import {test,before,after,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
 import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
@@ -14,7 +15,7 @@ const snap=m=>({membership_id:m.membership_id,...min(m),revision:m.revision});
 const control={person_id:p,membership_revision:4,last_correction_id:null,updated_at:t,updated_by_uid:uid};
 const rows={[sp('m1')]:a,[sp('m2')]:b,[pp('m1')]:min(a),[pp('m2')]:min(b),[cp]:control,'people/target':{display_name:'Synthetic',is_active:true},'attendanceParticipants/target':{display_name:'Synthetic',is_active:true},'groups/g1':{group_id:'g1',active_state:'ACTIVE'},'groups/g2':{group_id:'g2',active_state:'ACTIVE'},'groups/g3':{group_id:'g3',active_state:'INACTIVE'},'attendanceMeetings/old':{snapshot:'preserve'},'demoAdminGroupPolicies/policy':{attendance_read:'ALLOW'}};
 for(const [u,role,status,linked,active] of [['master','MASTER_ADMIN','ACTIVE','master',true],['admin','ADMIN','ACTIVE','admin',true],['denied','ADMIN','ACTIVE','denied',true],['suspended','MASTER_ADMIN','SUSPENDED','suspended',true],['mismatch','MASTER_ADMIN','ACTIVE','wrong',true],['inactive','ADMIN','ACTIVE','inactive',false]]){rows[`userAccounts/${u}`]={role,account_status:status,person_id:'actor-'+u,...(role==='ADMIN'?{demo_policy_group_id:'policy'}:{})};rows[`people/actor-${u}`]={user_account_uid:linked,is_active:active};if(role==='ADMIN')rows[`demoAdminPersonalPolicies/${u}`]={attendance_read:u==='denied'?'DENY':'UNSET'};}
-before(async()=>{if(process.env.ATASST_DRAFT_CONFIRM!=='demo-atasst-draft-010'||!['127.0.0.1:8080','localhost:8080'].includes(process.env.FIRESTORE_EMULATOR_HOST))throw Error('ISOLATED_EMULATOR_REQUIRED');env=await initializeTestEnvironment({projectId,firestore:{host:'127.0.0.1',port:8080,rules:readFileSync(new URL('./firestore.membership-admin-lab.rules',import.meta.url),'utf8')}});});
+before(async()=>{if(process.env.ATASST_DRAFT_CONFIRM!=='demo-atasst-draft-010'||!['127.0.0.1:8080','localhost:8080'].includes(process.env.FIRESTORE_EMULATOR_HOST))throw Error('ISOLATED_EMULATOR_REQUIRED');env=await initializeTestEnvironment({projectId,firestore:{host:'127.0.0.1',port:8080,rules:process.env.ATASST_COMBINED_RULES==='1'?combinedRules():readFileSync(new URL('./firestore.membership-admin-lab.rules',import.meta.url),'utf8')}});});
 beforeEach(async()=>{await env.clearFirestore();await env.withSecurityRulesDisabled(async ctx=>{const db=ctx.firestore();const batch=writeBatch(db);for(const [path,data] of Object.entries(rows))batch.set(doc(db,path),data);await batch.commit();});});
 after(async()=>{await env?.cleanup();});
 const db=(u=uid,provider='google.com')=>env.authenticatedContext(u,{firebase:{sign_in_provider:provider}}).firestore();
@@ -36,7 +37,7 @@ test('missing policy denied',async()=>{await env.withSecurityRulesDisabled(ctx=>
 test('wrong ADMIN provider denied',()=>assertFails(getDoc(doc(db('admin','google.com'),pp('m1')))));
 test('inactive linked person denied',()=>assertFails(getDoc(doc(db('inactive','password'),pp('m1')))));
 test('unauthenticated projection denied',()=>assertFails(getDoc(doc(env.unauthenticatedContext().firestore(),pp('m1')))));
-test('unrelated menus denied even to master',async()=>{for(const path of ['attendanceMeetings/old','vehicles/x','publicAppointments/x'])await assertFails(getDoc(doc(db(),path)));});
+test('unrelated menus denied even to master',async()=>{for(const path of (process.env.ATASST_COMBINED_RULES==='1'?['vehicles/x','publicAppointments/x']:['attendanceMeetings/old','vehicles/x','publicAppointments/x']))await assertFails(getDoc(doc(db(),path)));});
 // Real Auth-emulator integration (unlike authenticatedContext above). Synthetic only.
 test('actual Auth emulator password login + Firestore self preflight and revocation',async()=>{
  if(!['127.0.0.1:9099','localhost:9099'].includes(process.env.FIREBASE_AUTH_EMULATOR_HOST))throw Error('ISOLATED_AUTH_EMULATOR_REQUIRED');
@@ -78,4 +79,26 @@ test('two masters racing on the same control revision commit exactly one correct
   }
   assert.equal((await getDoc(doc(d,'attendanceMeetings/old'))).data().snapshot,'preserve');
  });
+});
+
+if(process.env.ATASST_COMBINED_RULES==='1')test('combined membership and attendance scopes enforce distinct role permissions',async()=>{
+ const admin=db('admin','password'),master=db();
+ await assertSucceeds(getDoc(doc(master,'attendanceMeetings/old')));
+ await assertFails(getDoc(doc(admin,'attendanceMeetings/old')));
+ await assertFails(getDoc(doc(admin,'sourceImportState/current')));
+ await assertSucceeds(getDoc(doc(admin,pp('m1'))));
+ await assertFails(updateDoc(doc(master,'attendanceMeetings/old'),{snapshot:'change'}));
+});
+
+if(process.env.ATASST_COMBINED_RULES==='1')test('both combined grant scopes enforce a recovery cutoff and forced password change',async()=>{
+ const ref='userAccounts/master';
+ await seed(ref,{...rows[ref],auth_not_before:2000000000});
+ const fresh=env.authenticatedContext('master',{auth_time:2000000001,firebase:{sign_in_provider:'google.com'}}).firestore();
+ const stale=env.authenticatedContext('master',{auth_time:1999999999,firebase:{sign_in_provider:'google.com'}}).firestore();
+ for(const path of ['attendanceMeetings/old',pp('m1')]){
+  await assertSucceeds(getDoc(doc(fresh,path)));
+  await assertFails(getDoc(doc(stale,path)));
+ }
+ await seed(ref,{...rows[ref],must_change_password:true});
+ await assertFails(getDoc(doc(fresh,'attendanceMeetings/old')));await assertFails(getDoc(doc(fresh,pp('m1'))));
 });
