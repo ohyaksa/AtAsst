@@ -23,3 +23,11 @@ test('no aggregate fills missing identity or unsaved guest data',()=>{const b={.
 test('six category details aggregate exactly and mode3 guest priority',()=>{const g=[1,0,0,1,2,0,0,0,0,0,0,0],a={...three,counts:[3,1],guestCounts:g,countRevision:1};const b={...two,counts:[0,0],guestCounts:Array(12).fill(0)};const result=resolvePriorityPreview([2,3],{2:b,3:a},source);assert.equal(result.guestSource,3);assert.equal(result.guest.categories.length,6);assert.equal(result.totals.total,6);assert.equal(result.guest.categories[2].inPerson,2);assert.throws(()=>summarizeMode(3,{...a,counts:[2,1]},source),/GUEST_TOTAL_MISMATCH/);assert.equal(compareSavedModes([2,3],{2:b,3:a},source).state,'MISMATCH');});
 
 test('mode3 zero explicitly saved enables full zone comparison; missing guest aggregate never means zero',()=>{const a={...three,counts:[0,0],guestCounts:Array(12).fill(0),countRevision:1};const r=compareSavedModes([1,2,3],{1:one,2:two,3:a},source);assert.equal(r.state,'MATCH');assert(r.checks.filter(x=>x.label.startsWith('구역 ')).every(x=>x.state==='MATCH'));assert.equal(summarizeMode(3,three,source).ready,false);});
+
+test('mode3 combined guest and seat edits plan valid aggregate plus releases before claims',async()=>{
+ const {planChanges,bindingFromSource}=await import('../../attendance-mode-store.mjs');
+ const b=bindingFromSource({people:[{person_id:'p1'},{person_id:'p2'}],seats:[{seat_id:'s1'}]},'a'.repeat(64));
+ const old={mode:3,counts:[0,0],guestCounts:null,countRevision:0,values:new Map([['p1','s1']]),revisions:new Map([['p1',1]])};
+ const next={mode:3,counts:[1,0],guestCounts:[1,0,...Array(10).fill(0)],values:new Map([['p1','ZOOM'],['p2','s1']])};
+ const changes=planChanges(old,next,b);assert.equal(changes.length,3);assert.equal(changes[0].personId,undefined);assert.equal(changes[1].personId,'p1');assert.equal(changes[2].personId,'p2');
+});

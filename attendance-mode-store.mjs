@@ -100,7 +100,14 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
    if(newSeat&&newSeat!==oldSeat)tx.set(lockRef(c,newSeat),{person_id:personId,position_id:newSeat,source_sha256:c.binding.sourceSha,updated_by:c.uid,updated_at:stamp});
    return rev+1;
   });
-  guard(c.uid);const x=read(await getDocFromServer(ref));guard(c.uid);check(x&&x.revision===result&&x.operation_id===operationId,'COMMIT_UNKNOWN');return result;
+  // A successful transaction still needs exact server readback. Retry read-only if the
+  // snapshot is older than the acknowledged revision; never replay the write automatically.
+  for(let i=0;i<3;i++){
+   guard(c.uid);const x=read(await getDocFromServer(ref));guard(c.uid);
+   if(x&&x.revision===result&&x.operation_id===operationId)return result;
+   if(x&&x.revision>=result)break; // conflicting/superseding commit: do not claim success
+  }
+  throw Object.assign(Error('COMMIT_UNKNOWN'),{code:'COMMIT_UNKNOWN'});
  }
  // Watch only the selected mode and its two control documents. Never expose cached/pending data.
  function watch(c,n,{onChange,onOffline,onError}){
@@ -143,7 +150,7 @@ export function planChanges(baseline,current,binding){
    if(old!==value)changes.push({personId:p,expectedRevision:baseline.revisions.get(p)??0,value});
   }
   // Release explicit seat removals before new claims. Direct seat swaps remain conflict-blocked.
-  if(n===3)changes.sort((a,b)=>Number(!!normalizeObservation(3,b.personId,b.value,binding).position_id)-Number(!!normalizeObservation(3,a.personId,a.value,binding).position_id)).reverse();
+  if(n===3){const rank=x=>x.personId==null?0:normalizeObservation(3,x.personId,x.value,binding).position_id?2:1;changes.sort((a,b)=>rank(a)-rank(b));}
  }
  return changes;
 }
