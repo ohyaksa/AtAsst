@@ -108,6 +108,7 @@ test('live Auth Emulator password change, session revocation and fresh re-login 
  await new Promise(resolve=>setTimeout(resolve,1200));
  await auth.revokeRefreshTokens(user.uid);
  await assert.rejects(isolated.recoveryReview.complete({...req,passwordLoginToken:temporary.idToken}));
+ await new Promise(resolve=>setTimeout(resolve,1100));
  const fresh=await login('changed-demo-only');
  assert.equal((await isolated.recoveryReview.complete({...req,passwordLoginToken:fresh.idToken})).state,'COMPLETED');
  assert.equal((await db.doc('userAccounts/'+user.uid).get()).data().account_status,'ACTIVE');

@@ -119,7 +119,7 @@ test('role-scoped appointments, policy revision, immutable backup restore and ac
  const payload=JSON.stringify(input),start=createHash('sha256').update(payload).digest('hex');
  await db.doc('sourceImportBatches/'+start).create({schema:input.schema,sha256:start,payload_json:payload});
  await db.doc('sourceImportState/current').update({revision:2,sha256:start});
- await db.doc('userAccounts/mgr').create({role:'ADMIN',account_status:'ACTIVE',person_id:'mgr-owner'});
+ await db.doc('userAccounts/mgr').create({role:'ADMIN',account_status:'ACTIVE',person_id:'mgr-owner',auth_not_before:100,must_change_password:false});
  await db.doc('people/mgr-owner').create({is_active:true,user_account_uid:'mgr'});
  const req={token:'mgr',expectedRevision:2,expectedSha:start,reason:'synthetic',operationId:'new-appointment',
   appointment:{date:dates[0],meeting_type:'A',person_id:'a',source_row:1,source_column:1,assignment_text:'synthetic assignment'}};
@@ -172,7 +172,7 @@ test('local HTTP candidate reads a verified CLOSED attempt, rejects stale sessio
  assert.equal((await call(null)).status,401);assert.equal((await call('master',body,'example.invalid')).status,403);
  assert.equal((await call('master',{...body,token:'other'})).status,400);
  assert.equal((await (await call('master')).json()).state,'CLOSED_CONFIRMED');
- const account=db.doc('userAccounts/master');await account.update({auth_not_before:101});
+ const account=db.doc('userAccounts/master');await account.update({auth_not_before:100});
  try{assert.equal((await (await call('master')).json()).error,'FRESH_AUTH_REQUIRED');}finally{await account.update({auth_not_before:100});}
 });
 test('invalid seat path is rejected at source binding before constructing a database reference',()=>{

@@ -47,3 +47,27 @@ test('linked peer server updates preserve independent local pending records and 
 });
 
 test('new context with pending or failed peer cannot project previous meeting records',async()=>{const state=new Map(),pending=new Set(),day={date:'2026-12-06',state:'ONE',types:['WEEKEND']};let ref='a',fail=false,last;const record=(n)=>({mode:n,values:new Map([[ref,'ZOOM']]),revisions:new Map([[ref,1]]),counts:[0,0],countRevision:1});const fake={resolveToday:async()=>({meetingId:ref,revisionId:'r'}),connect:async(m,r,binding)=>({meetingId:m,revisionId:r,binding}),load:async(c,n)=>{if(n===3&&fail)throw Error('READ_DENIED');return record(n);}};const rt=createAttendanceRuntime({store:fake,source:()=>({source,sourceSha}),today:()=>day,capture:n=>state.get(n),restore:(n,x)=>state.set(n,x),isPending:n=>pending.has(n),clearPending:n=>pending.delete(n),authorized:()=>true,linkedModes:()=>[2,3],notify:x=>last=x});await rt.connect(2);assert(last.projectionReady);ref='b';pending.add(3);await rt.connect(2);assert.equal(last.peerState,'LOCAL_PENDING');assert(!last.projectionReady);assert(state.get(3).values.has('a'));pending.delete(3);fail=true;await rt.connect(2);assert.equal(last.peerState,'READ_BLOCKED');assert(!last.projectionReady);fail=false;await rt.reload(2);assert(last.projectionReady);assert(state.get(3).values.has('b'));rt.clear();assert(!rt.current().serverAttempted);});
+
+test('disconnected Web SDK retains unsaved input, blocks stale replay and reloads a second client’s verified change', {timeout:45000}, async()=>{
+ const device=db('mode-master');
+ const local=createObservationStore({db:device,sdk,getUid:()=>'mode-master',sessionValid:uid=>uid==='mode-master'});
+ const other=makeStore('mode-other'),peer=await other.connect(m,r,binding);
+ let screen;
+ const bridge=createDraftUIBridge({store:local,source:()=>({source,sourceSha}),capture:()=>screen,
+  restore:(n,row)=>{screen={...row,values:new Map(row.values)};}});
+ async function until(predicate){
+  for(let i=0;i<200;i++){if(predicate())return;await new Promise(resolve=>setTimeout(resolve,50));}
+  throw Error('CLIENT_STATE_TIMEOUT');
+ }
+ try{
+  await bridge.open(m,r,2);screen.values.set('p147','ABSENT');
+  await sdk.disableNetwork(device);await until(()=>bridge.current().offline);
+  await assert.rejects(bridge.save(2),/DRAFT_NOT_READY/);
+  await other.save(peer,2,{personId:'p147',value:'ZOOM',expectedRevision:0,operationId:'offline-peer-write'});
+  await sdk.enableNetwork(device);await until(()=>!bridge.current().offline&&bridge.current().remotePending);
+  assert.equal(screen.values.get('p147'),'ABSENT');
+  await assert.rejects(bridge.save(2),/STALE_OBSERVATION/);
+  assert.equal((await other.load(peer,2)).values.get('p147'),'ZOOM');
+  await bridge.reload({discard:true});assert.equal(screen.values.get('p147'),'ZOOM');
+ }finally{bridge.clear();await sdk.enableNetwork(device);}
+});

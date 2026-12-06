@@ -41,7 +41,7 @@ export function createAdminRecoveryReview({repository,verifyToken,readAuthState,
   // No authorization fields changed, even on a successful independent review.
   return repository.transaction(async tx=>{const next=await readJob(tx,uid,operationId,authTime);check(next.job.target_uid===first.job.target_uid&&next.job.from_version===first.job.from_version&&next.job.temporary_password_updated_at_ms===first.job.temporary_password_updated_at_ms,'RESET_JOB_CHANGED');const evidence=assessPasswordRecovery({...next,authState:auth,proof,nowMs:now});
    if(!activate)return evidence;
-   check(allowActivation&&Number.isSafeInteger(auth.revokedBeforeSeconds)&&auth.revokedBeforeSeconds>=evidence.proposed_auth_not_before&&proof.auth_time>=auth.revokedBeforeSeconds,'REVOKED_SESSIONS_REQUIRED');
+   check(allowActivation&&Number.isSafeInteger(auth.revokedBeforeSeconds)&&auth.revokedBeforeSeconds>=evidence.proposed_auth_not_before&&proof.auth_time>auth.revokedBeforeSeconds,'REVOKED_SESSIONS_REQUIRED');
    const cutoff=auth.revokedBeforeSeconds,version=next.account.admin_status_version+1;
    const reservation='adminPersonReservations/'+next.job.person_id,linked=await tx.get(reservation);
    if(linked&&linked.state!=='COMPLETED'){
