@@ -61,3 +61,5 @@ Mode2 saves use atomic chunks of at most 10 distinct records, sharing three cont
 
 ## 1207-043 restricted correction materialization
 Default-OFF mode3 zero-guest correction now verifies completed reopen job, previous CLOSED revision, exact old and copied canonical manifest digests, and historical membership in the same transaction. Only target revision status/space/seat fields are patched; names, identities and all other metadata retained. No modification of old CLOSED rows or guest counts. Lifecycle test rejects tampered copied row, then corrects directly without manually seeded replacement rows. Real inventory/membership adapter still required; no production changes.
+
+1207-043 transaction-bound bounded Admin SDK inventory reader for canonical rows and restricted zero-guest mode3 reopen inventory, with limit+1, exact document keys, unexpected rows and legacy occupancy rejection. Adapter tested with fake Admin SDK; not verified against real Admin SDK or live project. Added read-only attempt inspection for exact freeze/close/recovery evidence; never retries writes; unknown remains UNCONFIRMED. No new production configuration.

@@ -152,5 +152,25 @@ export function createFinalizationCandidate({repository,verifyToken,clock=()=>ne
    return {state:'CLOSED',version:expectedVersion+1,finalized_summary,official:true};
   });
  }
- return Object.freeze({preview:request=>execute(request,false),freeze:request=>execute(request,true),recover,complete});
+ // Read-only confirmation after an ambiguous network response; never replay a write.
+ async function inspectAttempt(request){
+  const {meetingId,revisionId,expectedVersion,attemptId,expectedDigest}=request;
+  check(id(meetingId)&&id(revisionId)&&int(expectedVersion)&&id(attemptId)&&typeof expectedDigest==='string'&&/^[a-f0-9]{64}$/.test(expectedDigest),'INVALID_REQUEST');
+  const uid=await actor(request.token);
+  return repository.transaction(async tx=>{
+   const mp='attendanceMeetings/'+meetingId,rp=mp+'/attendanceRevisions/'+revisionId;
+   const [a,m,v]=await tx.getMany(['userAccounts/'+uid,mp,rp]);
+   check(a?.role==='MASTER_ADMIN'&&a.account_status==='ACTIVE'&&id(a.person_id),'MASTER_REQUIRED');
+   const owner=await tx.get('people/'+a.person_id);check(owner?.is_active===true&&owner.user_account_uid===uid,'MASTER_LINK_INVALID');
+   check(m?.meeting_id===meetingId&&v?.meeting_id===meetingId&&v.revision_id===revisionId&&int(v.version),'ATTEMPT_REVISION_MISSING');
+   const f=v.finalization_candidate,snap=f?.snapshot;
+   const exact=f?.attempt_id===attemptId&&f.digest===expectedDigest&&snap?.meeting_id===meetingId&&snap.revision_id===revisionId&&snap.version===expectedVersion&&digestOf(snap)===expectedDigest&&f.version===expectedVersion+1&&v.finalization_attempt_id===attemptId;
+   const base={revisionId,version:v.version,latest:m.latest_finalized_revision_id===revisionId,readOnly:true};
+   if(exact&&v.state==='CLOSED'&&v.version===expectedVersion+2&&v.finalization_digest===expectedDigest&&v.finalized_summary?.schema_version===1)return {...base,state:'CLOSED_CONFIRMED',official:true};
+   if(exact&&v.state==='FINALIZING'&&v.version===expectedVersion+1&&m.active_revision_id===revisionId&&!m.pending_revision_id)return {...base,state:'FROZEN_CONFIRMED',official:false};
+   if(Array.isArray(v.recovery_events)&&v.recovery_events.some(e=>e.attempt_id===attemptId&&e.digest===expectedDigest)&&v.version>=expectedVersion+2)return {...base,state:'RECOVERY_RECORDED',official:false};
+   return {...base,state:'UNCONFIRMED',official:false};
+  });
+ }
+ return Object.freeze({preview:request=>execute(request,false),freeze:request=>execute(request,true),recover,complete,inspectAttempt});
 }
