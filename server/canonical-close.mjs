@@ -62,6 +62,21 @@ export function buildInitialMode3Items(candidate,{source,memberships,groups,meet
  validateCanonicalClose(candidate,{items,memberships,groups,source,meetingDate});
  return items;
 }
+// Reopened mode3 revision only. Keep historical identity/metadata, change observed status/space/seat.
+export function buildCorrectedMode3Items(candidate,{items,memberships,groups,source,meetingDate}){
+ check(candidate?.preferred_mode===3&&candidate.blockers?.length===0,'MODE3_CORRECTION_REQUIRED');
+ check(candidate.guest?.inPerson===0&&candidate.guest?.zoom===0&&candidate.guest.categories?.length===6&&candidate.guest.categories.every(x=>x.inPerson===0&&x.zoom===0),'GUEST_IDENTITY_MAPPING_REQUIRED');
+ check(Array.isArray(items)&&items.length===candidate.person_statuses.length&&items.length<=150&&items.every(i=>i?.participant_type==='PERSON'),'CORRECTION_MANIFEST_MISMATCH');
+ const byPerson=new Map(candidate.person_statuses.map(x=>[x.person_id,x])),seats=new Map(source.seats.map(x=>[x.seat_id,x]));
+ check(byPerson.size===items.length&&new Set(items.map(x=>x.person_id)).size===items.length,'CORRECTION_MANIFEST_MISMATCH');
+ const next=items.map(i=>{
+  const x=byPerson.get(i.person_id);check(x&&['IN_PERSON','ZOOM','ABSENT'].includes(x.status),'CANONICAL_PERSON_MISMATCH');
+  const space=x.status==='IN_PERSON'?spaceFor(seats.get(x.seatId)?.kind):null;
+  check(x.status==='IN_PERSON'?!!space:x.seatId==null,'CANONICAL_POSITION_MISMATCH');
+  return {...i,attendance_status:x.status,space,seat_id:space==='AUDIENCE'?x.seatId:null};
+ });
+ validateCanonicalClose(candidate,{items:next,memberships,groups,source,meetingDate});return next;
+}
 export function groupAttendanceReport(items,groupId){
  check(id(groupId)&&Array.isArray(items),'INVALID_GROUP_REPORT');
  const rows=items.filter(i=>i.participant_type==='PERSON'&&i.group_id_at_meeting===groupId);check(rows.every(i=>i.snapshot_state==='RESOLVED'&&['IN_PERSON','ZOOM','ABSENT'].includes(i.attendance_status)),'GROUP_SNAPSHOT_UNRESOLVED');
