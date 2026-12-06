@@ -19,8 +19,8 @@ export function createCandidateRuntime({db,auth,projectId,expectedProjectId,cloc
  const canonicalReader=restrictedMode3===true?createRestrictedCanonicalReader(readVerifiedMemberships):readCanonicalInputs;
  const closedReader=restrictedMode3===true?(tx,c)=>readCanonicalInventory(tx,{...c,max:150}):readClosedItems;
  const inventoryVerifier=restrictedMode3===true?verifyRestrictedReopenInventory:verifyLegacyInventory;
- const finalization=createFinalizationCandidate({repository,verifyToken,clock,readCanonicalInputs:canonicalReader,allowFreeze:true,allowRecovery:true,allowClose:typeof canonicalReader==='function',allowInitialMaterialization:restrictedMode3===true,allowCorrectionMaterialization:restrictedMode3===true});
- const reopen=createReopenExecutor({repository,verifyToken,clock,readClosedItems:closedReader,verifyLegacyInventory:inventoryVerifier,enabled:true,allowActivate:typeof inventoryVerifier==='function'});
+ const finalization=createFinalizationCandidate({repository,verifyToken,clock,readCanonicalInputs:canonicalReader,allowFreeze:true,allowRecovery:true,allowClose:typeof canonicalReader==='function',allowInitialMaterialization:restrictedMode3===true,allowCorrectionMaterialization:restrictedMode3===true,strictObservationInventory:restrictedMode3===true});
+ const reopen=createReopenExecutor({repository,verifyToken,clock,readClosedItems:closedReader,verifyLegacyInventory:inventoryVerifier,enabled:true,allowActivate:typeof inventoryVerifier==='function',strictObservationInventory:restrictedMode3===true});
  const admin=createAdminStatusCandidate({repository,verifyToken,clock,enabled:true});
  const enrollment=createAdminEnrollmentCandidate({project:projectId,repository,verifyToken,clock,authReader:auth,readNameMatches,enabled:true});
  const provisioner=createMeetingProvisioner({repository,verifyToken,clock,enabled:true});

@@ -1,6 +1,7 @@
 /* Trusted server-only reopen copy. Explicit release gates; no automatic activation.
  * readClosedItems must return all canonical rows within the SAME transaction. */
 import {createHash} from 'node:crypto';
+import {verifyObservationInventory} from './canonical-inventory.mjs';
 import {planReopen,nextReopenCopy} from './attendance-reopen-plan.mjs';
 import {bindingFromSource,validateBinding,normalizeObservation,guestTotals} from '../attendance-mode-store.mjs';
 const check=(ok,c)=>{if(!ok)throw Error(c);};
@@ -9,7 +10,7 @@ const int=x=>Number.isSafeInteger(x)&&x>=0;
 const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
 const digest=x=>createHash('sha256').update(JSON.stringify(stable(x))).digest('hex');
 const rp=(m,r)=>'attendanceMeetings/'+m+'/attendanceRevisions/'+r;
-export function createReopenExecutor({repository,verifyToken,readClosedItems,clock=()=>new Date(),enabled=false,allowActivate=false,verifyLegacyInventory=null}){
+export function createReopenExecutor({repository,verifyToken,readClosedItems,clock=()=>new Date(),enabled=false,allowActivate=false,verifyLegacyInventory=null,strictObservationInventory=false}){
  check(typeof repository?.transaction==='function'&&typeof verifyToken==='function','TRUSTED_ADAPTER_REQUIRED');
  async function actor(req){check(enabled===true,'REOPEN_NOT_ENABLED');const v=await verifyToken(req.token);check(id(v?.uid)&&v.firebase?.sign_in_provider==='google.com','MASTER_REQUIRED');return v.uid;}
  async function auth(tx,uid){const a=await tx.get('userAccounts/'+uid);check(a?.role==='MASTER_ADMIN'&&a.account_status==='ACTIVE'&&id(a.person_id),'MASTER_REQUIRED');const p=await tx.get('people/'+a.person_id);check(p?.is_active===true&&p.user_account_uid===uid,'MASTER_LINK_INVALID');}
@@ -74,6 +75,7 @@ export function createReopenExecutor({repository,verifyToken,readClosedItems,clo
    // Verifier must check complete inventories, including unexpected documents, old canonical
    // seatOccupancies compatibility, and the target item revision ownership. No writes.
    check(await verifyLegacyInventory(tx,{meeting:m,sourceRevision:s,targetRevision:t,job:j,binding})===true,'LEGACY_INVENTORY_UNVERIFIED');
+   if(strictObservationInventory){await verifyObservationInventory(tx,{meetingId:j.meeting_id,revisionId:j.source_revision_id,modes,binding});await verifyObservationInventory(tx,{meetingId:j.meeting_id,revisionId:j.target_revision_id,modes,binding,empty:true});}
    const people=[...binding.personIds].sort(),seats=[...binding.seatIds].sort(),writes=[];
    for(const n of [...modes].sort()){
     const e=snap.evidence.find(x=>x.mode===n),root='/modeObservations/mode'+n;check(e&&e.aggregate&&Array.isArray(e.items)&&Array.isArray(e.locks),'FROZEN_MODE_MISSING');

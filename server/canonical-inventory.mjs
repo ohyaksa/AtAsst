@@ -32,3 +32,20 @@ export function createRestrictedCanonicalReader(readVerifiedMemberships){
   return {items,memberships:h.memberships,groups:h.groups,inventoryVerified:true};
  };
 }
+
+// Enumerate only the known observation schema, including orphaned subcollections beneath
+// missing parent documents. A complete collection query is required, not a sample.
+export async function verifyObservationInventory(tx,{meetingId,revisionId,modes,binding,empty=false}){
+ check(Array.isArray(modes)&&modes.length>0&&modes.every(x=>[1,2,3].includes(x))&&new Set(modes).size===modes.length&&Array.isArray(binding?.personIds)&&binding.personIds.length<=150&&Array.isArray(binding?.seatIds)&&binding.seatIds.length<=300,'OBSERVATION_INVENTORY_CONTRACT');
+ const prefix=root(meetingId,revisionId)+'/modeObservations';
+ const aggregates=await list(tx,prefix,3);
+ const selected=new Set(modes.map(n=>'mode'+n));
+ check(aggregates.every(x=>!empty&&selected.has(x.id)),'OBSERVATION_INVENTORY_MISMATCH');
+ const persons=new Set(binding.personIds),seats=new Set(binding.seatIds);
+ for(const n of [1,2,3]){
+  const enabled=!empty&&modes.includes(n),p=prefix+'/mode'+n;
+  const [items,locks]=await Promise.all([list(tx,p+'/items',150),list(tx,p+'/seatLocks',300)]);
+  check(items.every(x=>enabled&&n!==1&&persons.has(x.id)&&x.data.person_id===x.id)&&locks.every(x=>enabled&&n===3&&seats.has(x.id)&&x.data.position_id===x.id),'OBSERVATION_INVENTORY_MISMATCH');
+ }
+ return true;
+}

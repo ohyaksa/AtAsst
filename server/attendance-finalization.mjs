@@ -3,6 +3,7 @@
  * inside transaction. No production deployment configuration is supplied.
  */
 import {createHash} from 'node:crypto';
+import {verifyObservationInventory} from './canonical-inventory.mjs';
 import {validateCanonicalClose,buildInitialMode3Items,buildCorrectedMode3Items} from './canonical-close.mjs';
 import {bindingFromSource,validateBinding,normalizeObservation,guestTotals} from '../attendance-mode-store.mjs';
 import {compareSavedModes,resolvePriorityPreview} from '../attendance-comparison.mjs';
@@ -19,7 +20,7 @@ const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!Number.isNaN(
 const kst=now=>new Date(now.getTime()+9*3600000).toISOString().slice(0,10);
 function meta(x,hash){check(x&&x.source_sha256===hash&&int(x.revision)&&x.revision>0&&id(x.operation_id)&&id(x.updated_by),'INVALID_OBSERVATION');}
 // Fixed roster/seat manifests make missing documents part of the transaction read set.
-async function readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now,state='OPEN'}){
+async function readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now,state='OPEN',strictObservationInventory=false}){
  const mp='attendanceMeetings/'+meetingId,rp=mp+'/attendanceRevisions/'+revisionId;
  const [account,m,v,p]=await tx.getMany(['userAccounts/'+uid,mp,rp,'sourceImportState/current']);
  check(account?.role==='MASTER_ADMIN'&&account.account_status==='ACTIVE'&&id(account.person_id),'MASTER_REQUIRED');
@@ -33,6 +34,7 @@ async function readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now,state='
  check(day?.date===m.meeting_date&&day.meeting_type===m.meeting_type&&day.meeting_id===meetingId&&day.revision_id===revisionId&&day.source_sha256===p.sha256,'FINALIZATION_DATE_POINTER_MISMATCH');
  const batch=await tx.get('sourceImportBatches/'+p.sha256);check(batch?.schema==='atasst-private-source-v1'&&batch.sha256===p.sha256&&typeof batch.payload_json==='string'&&sha(batch.payload_json)===p.sha256,'SOURCE_PAYLOAD_INVALID');
  const source=JSON.parse(batch.payload_json),binding=bindingFromSource(source,p.sha256);validateBinding(binding,v);
+ if(strictObservationInventory)await verifyObservationInventory(tx,{meetingId,revisionId,modes,binding});
  const people=[...binding.personIds].sort(),seatIds=[...binding.seatIds].sort(),records={},evidence=[];
  for(const n of [...modes].sort()){
   const root=rp+'/modeObservations/mode'+n;
@@ -73,13 +75,13 @@ async function readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now,state='
  if(priority.preferredMode===1)canonicalBlockers.push('AGGREGATE_ONLY_CANONICAL_CONTRACT_PENDING');
  return {mp,rp,m,v,source,candidate:{...candidate,canonicalBlockers}};
 }
-export function createFinalizationCandidate({repository,verifyToken,clock=()=>new Date(),allowFreeze=false,allowRecovery=false,allowClose=false,readCanonicalInputs=null,allowInitialMaterialization=false,allowCorrectionMaterialization=false}){
+export function createFinalizationCandidate({repository,verifyToken,clock=()=>new Date(),allowFreeze=false,allowRecovery=false,allowClose=false,readCanonicalInputs=null,allowInitialMaterialization=false,allowCorrectionMaterialization=false,strictObservationInventory=false}){
  check(typeof repository?.transaction==='function'&&typeof verifyToken==='function','TRUSTED_ADAPTER_REQUIRED');
  async function actor(token){const x=await verifyToken(token);check(id(x?.uid)&&x.firebase?.sign_in_provider==='google.com','MASTER_REQUIRED');return x.uid;}
  async function execute(request,freeze){const {meetingId,revisionId,expectedVersion}=request;
   check(id(meetingId)&&id(revisionId)&&int(expectedVersion),'INVALID_REQUEST');const uid=await actor(request.token),now=clock();check(now instanceof Date&&!Number.isNaN(now.getTime()),'INVALID_CLOCK');
   return repository.transaction(async tx=>{
-   const plan=await readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now});
+   const plan=await readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now,strictObservationInventory});
    if(!freeze)return plan.candidate;
    check(allowFreeze===true,'FREEZE_NOT_ENABLED');check(id(request.attemptId),'INVALID_ATTEMPT');
    check(request.expectedDigest===plan.candidate.digest,'STALE_FINALIZATION_SNAPSHOT');
@@ -116,7 +118,7 @@ export function createFinalizationCandidate({repository,verifyToken,clock=()=>ne
   check(id(meetingId)&&id(revisionId)&&int(expectedVersion)&&id(attemptId),'INVALID_REQUEST');
   const uid=await actor(request.token),now=clock();check(now instanceof Date&&!Number.isNaN(now.getTime()),'INVALID_CLOCK');
   return repository.transaction(async tx=>{
-   const plan=await readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now,state:'FINALIZING'});
+   const plan=await readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now,state:'FINALIZING',strictObservationInventory});
    const {m,v,mp,rp,source,candidate}=plan;
    check(v.finalization_attempt_id===attemptId&&v.finalization_candidate?.digest===expectedDigest&&candidate.digest===expectedDigest,'STALE_FINALIZATION_ATTEMPT');
    check(candidate.blockers.length===0,'INCOMPLETE_FINALIZATION_INPUT');
