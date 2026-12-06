@@ -57,7 +57,16 @@
        result.replaceChildren();status.textContent=x.account_status===next&&x.version===a.version+1?"서버 변경 확인 완료 · 다시 조회하세요.":"변경 상태 재조회 필요";
       }catch{if(active()&&k===seq){result.replaceChildren();status.textContent="변경 결과 미확인 · 다시 조회하세요. 자동 재시도하지 않습니다.";}}
       finally{if(active()&&k===seq){uid.disabled=false;query.disabled=false;}}
-     });apply.disabled=next==="ACTIVE"&&!a.person_active;result.append(reason,apply);status.textContent="조회 완료";
+     });apply.disabled=next==="ACTIVE"&&!a.person_active;result.append(reason,apply);
+     if(adminManager.permission){
+      const perm=await adminManager.permission({targetUid});if(!active()||k!==seq)return;
+      const label=perm.allow?"임명 편집 권한 회수":"임명 편집 권한 부여";
+      const toggle=button(label,async()=>{if(!active()||k!==seq||!root.confirm(label+"를 적용할까요?"))return;
+       toggle.disabled=true;try{await adminManager.setPermission({targetUid,allow:!perm.allow,expectedVersion:perm.version});
+        if(active()&&k===seq){result.replaceChildren();status.textContent="권한 변경 완료 · 다시 조회하세요.";}}
+       catch{if(active()&&k===seq)status.textContent="권한 변경 결과 재조회 필요";}
+      });result.append(toggle);
+     }status.textContent="조회 완료";
     }catch{if(active()&&k===seq)status.textContent="관리자 조회 실패";}finally{if(active()&&k===seq)query.disabled=false;}
    });
    uid.oninput=()=>{seq++;result.replaceChildren();query.disabled=false;status.textContent="";};box.append(make("h4","기존 ADMIN 관리"),uid,query,result,status);parent.append(box);

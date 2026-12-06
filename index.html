@@ -142,7 +142,7 @@ function renderSettingsCandidate(){
  const locked=trialButton("실제 명단 등록 (잠금)",()=>{});locked.disabled=true;lab.append(locked);const link=demoMenuLink("settings");lab.append(link);panel.append(lab);
 }
 let draftMeeting="",draftRevision="",draftMessage="";
-const settingsMenu=globalThis.AtSettings?.create({make,button:trialButton,authorized:()=>verified,refresh:()=>render(),intake,readState:()=>sourceStateRead(),checkRole:()=>settingsCheck(),...(localRelease?{versionManager:{versions:()=>releaseCall("/source/versions",{}),restore:r=>releaseCall("/source/restore",r)},adminManager:{inspect:r=>releaseCall("/admin/inspect",r),change:r=>releaseCall("/admin/status",r)}}:{})});
+const settingsMenu=globalThis.AtSettings?.create({make,button:trialButton,authorized:()=>verified,refresh:()=>render(),intake,readState:()=>sourceStateRead(),checkRole:()=>settingsCheck(),...(localRelease?{versionManager:{versions:()=>releaseCall("/source/versions",{}),restore:r=>releaseCall("/source/restore",r)},adminManager:{inspect:r=>releaseCall("/admin/inspect",r),change:r=>releaseCall("/admin/status",r),permission:r=>releaseCall("/settings/appointment-permission/inspect",r),setPermission:r=>releaseCall("/settings/appointment-permission",r)}}:{})});
 const viewPositions=new Map(),pendingModes=new Set();let renderedKey=null;
 function markInput(n){pendingModes.add(n);updateSaveStatus();}
 function unsavedInput(){return pendingModes.size>0||!!draftBridge?.dirty();}
@@ -347,9 +347,13 @@ try {
  if(localRelease){
   const {createReleaseMenu}=await import('./attendance-release-menu.mjs');
   releaseCall=async(path,body)=>{const g=sessionGuard();if(!g.same())throw Error('STALE_SESSION');
+   const changesSource=path==='/source/appointment'||path==='/source/restore';
+   if(changesSource&&unsavedInput())throw Error('미저장 참석 입력 확인 필요');
    const token=await auth.currentUser.getIdToken();if(!g.same())throw Error('STALE_SESSION');
    const res=await fetch(path,{method:'POST',redirect:'error',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body)});
-   const value=await res.json();if(!g.same())throw Error('STALE_SESSION');if(!res.ok)throw Error(value.error||'SERVER_ERROR');return value;};
+   const value=await res.json();if(!g.same())throw Error('STALE_SESSION');if(!res.ok)throw Error(value.error||'SERVER_ERROR');
+   if(changesSource){draftBridge?.clear();closedStats?.clear();await ops?.load();}
+   return value;};
   releaseMenu=createReleaseMenu({call:releaseCall,session:()=>sessionGuard().same,dirty:unsavedInput,source:()=>sourceStateRead(),today:()=>ops.todayMeeting(kstDate()),modes:()=>[...selectedModes],read:async(...parts)=>(await checkedServer(dbSdk.doc(db,...parts))).data()});
  }
  const checkedServer=async ref=>{const snap=await dbSdk.getDocFromServer(ref);if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)throw Error("UNVERIFIED_SOURCE");return snap;};

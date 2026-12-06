@@ -26,6 +26,18 @@ try{
  await button('확정 기록 재개방').click();await page.getByText(/재개방 완료/).waitFor();await save();
  await button('공식 참석 확정').click();await page.getByText('공식 확정 완료',{exact:true}).waitFor();
  await button('통계').click();await button('통계 조회').click();await page.getByText(/CLOSED 1건/).waitFor();
- console.log('RELEASE BROWSER lifecycle and statistics PASS');
+ await button('임명관리').click();
+ const date=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+ for(const [label,value] of [['집회일',date],['집회 유형','WEEKEND'],['성원 ID','lab'],['원본 행','1'],['원본 열','1'],['임명 내용','합성 안내 임명'],['변경 사유','격리 검증']])await page.getByLabel(label,{exact:true}).fill(value);
+ await Promise.all([page.waitForResponse(r=>r.url().endsWith('/source/appointment')&&r.status()===200),button('임명 저장').click()]);
+ await button('설정').click();await page.locator('[data-settings-section="versions"]').click();
+ await page.getByText('현재 버전: 2',{exact:true}).waitFor();await page.getByLabel('원본 복원 사유').fill('합성 복원');
+ await button('선택한 버전 복원').click();await page.getByText('현재 버전: 3',{exact:true}).waitFor();
+ await button('‹ 설정 목록').click();await page.locator('[data-settings-section="permissions"]').click();
+ await page.getByLabel('기존 ADMIN UID').fill('lab-admin');await button('관리자 상태 조회').click();
+ await button('임명 편집 권한 부여').click();await page.getByText('권한 변경 완료 · 다시 조회하세요.').waitFor();
+ await button('관리자 상태 조회').click();await button('임명 편집 권한 회수').click();
+ await page.getByText('권한 변경 완료 · 다시 조회하세요.').waitFor();
+ console.log('RELEASE BROWSER lifecycle, statistics, appointment and restore PASS');
  }catch(e){console.error((await page.locator('body').innerText()).slice(-2500));throw e;}
 }finally{await browser?.close();server.kill();}

@@ -33,6 +33,14 @@ export function createSourceManagement({repository,verifyToken,clock=()=>new Dat
    tx.create(path+'/versions/'+data.version,data);return {version:data.version};
   });
  }
+ async function inspectAppointmentPermission({token,targetUid}){
+  check(id(targetUid),'INVALID_PERMISSION');
+  return withActor(token,'manage',async tx=>{
+   const [account,permission]=await tx.getMany(['userAccounts/'+targetUid,'appointmentPermissions/'+targetUid]);
+   check(account?.role==='ADMIN','ADMIN_REQUIRED');
+   return {allow:permission?.allow??false,version:permission?.version??0};
+  });
+ }
  async function versions({token}){
   return withActor(token,'manage',async tx=>{
    const pointer=await tx.get(state),rows=await tx.list('sourceImportBatches',500);
@@ -89,5 +97,5 @@ export function createSourceManagement({repository,verifyToken,clock=()=>new Dat
    return {revision,sha256:nextSha,replayed:false};
   });
  }
- return {versions,setAppointmentPermission,saveAppointment:r=>modify(r,false),restore:r=>modify(r,true)};
+ return {versions,inspectAppointmentPermission,setAppointmentPermission,saveAppointment:r=>modify(r,false),restore:r=>modify(r,true)};
 }
