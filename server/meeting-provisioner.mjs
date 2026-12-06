@@ -32,7 +32,7 @@ export function createMeetingProvisioner({repository,verifyToken,clock=()=>new D
    const source=JSON.parse(batch.payload_json);check(source.schema==='atasst-private-source-v1'&&Array.isArray(source.meeting_dates),'INVALID_SOURCE_SCHEMA');
    const day=source.meeting_dates.filter(x=>x.date===meetingDate);
    check(day.length===1&&day[0].meeting_type===meetingType,'SCHEDULE_MISSING_OR_AMBIGUOUS');
-   const binding=bindingFromSource(source,expectedSourceSha);
+   const binding=bindingFromSource(source,expectedSourceSha,modes);
    const meeting={meeting_id:mid,meeting_date:meetingDate,meeting_type:meetingType,active_revision_id:rid,pending_revision_id:null,latest_finalized_revision_id:null};
    const revision={meeting_id:mid,revision_id:rid,revision_no:1,state:'OPEN',version:0,source_sha256:expectedSourceSha,roster_ids:[...binding.personIds],seat_ids:[...binding.seatIds],selected_modes:modes,item_document_count:0};
    const dayPointer={date:meetingDate,meeting_type:meetingType,source_sha256:expectedSourceSha,meeting_id:mid,revision_id:rid};

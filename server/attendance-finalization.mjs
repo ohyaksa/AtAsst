@@ -35,7 +35,7 @@ export async function readPlan(tx,{meetingId,revisionId,expectedVersion,uid,auth
  const day=await tx.get('attendanceMeetingDays/'+m.meeting_date);
  check(day?.date===m.meeting_date&&day.meeting_type===m.meeting_type&&day.meeting_id===meetingId&&day.revision_id===revisionId&&day.source_sha256===p.sha256,'FINALIZATION_DATE_POINTER_MISMATCH');
  const batch=await tx.get('sourceImportBatches/'+p.sha256);check(batch?.schema==='atasst-private-source-v1'&&batch.sha256===p.sha256&&typeof batch.payload_json==='string'&&sha(batch.payload_json)===p.sha256,'SOURCE_PAYLOAD_INVALID');
- const source=JSON.parse(batch.payload_json),binding=bindingFromSource(source,p.sha256);validateBinding(binding,v);
+ const source=JSON.parse(batch.payload_json),binding=bindingFromSource(source,p.sha256,modes);validateBinding(binding,v);
  if(strictObservationInventory)await verifyObservationInventory(tx,{meetingId,revisionId,modes,binding});
  const people=[...binding.personIds].sort(),seatIds=[...binding.seatIds].sort(),records={},evidence=[];
  for(const n of [...modes].sort()){

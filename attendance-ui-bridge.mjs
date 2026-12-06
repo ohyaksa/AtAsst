@@ -39,7 +39,7 @@ export function createDraftUIBridge({store,source,capture,restore,operationId=()
  async function openInternal(meetingId,revisionId,n,prepared=null){
   if(busy)throw Error('UI_BUSY');if(dirty())throw Error('UNSAVED_INPUT');
   clear();const e=epoch;busy=true;
-  try{const {source:raw,sourceSha}=source(),binding=bindingFromSource(raw,sourceSha);
+  try{const {source:raw,sourceSha}=source(),binding=bindingFromSource(raw,sourceSha,[n]);
    if(prepared&&(!eq(prepared.binding,binding)||prepared.meetingId!==meetingId||prepared.revisionId!==revisionId))throw Error('SOURCE_BINDING_MISMATCH');
    const c=prepared??await store.connect(meetingId,revisionId,binding);guard(e);const b=await store.load(c,n);guard(e);restore(n,b);session=c;baseline=b;return current();
   }finally{if(e===epoch){busy=false;if(session)start(session,n,e);emit();}}
@@ -48,7 +48,7 @@ export function createDraftUIBridge({store,source,capture,restore,operationId=()
  async function openToday(date,type,n){
   if(busy||dirty())throw Error('UNSAVED_INPUT_OR_BUSY');
   const e=epoch;busy=true;let selected,prepared=null;
-  try{const {source:raw,sourceSha}=source(),binding=bindingFromSource(raw,sourceSha);if(typeof store.connectToday==='function'){prepared=await store.connectToday(date,type,binding);selected=prepared;}else selected=await store.resolveToday(date,type,binding);guard(e);}
+  try{const {source:raw,sourceSha}=source(),binding=bindingFromSource(raw,sourceSha,[n]);if(typeof store.connectToday==='function'){prepared=await store.connectToday(date,type,binding);selected=prepared;}else selected=await store.resolveToday(date,type,binding);guard(e);}
   finally{if(e===epoch)busy=false;}
   guard(e);return openInternal(selected.meetingId,selected.revisionId,n,prepared);
  }

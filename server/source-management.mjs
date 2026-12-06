@@ -36,7 +36,11 @@ export function createSourceManagement({repository,verifyToken,clock=()=>new Dat
  async function versions({token}){
   return withActor(token,'manage',async tx=>{
    const pointer=await tx.get(state),rows=await tx.list('sourceImportBatches',500);
-   return rows.map(r=>{check(hash(r.id)&&r.data.sha256===r.id,'INVALID_BATCH_KEY');return {sha256:r.id,current:r.id===pointer?.sha256,created_at:r.data.created_at??null};});
+   return rows.map(r=>{
+    check(hash(r.id)&&r.data.sha256===r.id,'INVALID_BATCH_KEY');
+    const stamp=r.data.created_at,ms=stamp?.toMillis?.()??stamp?.getTime?.();
+    return {sha256:r.id,current:r.id===pointer?.sha256,created_ms:Number.isFinite(ms)?ms:null};
+   }).sort((a,b)=>(b.created_ms??0)-(a.created_ms??0)||a.sha256.localeCompare(b.sha256));
   });
  }
  async function modify(req,restore){

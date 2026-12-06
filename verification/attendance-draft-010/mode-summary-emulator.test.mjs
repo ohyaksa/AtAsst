@@ -78,7 +78,16 @@ for(const [i,selected] of modes.entries())test('v2 close, reopen, correct and re
  for(let k=0;k<items.length;k++)await api.reopen.copy({token,jobId,expectedIndex:k});
  await api.reopen.activate({token,jobId});
  for(const n of selected){const ref=db.doc(tp+'/modeObservations/mode'+n);await ref.update(n===1?{counts:[0,2,0,2,0,2],revision:2,operation_id:'edit'}:{counts:[2,2],guest_counts:[2,2,...Array(10).fill(0)],revision:2,operation_id:'edit'});}
- await api.finalization.complete(await close({...request,revisionId:targetRevisionId,expectedVersion:1},'corrected'));
+ const corrected=await close({...request,revisionId:targetRevisionId,expectedVersion:1},'corrected');
+ if(i===2){
+  const history=db.doc('personGroupMemberships/a');
+  await db.doc('groups/another').create({group_id:'another'});
+  await history.update({group_id:'another'});await assert.rejects(api.finalization.complete(corrected),/HISTORICAL_MEMBERSHIP_CHANGED/);
+  await history.update({group_id:'g',valid_to:'2026-11-04'});
+  const next=db.doc('personGroupMemberships/a-next');await next.create({membership_id:'a-next',person_id:'a',group_id:'another',valid_from:'2026-11-04',valid_to:null});
+  // A transfer on the next KST day cannot change this meeting's immutable membership.
+  await api.finalization.complete(corrected);await next.delete();await history.update({valid_to:null});
+ }else await api.finalization.complete(corrected);
  const fresh=(await db.doc(tp).get()).data();
  assert.equal(period(await mt(),fresh,'all').total,6);assert.equal(period(await mt(),fresh,'regular').total,named?2:null);
  assert.deepEqual((await db.doc(rp).get()).data(),old);
@@ -128,6 +137,9 @@ test('role-scoped appointments, policy revision, immutable backup restore and ac
  assert((await db.doc('sourceImportBatches/'+saved.sha256).get()).exists);
  await service.setAppointmentPermission({token,targetUid:'mgr',allow:false,expectedVersion:1});
  await assert.rejects(service.saveAppointment({...req,expectedRevision:4,operationId:'again'}),/APPOINTMENT_PERMISSION_REQUIRED/);
+ for(const [i,from,to] of [[0,'ACTIVE','SUSPENDED'],[1,'SUSPENDED','ACTIVE']])await runtime.admin.change({
+  token,targetUid:'mgr',expectedVersion:i,expectedStatus:from,nextStatus:to,operationId:'status-'+i,reason:'synthetic test'});
+ await assert.rejects(service.saveAppointment(req),/FRESH_AUTH_REQUIRED/);
 });
 
 test('recovery activation requires fresh password evidence and independent token revocation',async()=>{
@@ -165,4 +177,28 @@ test('local HTTP candidate reads a verified CLOSED attempt, rejects stale sessio
 });
 test('invalid seat path is rejected at source binding before constructing a database reference',()=>{
  assert.throws(()=>bindingFromSource({...raw,seats:[{seat_id:'a/b',kind:'left'}]},sha),/SOURCE_ID_INVALID/);
+});
+
+test('mode 1 requires an explicit zero and can close and reopen with an empty roster and no seats',async()=>{
+ const day='2026-11-16',meetingId='meeting-'+day,token='master',mp='attendanceMeetings/'+meetingId;
+ const rawZero={schema:raw.schema,people:[],seats:[],meeting_dates:[{date:day,meeting_type:'A'}]};
+ const payload_json=JSON.stringify(rawZero),sha256=createHash('sha256').update(payload_json).digest('hex');
+ await db.doc('sourceImportBatches/'+sha256).create({schema:raw.schema,sha256,payload_json});
+ const ptr=db.doc('sourceImportState/current'),revision=(await ptr.get()).data().revision+1;
+ await ptr.update({sha256,revision});now=new Date(day+'T01:00:00Z');
+ const auth={app,verifyIdToken:async uid=>({uid,auth_time:110,firebase:{sign_in_provider:'google.com'}})};
+ const local=createCandidateRuntime({db,auth,projectId,expectedProjectId:projectId,mode:'DEMO_ONLY',modeSummaryV2:true,clock:()=>now});
+ const common={token,meetingDate:day,meetingType:'A',expectedSourceSha:sha256,expectedSourceRevision:revision};
+ await assert.rejects(local.provisioner.create({...common,selectedModes:[2]}),/SOURCE_BINDING_INVALID/);
+ await local.provisioner.create({...common,selectedModes:[1]});
+ const req={token,meetingId,revisionId:'rev-1',expectedVersion:0},rp=mp+'/attendanceRevisions/rev-1';
+ const missing=await local.finalization.preview(req);assert(missing.blockers.includes('MODE1_NOT_SAVED'));
+ await assert.rejects(local.finalization.freeze({...req,attemptId:'zero',expectedDigest:missing.digest}),/INCOMPLETE_FINALIZATION_INPUT/);
+ await db.doc(rp+'/modeObservations/mode1').create({...meta,source_sha256:sha256,counts:Array(6).fill(0)});
+ const zero=await local.finalization.preview(req),args={...req,attemptId:'zero',expectedDigest:zero.digest};
+ await local.finalization.freeze(args);await local.finalization.complete({...args,expectedVersion:1});
+ const s=(await db.doc(rp).get()).data().finalized_summary;
+ assert.deepEqual([s.all.in_person_count,s.all.zoom_count,s.regular,s.guest],[0,0,null,null]);
+ const jobId='empty-reopen';await local.reopen.start({token,meetingId,sourceRevisionId:'rev-1',targetRevisionId:'rev-2',jobId,expectedVersion:2,reason:'confirm zero'});
+ await local.reopen.activate({token,jobId});assert.equal((await db.collection(rp+'/items').get()).size,0);
 });

@@ -1,3 +1,4 @@
+import {serveCandidate} from './local-server.mjs';
 /* Real Admin SDK + Auth Emulator; synthetic IdP tokens only, no live Google OAuth. */
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
@@ -111,4 +112,15 @@ test('live Auth Emulator password change, session revocation and fresh re-login 
  assert.equal((await isolated.recoveryReview.complete({...req,passwordLoginToken:fresh.idToken})).state,'COMPLETED');
  assert.equal((await db.doc('userAccounts/'+user.uid).get()).data().account_status,'ACTIVE');
  assert.equal((await db.doc('adminPersonReservations/'+personId).get()).data().state,'COMPLETED');
+});
+
+test('loopback server uses a real Emulator token for a scoped request and rejects anonymous or unlinked users',async()=>{
+ const server=await serveCandidate({db,auth,projectId:project,expectedProjectId:project,mode:'DEMO_ONLY',managementCandidate:true});
+ try{
+  const url='http://127.0.0.1:'+server.address().port+'/source/versions';
+  const read=token=>fetch(url,{method:'POST',headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},body:'{}'});
+  assert.equal((await read(null)).status,401);assert.equal((await read(outsider.idToken)).status,403);
+  const response=await read(master.idToken);assert.equal(response.status,200);
+  assert((await response.json()).some(row=>row.current&&row.sha256===hash));
+ }finally{await new Promise(resolve=>server.close(resolve));}
 });

@@ -10,8 +10,9 @@ const modes=[1,2,3];
 // Fixed order: six existing guest categories, each [in-person, zoom].
 export function guestTotals(details){check(arr(details,12),'INVALID_GUEST_DETAILS');const totals=[0,0];details.forEach((v,i)=>totals[i%2]+=v);check(arr(totals,2),'INVALID_GUEST_TOTAL');return totals;}
 function aggregateShape(n,counts,details){check(arr(counts,n===1?6:2),'INVALID_COUNTS');if(details!=null){check(n!==1&&JSON.stringify(guestTotals(details))===JSON.stringify(counts),'GUEST_TOTAL_MISMATCH');}else check(n!==3,'MODE3_GUEST_DETAILS_REQUIRED');}
-export function bindingFromSource(source,sourceSha){
- check(source&&sha(sourceSha)&&Array.isArray(source.people)&&source.people.length>0&&source.people.length<=150&&Array.isArray(source.seats),'SOURCE_BINDING_INVALID');
+export function bindingFromSource(source,sourceSha,selectedModes=[]){
+ const aggregateOnly=selectedModes.length===1&&selectedModes[0]===1;
+ check(source&&sha(sourceSha)&&Array.isArray(source.people)&&(aggregateOnly||source.people.length>0)&&source.people.length<=150&&Array.isArray(source.seats),'SOURCE_BINDING_INVALID');
  const personIds=source.people.map(p=>p.person_id),seatIds=source.seats.map(s=>s.seat_id);
  check(personIds.every(id)&&seatIds.every(s=>id(s)&&!status.includes(s))&&new Set(personIds).size===personIds.length&&new Set(seatIds).size===seatIds.length&&seatIds.length<=300,'SOURCE_ID_INVALID');
  return Object.freeze({sourceSha,personIds:Object.freeze(personIds),seatIds:Object.freeze(seatIds)});

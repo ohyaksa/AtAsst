@@ -68,7 +68,7 @@ export function createReopenExecutor({repository,verifyToken,readClosedItems,clo
    const frozen=s.finalization_candidate,snap=frozen?.snapshot;check(frozen?.digest===s.finalization_digest&&snap&&digest(snap)===frozen.digest&&snap.meeting_id===j.meeting_id&&snap.revision_id===j.source_revision_id&&snap.meeting_date===m.meeting_date&&snap.meeting_type===m.meeting_type,'FROZEN_EVIDENCE_REQUIRED');
    check(p?.sha256===s.source_sha256&&snap.source_sha256===p.sha256,'SOURCE_POINTER_CHANGED');
    const batch=await tx.get('sourceImportBatches/'+p.sha256);check(batch?.schema==='atasst-private-source-v1'&&batch.sha256===p.sha256&&typeof batch.payload_json==='string'&&createHash('sha256').update(batch.payload_json).digest('hex')===p.sha256,'SOURCE_PAYLOAD_INVALID');
-   const binding=bindingFromSource(JSON.parse(batch.payload_json),p.sha256);validateBinding(binding,s);
+   const binding=bindingFromSource(JSON.parse(batch.payload_json),p.sha256,s.selected_modes);validateBinding(binding,s);
    const modes=s.selected_modes;check(Array.isArray(modes)&&modes.length>0&&modes.length<=3&&new Set(modes).size===modes.length&&modes.every(x=>[1,2,3].includes(x))&&JSON.stringify([...modes].sort())===JSON.stringify(snap.selected_modes)&&Array.isArray(snap.evidence)&&snap.evidence.length===modes.length,'MODE_MANIFEST_MISMATCH');
    check(typeof m.meeting_date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(m.meeting_date),'INVALID_MEETING_DATE');
    const dp='attendanceMeetingDays/'+m.meeting_date,day=await tx.get(dp);check(day?.date===m.meeting_date&&day.meeting_id===j.meeting_id&&day.revision_id===j.source_revision_id&&day.meeting_type===m.meeting_type&&day.source_sha256===p.sha256,'REOPEN_DATE_POINTER_MISMATCH');

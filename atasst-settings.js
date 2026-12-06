@@ -25,7 +25,8 @@
    if(!candidates.length){parent.append(make("p","복원할 이전 버전이 없습니다."));return;}
    const select=make("select"),reason=make("input"),status=make("p","","hint");
    select.setAttribute("aria-label","복원할 원본 버전");reason.setAttribute("aria-label","원본 복원 사유");reason.maxLength=300;
-   for(const row of candidates){const option=make("option",row.sha256);option.value=row.sha256;select.append(option);}
+   for(const row of candidates){const stamp=row.created_ms==null?"":new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",dateStyle:"short",timeStyle:"short"}).format(row.created_ms)+" · ";
+    const option=make("option",stamp+row.sha256.slice(0,12));option.value=row.sha256;option.title=row.sha256;select.append(option);}
    const apply=button("선택한 버전 복원",async()=>{
     const e=epoch,why=reason.value.trim(),sha256=select.value;
     if(!why){status.textContent="복원 사유를 입력하세요.";return;}
@@ -38,7 +39,7 @@
     }catch{if(e===epoch&&authorized())status.textContent="복원 결과 미확인 · 현재 서버 버전을 다시 확인하세요.";}
     finally{if(e===epoch)busy=false;}
    });
-   parent.append(select,reason,apply,status);
+   const form=make("div",undefined,"at-version-restore");reason.placeholder="복원 사유";form.append(select,reason,apply,status);parent.append(form);
   }
   function renderAdmin(parent){
    if(!adminManager){parent.append(make("p","ADMIN 관리 서버 연결 전 · 계정 변경 비활성화","hint"));return;}

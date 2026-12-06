@@ -4,7 +4,7 @@ import {requireCurrentSession} from './account-session.mjs';
 const check=(ok,code)=>{if(!ok)throw Error(code);};
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
 const states=['ACTIVE','SUSPENDED'];
-export function createAdminStatusCandidate({repository,verifyToken,clock=()=>new Date(),enabled=false}){
+export function createAdminStatusCandidate({repository,verifyToken,clock=()=>new Date(),enabled=false,enforceSessionCutoff=false}){
  check(typeof repository?.transaction==='function'&&typeof verifyToken==='function','TRUSTED_ADAPTER_REQUIRED');
  async function actor(token){const u=await verifyToken(token);check(id(u?.uid)&&u.firebase?.sign_in_provider==='google.com','MASTER_REQUIRED');return u;}
  async function master(tx,uid,authTime){const a=await tx.get('userAccounts/'+uid);check(a?.role==='MASTER_ADMIN'&&a.account_status==='ACTIVE'&&id(a.person_id),'MASTER_REQUIRED');requireCurrentSession(a,authTime);const p=await tx.get('people/'+a.person_id);check(p?.is_active===true&&p.user_account_uid===uid,'MASTER_LINK_INVALID');}
@@ -18,7 +18,9 @@ export function createAdminStatusCandidate({repository,verifyToken,clock=()=>new
    check(a.account_status===expectedStatus&&(a.admin_status_version??0)===expectedVersion,'STALE_ADMIN_STATUS');
    check(nextStatus!=='ACTIVE'||p.is_active===true,'ADMIN_PERSON_INACTIVE');
    if(nextStatus==='ACTIVE'){const [enrollment,reset]=await Promise.all([tx.get('adminPersonReservations/'+a.person_id),tx.get('adminResetReservations/'+targetUid)]);check((!enrollment||enrollment.state==='COMPLETED')&&!reset&&!a.must_change_password,'ADMIN_AUTH_REVIEW_PENDING');}
-   const at=clock().toISOString();tx.update('userAccounts/'+targetUid,{account_status:nextStatus,admin_status_version:expectedVersion+1});tx.create(auditPath,{...intent,operation_id:operationId,at,to_version:expectedVersion+1});return {account_status:nextStatus,version:expectedVersion+1,replayed:false};
+   const now=clock(),at=now.toISOString();
+   const cutoff=enforceSessionCutoff?{auth_not_before:Math.max(a.auth_not_before??0,Math.floor(now.getTime()/1000)+1)}:{};
+   tx.update('userAccounts/'+targetUid,{account_status:nextStatus,admin_status_version:expectedVersion+1,...cutoff});tx.create(auditPath,{...intent,operation_id:operationId,at,to_version:expectedVersion+1});return {account_status:nextStatus,version:expectedVersion+1,replayed:false};
   });
  }
  return {inspect,change};
