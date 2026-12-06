@@ -31,3 +31,21 @@ test('mode3 combined guest and seat edits plan valid aggregate plus releases bef
  const next={mode:3,counts:[1,0],guestCounts:[1,0,...Array(10).fill(0)],values:new Map([['p1','ZOOM'],['p2','s1']])};
  const changes=planChanges(old,next,b);assert.equal(changes.length,3);assert.equal(changes[0].personId,undefined);assert.equal(changes[1].personId,'p1');assert.equal(changes[2].personId,'p2');
 });
+
+test('mode3 releases occupied destinations in dependency order and detects cycles before writes', async()=>{
+ const {planChanges,bindingFromSource}=await import('../../attendance-mode-store.mjs');
+ const binding=bindingFromSource({people:['a','b','c'].map(person_id=>({person_id})),seats:['s1','s2','s3','s4'].map(seat_id=>({seat_id}))},'a'.repeat(64));
+ const before={mode:3,values:new Map([['a','s1'],['b','s2'],['c','s3']]),revisions:new Map([['a',1],['b',2],['c',3]])};
+ const after=values=>({mode:3,values:new Map(values)});
+ const moves=planChanges(before,after([['a','s2'],['b','s3'],['c','s4']]),binding);
+ assert.deepEqual(moves.map(m=>[m.personId,m.expectedRevision]),[['c',3],['b',2],['a',1]]);
+ assert.throws(()=>planChanges(before,after([['a','s2'],['b','s1'],['c','ZOOM']]),binding),/SEAT_MOVE_CYCLE/);
+});
+
+test('all seven mode selections use one attendance total and preserve individual observations',()=>{
+ const records={1:one,2:two,3:{...three,counts:[0,0],guestCounts:Array(12).fill(0),countRevision:1}};
+ for(const modes of [[1],[2],[3],[1,2],[1,3],[2,3],[1,2,3]]){
+  assert.equal(compareSavedModes(modes,records,source).state,modes.length===1?'SINGLE':'MATCH');
+  assert.deepEqual(resolvePriorityPreview(modes,records,source).totals,{inPerson:1,zoom:1,total:2});
+ }
+});

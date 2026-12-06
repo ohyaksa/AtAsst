@@ -50,8 +50,8 @@
  }
  function modePriority(modes){return [3,2,1].find(n=>modes.includes(n))??null;}
  function create({make,button,refresh,authorized,read,vibrate,onInput=()=>{},linked=()=>false,allowLinkedEdit=()=>true}){
-  let source=null,sourceSha=null,epoch=0,state="idle",mode2=new Map(),mode3=new Map(),temp=[0,0],guest2=null,guest3=null,guestEdits=new Map(),picker=null,query="",vehicleQuery="",vehicleSearched=false,mode2Query="",mode2Pending=false,mode2Done=false,undo3=null,view3=null,view3Snapshot=null,live3=null,live2=null;
-  const clear=()=>{epoch++;source=null;sourceSha=null;state="idle";mode2.clear();mode3.clear();temp=[0,0];guest2=null;guest3=null;guestEdits.clear();picker=null;query="";vehicleQuery="";vehicleSearched=false;mode2Query="";mode2Pending=false;mode2Done=false;undo3=null;view3=null;view3Snapshot=null;live3=null;live2=null;};
+  let source=null,sourceSha=null,epoch=0,state="idle",mode2=new Map(),mode3=new Map(),temp=[0,0],guest2=null,guest3=null,guestEdits=new Map(),picker=null,query="",vehicleQuery="",vehicleSearched=false,mode2Query="",mode2Pending=false,mode2Done=null,undo3=null,view3=null,view3Snapshot=null,live3=null,live2=null;
+  const clear=()=>{epoch++;source=null;sourceSha=null;state="idle";mode2.clear();mode3.clear();temp=[0,0];guest2=null;guest3=null;guestEdits.clear();picker=null;query="";vehicleQuery="";vehicleSearched=false;mode2Query="";mode2Pending=false;mode2Done=null;undo3=null;view3=null;view3Snapshot=null;live3=null;live2=null;};
   const msg=(s)=>make("p",s,"hint");
   const allowed=()=>authorized()&&!!source;
   const update=()=>{if(authorized())refresh();};
@@ -105,12 +105,14 @@
     if(!allowed()||mode2Done)return;
     const missing=mode2Unselected(source.people,shown());
     if(missing.length){warn();if(!root.confirm("아직 대면·줌 버튼을 선택하지 않고 미참석도 선택하지 않은 성원이 "+missing.length+"명입니다.\n이 성원들을 모두 미참석으로 처리하고 카운팅을 완료하시겠습니까?"))return;}
-    for(const id of missing)mode2.set(id,"ABSENT");mode2Done=true;
+    for(const id of missing)mode2.set(id,"ABSENT");mode2Done=new Map(shown());
     mode2Query="";search.value="";mode2Pending=false;pending.setAttribute("aria-pressed","false");names();totals();pulse("success");onInput();
    });
-   function totals(){const a=[...shown().values()];const f=a.filter(x=>x==="IN_PERSON").length,z=a.filter(x=>x==="ZOOM").length;const missing=mode2Unselected(source.people,shown()).length;
+   function totals(){const visible=shown();
+    if(mode2Done&&(visible.size!==mode2Done.size||[...mode2Done].some(([id,status])=>visible.get(id)!==status)))mode2Done=null;
+    const a=[...visible.values()];const f=a.filter(x=>x==="IN_PERSON").length,z=a.filter(x=>x==="ZOOM").length;const missing=mode2Unselected(source.people,shown()).length;
     total.replaceChildren();summary(total,[f+temp[0],z+temp[1]]);total.append(msg("정규 대면 "+f+"명 · 줌 "+z+"명 · 미참석 "+a.filter(x=>x==="ABSENT").length+"명 · 미선택 "+missing+"명"));
-    finish.textContent=mode2Done?"카운팅 완료":"카운팅 완료하기";finish.disabled=mode2Done;finishStatus.textContent=mode2Done?"화면 집계 완료 · 수정 시 완료 상태 해제 · 서버 저장 아님":"미선택 "+missing+"명 · 완료 시 미참석 확인";
+    finish.textContent=mode2Done?"카운팅 완료":"카운팅 완료하기";finish.disabled=!!mode2Done;finishStatus.textContent=mode2Done?"화면 집계 완료 · 수정 시 완료 상태 해제 · 서버 저장 아님":"미선택 "+missing+"명 · 완료 시 미참석 확인";
    }
    function attendanceIcon(status){
     const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");svg.setAttribute("fill","none");svg.setAttribute("stroke","currentColor");svg.setAttribute("stroke-width","2");svg.setAttribute("stroke-linecap","round");svg.setAttribute("stroke-linejoin","round");svg.classList.add("real-attendance-icon");
@@ -127,7 +129,7 @@
     for(const [s,l] of [["IN_PERSON","대면"],["ZOOM","줌"]]){const cell=make("span",undefined,"real-mode2-key-icon");cell.dataset.status=s;cell.append(attendanceIcon(s),make("span",l));controls.append(cell);}
     legend.append(controls);return legend;
    }
-   function changed(p,row,name,inputs){mode2Done=false;syncRow(p,row,name,inputs);totals();if(mode2Pending&&shown().has(p.person_id))names();onInput();}
+   function changed(p,row,name,inputs){mode2Done=null;syncRow(p,row,name,inputs);totals();if(mode2Pending&&shown().has(p.person_id))names();onInput();}
    function names(){
     list.replaceChildren();jump.replaceChildren();const groups=new Map();
     for(const p of source.people){if(!p.display_name.includes(mode2Query)||(mode2Pending&&shown().has(p.person_id)))continue;if(!groups.has(p.group_id))groups.set(p.group_id,[]);groups.get(p.group_id).push(p);}
@@ -158,9 +160,9 @@
    }
    search.oninput=()=>{mode2Query=search.value.trim();names();};
    pending.onclick=()=>{mode2Pending=!mode2Pending;pending.setAttribute("aria-pressed",String(mode2Pending));names();};
-   parent.append(make("h3","임시참석자"));const legacy=make("div");counters(legacy,temp,["임시 대면","임시 줌"],()=>{mode2Done=false;totals();onInput();});parent.append(legacy);
+   parent.append(make("h3","임시참석자"));const legacy=make("div");counters(legacy,temp,["임시 대면","임시 줌"],()=>{mode2Done=null;totals();onInput();});parent.append(legacy);
    function syncLegacy(){legacy.hidden=guest2!==null;for(const [i,input] of [...legacy.querySelectorAll(".at-count-value")].entries())input.value=temp[i];}
-   const editor=guestEditor(2,()=>{mode2Done=false;syncLegacy();totals();});parent.append(editor.wrapper);syncLegacy();
+   const editor=guestEditor(2,()=>{mode2Done=null;syncLegacy();totals();});parent.append(editor.wrapper);syncLegacy();
    finishBar.append(finishStatus,finish);parent.append(finishBar);totals();names();live2=()=>{if(!list.isConnected)return false;const y=root.scrollY;names();totals();syncLegacy();editor.sync();root.scrollTo(0,y);return true;};
   }
   const zoneLabels={stage:"연단",podium:"연탁",auxpodium:"보조 연탁",left:"왼쪽 청중석",center:"가운데 청중석",right:"오른쪽 청중석",sound:"음향",mic:"마이크",attendant:"안내",eldersOther:"나머지 공간"};
@@ -292,7 +294,7 @@
   }
   function draftSource(){if(!allowed())throw Error("SOURCE_UNAVAILABLE");return {source,sourceSha};}
   function captureDraft(n){if(!allowed())throw Error("SOURCE_UNAVAILABLE");if(guestEdits.has(n))throw Error("GUEST_DETAILS_NOT_APPLIED");if(n===2)return {mode:2,values:new Map(mode2),counts:[...temp],...(guest2?{guestCounts:[...guest2]}:{})};if(n===3)return {mode:3,values:new Map(mode3),...(guest3?{guestCounts:[...guest3],counts:guestSum(guest3)}:{})};throw Error("INVALID_MODE");}
-  function restoreDraft(n,data){if(!allowed()||data.mode!==n)throw Error("SOURCE_UNAVAILABLE");if(n===2){mode2=new Map(data.values);temp.splice(0,2,...data.counts);guest2=data.guestCounts?[...data.guestCounts]:null;guestEdits.delete(2);mode2Done=false;const a=live2?.()??false;return linked()?(live3?.()??a):a;}if(n===3){mode3=new Map(data.values);guest3=data.guestCounts?[...data.guestCounts]:null;guestEdits.delete(3);undo3=null;const a=live3?.()??false;return linked()?(live2?.()??a):a;}throw Error("INVALID_MODE");}
+  function restoreDraft(n,data){if(!allowed()||data.mode!==n)throw Error("SOURCE_UNAVAILABLE");if(n===2){mode2=new Map(data.values);temp.splice(0,2,...data.counts);guest2=data.guestCounts?[...data.guestCounts]:null;guestEdits.delete(2);mode2Done=null;const a=live2?.()??false;return linked()?(live3?.()??a):a;}if(n===3){mode3=new Map(data.values);guest3=data.guestCounts?[...data.guestCounts]:null;guestEdits.delete(3);undo3=null;const a=live3?.()??false;return linked()?(live2?.()??a):a;}throw Error("INVALID_MODE");}
   function refreshProjection(){live2?.();live3?.();}
   function rememberView(){const v=view3Snapshot?.();if(v)view3=v;view3Snapshot=null;live2=null;live3=null;}
   function hasInput(){return mode2.size>0||mode3.size>0||temp.some(Boolean)||guest2!==null||guest3!==null||guestEdits.size>0;}
