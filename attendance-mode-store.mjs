@@ -148,9 +148,9 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
  // Watch only the selected mode and its two control documents. Never expose cached/pending data.
  function watch(c,n,{onChange,onOffline,onError}){
   check(modes.includes(n)&&typeof onSnapshot==='function','WATCH_UNAVAILABLE');guard(c.uid);
-  let active=true;const stops=[],ready=new Set(),targets=[meeting(c),root(c),sourcePointer(),modeRef(c,n)];
+  let active=true;const stops=[],ready=new Set(),fingerprints=new Map(),targets=[meeting(c),root(c),sourcePointer(),modeRef(c,n)];
   if(n!==1)targets.push(collection(db,...modePath(c,n),'items'));
-  function close(){if(!active)return;active=false;for(const stop of stops)stop();}
+  function close(){if(!active)return;active=false;ready.clear();fingerprints.clear();for(const stop of stops)stop();}
   function fail(err){if(!active)return;close();onError?.(err);}
   try{targets.forEach((target,i)=>{
    const stop=onSnapshot(target,{includeMetadataChanges:true},snap=>{
@@ -160,7 +160,13 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
      if(i===0){const m=read(snap);check(m&&m.meeting_id===c.meetingId&&m.active_revision_id===c.revisionId&&!m.pending_revision_id,'STALE_ACTIVE_REVISION');}
      if(i===1){const v=read(snap);check(v&&v.meeting_id===c.meetingId&&v.state==='OPEN','REVISION_NOT_OPEN');validateBinding(c.binding,v);}
      if(i===2)check(read(snap)?.sha256===c.binding.sourceSha,'SOURCE_POINTER_CHANGED');
-     ready.add(i);if(ready.size===targets.length)onChange?.();
+     // Metadata-only notifications with the same verified content do not cause a full re-query.
+     // An offline/pending interval invalidates readiness; the first fully verified recovery
+     // must trigger a read even if the documents are unchanged.
+     const fp=JSON.stringify(i===4?snap.docs.map(d=>[d.id,d.data()]):read(snap));
+     const changed=!ready.has(i)||fingerprints.get(i)!==fp;
+     fingerprints.set(i,fp);ready.add(i);
+     if(changed&&ready.size===targets.length)onChange?.();
     }catch(err){fail(err);}
    },fail);stops.push(stop);if(!active)stop();
   });}catch(err){fail(err);}
