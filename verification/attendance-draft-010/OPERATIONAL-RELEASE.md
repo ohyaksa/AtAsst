@@ -37,3 +37,7 @@ Initial meeting provisioner candidate (DEMO_ONLY runtime): requires active linke
 
 ## 1207-038 read-only live preflight
 New dependency-free server/firebase_readonly_preflight.py uses authorized operator gcloud OAuth only, hardcoded production project/default DB, no secret files, GET plus read-only listCollectionIds POST. Compares live published baseline, checks current source hash/schema/IDs/date, collection inventory and account reverse links; output only aggregate counts and safe status codes, no names, IDs, payload or token. Rechecks controls; not a transactional snapshot. No data writes or Rules release. Cloud Shell / IAM access required; do not grant new permissions or enable billing without approval. Test with mocked transport only, never CI production access. Separate PC manual trusted operations remain candidate and not connected.
+
+
+## 1207-040 offline end-to-end regression
+PC unavailable; live preflight remains deferred. Isolated synthetic lifecycle Emulator test covers original four collections, initial provision, all three independent mode saves, explicit six-category zero, first freeze/close, prior CLOSED statistics, reopen cursor + observation/seat lock activation, correction, stale canonical data rejection and second close, latest-only statistics and original data preservation. Canonical rows/membership and inventory verification are synthetic fixtures; NOT a production mapping or deployed runtime. No production data writes. Test uses modular SDK facade with absent-read guard for create.
