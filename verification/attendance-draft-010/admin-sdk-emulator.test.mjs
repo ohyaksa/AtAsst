@@ -1,0 +1,23 @@
+import {test,before,after} from 'node:test';import assert from 'node:assert/strict';
+import {initializeApp,deleteApp} from 'firebase-admin/app';import {getFirestore} from 'firebase-admin/firestore';
+import {createFirestoreFinalizationRepository} from '../../server/firestore-finalization-repository.mjs';import {readCanonicalInventory,verifyRestrictedReopenInventory} from '../../server/canonical-inventory.mjs';
+const project='demo-atasst-draft-010',base='attendanceMeetings/sdk-test/attendanceRevisions/',old=base+'r/items/person_p',copy=base+'r2/items/person_p',occupancy='attendanceMeetings/sdk-test/seatOccupancies/s1';
+const item={participant_key:'person_p',participant_type:'PERSON',person_id:'p',attendance_status:'ZOOM'};
+const ctx={meeting:{meeting_id:'sdk-test'},sourceRevision:{revision_id:'r',finalization_candidate:{preferred_mode:3,guest:{inPerson:0,zoom:0}}},targetRevision:{revision_id:'r2'},job:{meeting_id:'sdk-test',source_revision_id:'r',target_revision_id:'r2',manifest_item_keys:['person_p']}};
+let app,db,repo;
+before(async()=>{if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');app=initializeApp({projectId:project},'isolated-inventory');db=getFirestore(app);repo=createFirestoreFinalizationRepository(db);await db.doc(old).create(item);await db.doc(copy).create(item);});
+after(async()=>{if(db)await db.terminate();if(app)await deleteApp(app);});
+test('actual Admin SDK query in a transaction detects unexpected canonical documents and occupancy; no legacy overwrite',{timeout:45000},async()=>{
+ assert(await repo.transaction(tx=>verifyRestrictedReopenInventory(tx,ctx)));
+ const other=base+'r2/items/other';
+ await db.doc(other).create({participant_key:'other',participant_type:'PERSON'});
+ await assert.rejects(repo.transaction(tx=>verifyRestrictedReopenInventory(tx,ctx)),/LEGACY_INVENTORY_MISMATCH/);
+ await assert.rejects(repo.transaction(tx=>readCanonicalInventory(tx,{meetingId:'sdk-test',revisionId:'r2',max:1})),/INVENTORY_LIMIT/);
+ await db.doc(other).delete();await db.doc(occupancy).create({person_id:'p'});
+ await assert.rejects(repo.transaction(tx=>verifyRestrictedReopenInventory(tx,ctx)),/LEGACY_INVENTORY_MISMATCH/);
+ await db.doc(occupancy).delete();
+ await repo.transaction(async tx=>{assert(await verifyRestrictedReopenInventory(tx,ctx));const v=await tx.get(copy);assert.equal(v.attendance_status,'ZOOM');tx.update(copy,{attendance_status:'ABSENT'});});
+ assert.deepEqual((await db.doc(old).get()).data(),item);assert.equal((await db.doc(copy).get()).data().attendance_status,'ABSENT');
+ await assert.rejects(repo.transaction(async tx=>{tx.update(copy,{attendance_status:'ZOOM'});await tx.list(base+'r/items',150);}),/READ_AFTER_WRITE/);
+ assert.equal((await db.doc(copy).get()).data().attendance_status,'ABSENT');
+});
