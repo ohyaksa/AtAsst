@@ -1,5 +1,5 @@
 // Only the local demo server supplies this adapter. All commands require its verified bearer.
-export function createReleaseMenu({call,read,source,today,modes,dirty,session}){
+export function createReleaseMenu({call,read,source,today,modes,dirty,session,selectHistory,historyDate}){
  function action(parent,label,fn){
   const button=document.createElement('button'),status=document.createElement('p');
   button.type='button';button.textContent=label;status.setAttribute('role','status');
@@ -21,7 +21,13 @@ export function createReleaseMenu({call,read,source,today,modes,dirty,session}){
   return {rev,m,req:{meetingId:m.meeting_id,revisionId:m.active_revision_id,expectedVersion:rev.version}};
  }
  function attendance(parent){
-  action(parent,'오늘 집회 생성',async send=>{const d=today(),s=await source();if(d.state!=='ONE')throw Error('일정 확인 필요');
+  if(selectHistory){
+   const label=document.createElement('label'),input=document.createElement('input');
+   label.textContent='기록 조회일';input.type='date';input.value=historyDate()??'';label.append(input);parent.append(label);
+   action(parent,'집회 당시 원본 열기',async()=>{if(!input.value)throw Error('날짜 선택 필요');await selectHistory(input.value);return '집회 당시 원본 연결';});
+   if(historyDate())action(parent,'오늘 화면으로 돌아가기',async()=>{await selectHistory(null);return '오늘 화면';});
+  }
+  if(!historyDate?.())action(parent,'오늘 집회 생성',async send=>{const d=today(),s=await source();if(d.state!=='ONE')throw Error('일정 확인 필요');
    const result=await send('/attendance/provision',{meetingDate:d.date,meetingType:d.types[0],selectedModes:modes(),expectedSourceSha:s.sha256,expectedSourceRevision:s.revision});return result.state;});
   action(parent,'공식 참석 확정',async(send,guard)=>{
    if(dirty())throw Error('미저장 입력을 먼저 저장하세요');const {rev,req}=await meeting();guard();
@@ -42,7 +48,7 @@ export function createReleaseMenu({call,read,source,today,modes,dirty,session}){
    const reason=prompt(m.pending_revision_id?'중단된 재개방의 기존 사유를 입력하세요':'재개방 사유');if(!reason?.trim())return '취소';
    const job=await send('/reopen/start',{meetingId:req.meetingId,sourceRevisionId:req.revisionId,targetRevisionId,jobId,expectedVersion:req.expectedVersion,reason});
    for(let i=job.copied;i<rev.item_document_count;i++)await send('/reopen/copy',{jobId,expectedIndex:i});
-   await send('/reopen/activate',{jobId});return '재개방 완료 · 오늘 집회 기록을 다시 연결하세요.';
+   await send('/reopen/activate',{jobId});return '재개방 완료 · 집회 기록을 다시 연결하세요.';
   });
  }
  function appointment(parent){

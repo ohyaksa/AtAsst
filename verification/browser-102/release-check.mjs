@@ -30,6 +30,13 @@ try{
  const date=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
  for(const [label,value] of [['집회일',date],['집회 유형','WEEKEND'],['성원 ID','lab'],['원본 행','1'],['원본 열','1'],['임명 내용','합성 안내 임명'],['변경 사유','격리 검증']])await page.getByLabel(label,{exact:true}).fill(value);
  await Promise.all([page.waitForResponse(r=>r.url().endsWith('/source/appointment')&&r.status()===200),button('임명 저장').click()]);
+ await button('참석관리').click();
+ await page.getByLabel('기록 조회일').fill(date);await button('집회 당시 원본 열기').click();
+ await button('오늘 화면으로 돌아가기').waitFor();await button('확정 기록 재개방').click();await page.getByText(/재개방 완료/).waitFor();
+ await button('선택 집회 기록 연결').click();await page.getByRole('button',{name:'연단 증가',exact:true}).click();
+ await button('모드 1 임시 저장').click();await page.getByText(/서버 임시 저장 확인/).first().waitFor();
+ await button('공식 참석 확정').click();await page.getByText('공식 확정 완료',{exact:true}).waitFor();
+ await button('오늘 화면으로 돌아가기').click();
  await button('설정').click();await page.locator('[data-settings-section="versions"]').click();
  await page.getByText('현재 버전: 2',{exact:true}).waitFor();await page.getByLabel('원본 복원 사유').fill('합성 복원');
  await button('선택한 버전 복원').click();await page.getByText('현재 버전: 3',{exact:true}).waitFor();

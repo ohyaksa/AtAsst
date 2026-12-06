@@ -27,7 +27,7 @@ export function createCandidateRuntime({db,auth,projectId,expectedProjectId,cloc
  const closedReader=restricted?(tx,c)=>readCanonicalInventory(tx,{...c,max:150}):readClosedItems;
  const inventoryVerifier=restricted?((tx,c)=>verifyRestrictedReopenInventory(tx,{...c,allowV2:modeSummaryV2===true})):verifyLegacyInventory;
  const finalization=createFinalizationCandidate({repository,verifyToken,clock,readCanonicalInputs:canonicalReader,allowFreeze:true,allowRecovery:true,allowClose:typeof canonicalReader==='function',allowInitialMaterialization:restricted,allowCorrectionMaterialization:restricted,modeSummaryV2,strictObservationInventory:restricted});
- const reopen=createReopenExecutor({repository,verifyToken,clock,readClosedItems:closedReader,verifyLegacyInventory:inventoryVerifier,enabled:true,allowActivate:typeof inventoryVerifier==='function',strictObservationInventory:restricted});
+ const reopen=createReopenExecutor({pinHistoricalSource:modeSummaryV2===true,repository,verifyToken,clock,readClosedItems:closedReader,verifyLegacyInventory:inventoryVerifier,enabled:true,allowActivate:typeof inventoryVerifier==='function',strictObservationInventory:restricted});
  const admin=createAdminStatusCandidate({repository,verifyToken,clock,enabled:true,enforceSessionCutoff:managementCandidate===true});
  if(managementCandidate===true){
   readAuthState??=readDemoPasswordEvidence;

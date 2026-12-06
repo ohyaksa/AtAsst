@@ -24,13 +24,20 @@ function meta(x,hash){check(x&&x.source_sha256===hash&&int(x.revision)&&x.revisi
 // Fixed roster/seat manifests make missing documents part of the transaction read set.
 export async function readPlan(tx,{meetingId,revisionId,expectedVersion,uid,authTime,now,state='OPEN',strictObservationInventory=false}){
  const mp='attendanceMeetings/'+meetingId,rp=mp+'/attendanceRevisions/'+revisionId;
- const [account,m,v,p]=await tx.getMany(['userAccounts/'+uid,mp,rp,'sourceImportState/current']);
+ const [account,m,v,current]=await tx.getMany(['userAccounts/'+uid,mp,rp,'sourceImportState/current']);
  check(account?.role==='MASTER_ADMIN'&&account.account_status==='ACTIVE'&&id(account.person_id),'MASTER_REQUIRED');requireCurrentSession(account,authTime);
  const owner=await tx.get('people/'+account.person_id);check(owner?.is_active===true&&owner.user_account_uid===uid,'MASTER_LINK_INVALID');
  check(m?.meeting_id===meetingId&&m.active_revision_id===revisionId&&!m.pending_revision_id&&v?.meeting_id===meetingId&&v.revision_id===revisionId&&v.state===state,state==='OPEN'?'REVISION_NOT_OPEN':'REVISION_NOT_FINALIZING');
  check(int(v.version)&&v.version===expectedVersion&&int(v.revision_no)&&v.revision_no>0,'STALE_REVISION_VERSION');
  check(date(m.meeting_date)&&m.meeting_date<=kst(now),'FUTURE_OR_INVALID_MEETING');
  const modes=v.selected_modes;check(Array.isArray(modes)&&modes.length>0&&modes.length<=3&&unique(modes)&&modes.every(x=>[1,2,3].includes(x)),'TRUSTED_MODE_SELECTION_REQUIRED');
+ let p=current;
+ if(v.pinned_source_sha256){
+  check(id(v.source_revision_id)&&id(v.reopen_job_id)&&m.latest_finalized_revision_id===v.source_revision_id,'CORRECTION_JOB_MISMATCH');
+  const [old,job]=await tx.getMany([mp+'/attendanceRevisions/'+v.source_revision_id,'attendanceReopenJobs/'+v.reopen_job_id]);
+  check(old?.state==='CLOSED'&&old.finalized_summary?.schema_version===2&&old.source_sha256===v.pinned_source_sha256&&job?.status==='COMPLETED'&&job.source_version===old.version&&job.meeting_id===meetingId&&job.source_revision_id===v.source_revision_id&&job.target_revision_id===revisionId&&job.pinned_source_sha256===old.source_sha256,'CORRECTION_JOB_MISMATCH');
+  p={sha256:old.source_sha256};
+ }
  check(p?.sha256===v.source_sha256&&/^[a-f0-9]{64}$/.test(v.source_sha256),'SOURCE_POINTER_CHANGED');
  const day=await tx.get('attendanceMeetingDays/'+m.meeting_date);
  check(day?.date===m.meeting_date&&day.meeting_type===m.meeting_type&&day.meeting_id===meetingId&&day.revision_id===revisionId&&day.source_sha256===p.sha256,'FINALIZATION_DATE_POINTER_MISMATCH');
