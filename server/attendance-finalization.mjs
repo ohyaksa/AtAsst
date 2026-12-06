@@ -1,0 +1,90 @@
+/* Server-only candidate, deliberately not imported by web UI. No canonical CLOSED writer.
+ * Adapter contract: trusted server transaction get/getMany/update; verified token and master account
+ * inside transaction. No production deployment configuration is supplied.
+ */
+import {createHash} from 'node:crypto';
+import {bindingFromSource,validateBinding,normalizeObservation,guestTotals} from '../attendance-mode-store.mjs';
+import {compareSavedModes,resolvePriorityPreview} from '../attendance-comparison.mjs';
+const check=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{code});};
+const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
+const sha=x=>createHash('sha256').update(x).digest('hex');
+const json=x=>JSON.stringify(x);
+const unique=a=>new Set(a).size===a.length;
+const int=x=>Number.isSafeInteger(x)&&x>=0;
+const sorted=a=>[...a].sort((x,y)=>x[0].localeCompare(y[0],'en'));
+const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!Number.isNaN(Date.parse(x))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+const kst=now=>new Date(now.getTime()+9*3600000).toISOString().slice(0,10);
+function meta(x,hash){check(x&&x.source_sha256===hash&&int(x.revision)&&x.revision>0&&id(x.operation_id)&&id(x.updated_by),'INVALID_OBSERVATION');}
+// Fixed roster/seat manifests make missing documents part of the transaction read set.
+async function readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now}){
+ const mp='attendanceMeetings/'+meetingId,rp=mp+'/attendanceRevisions/'+revisionId;
+ const [account,m,v,p]=await tx.getMany(['userAccounts/'+uid,mp,rp,'sourceImportState/current']);
+ check(account?.role==='MASTER_ADMIN'&&account.account_status==='ACTIVE'&&id(account.person_id),'MASTER_REQUIRED');
+ const owner=await tx.get('people/'+account.person_id);check(owner?.is_active===true&&owner.user_account_uid===uid,'MASTER_LINK_INVALID');
+ check(m?.meeting_id===meetingId&&m.active_revision_id===revisionId&&!m.pending_revision_id&&v?.meeting_id===meetingId&&v.revision_id===revisionId&&v.state==='OPEN','REVISION_NOT_OPEN');
+ check(int(v.version)&&v.version===expectedVersion&&int(v.revision_no)&&v.revision_no>0,'STALE_REVISION_VERSION');
+ check(date(m.meeting_date)&&m.meeting_date<=kst(now),'FUTURE_OR_INVALID_MEETING');
+ const modes=v.selected_modes;check(Array.isArray(modes)&&modes.length>0&&modes.length<=3&&unique(modes)&&modes.every(x=>[1,2,3].includes(x)),'TRUSTED_MODE_SELECTION_REQUIRED');
+ check(p?.sha256===v.source_sha256&&/^[a-f0-9]{64}$/.test(v.source_sha256),'SOURCE_POINTER_CHANGED');
+ const batch=await tx.get('sourceImportBatches/'+p.sha256);check(batch?.schema==='atasst-private-source-v1'&&batch.sha256===p.sha256&&typeof batch.payload_json==='string'&&sha(batch.payload_json)===p.sha256,'SOURCE_PAYLOAD_INVALID');
+ const source=JSON.parse(batch.payload_json),binding=bindingFromSource(source,p.sha256);validateBinding(binding,v);
+ const people=[...binding.personIds].sort(),seatIds=[...binding.seatIds].sort(),records={},evidence=[];
+ for(const n of [...modes].sort()){
+  const root=rp+'/modeObservations/mode'+n;
+  const refs=[root,...(n===1?[]:people.map(id=>root+'/items/'+id)),...(n===3?seatIds.map(id=>root+'/seatLocks/'+id):[])];
+  const rows=await tx.getMany(refs);check(rows.length===refs.length,'INCOMPLETE_TRANSACTION_READ');
+  const a=rows[0],values=new Map(),revisions=new Map(),locks=new Map();
+  if(a){meta(a,p.sha256);check(Array.isArray(a.counts)&&a.counts.length===(n===1?6:2)&&a.counts.every(x=>int(x)&&x<=9999),'INVALID_AGGREGATE');
+   if(a.guest_counts!=null)check(n!==1&&json(guestTotals(a.guest_counts))===json(a.counts),'GUEST_TOTAL_MISMATCH');else check(n!==3,'MODE3_GUEST_DETAILS_REQUIRED');}
+  if(n!==1){for(const [i,pid] of people.entries()){
+   const x=rows[1+i];if(!x)continue;meta(x,p.sha256);check(x.person_id===pid,'PERSON_KEY_MISMATCH');
+   const value=x.status==='UNSELECTED'?null:n===3&&x.status==='IN_PERSON'?x.position_id:x.status;
+   const normal=normalizeObservation(n,pid,value,binding);check(normal.status===x.status&&normal.position_id===x.position_id,'INVALID_OBSERVATION');
+   if(value!==null)values.set(pid,value);revisions.set(pid,x.revision);
+   if(x.position_id){check(!locks.has(x.position_id),'DUPLICATE_SEAT');locks.set(x.position_id,pid);}
+  }}
+  if(n===3)for(const [i,sid] of seatIds.entries()){const lock=rows[1+people.length+i];check(lock?lock.person_id===locks.get(sid)&&lock.position_id===sid&&lock.source_sha256===p.sha256:!locks.has(sid),'SEAT_LOCK_MISMATCH');}
+  records[n]={mode:n,values,revisions,counts:a?.counts??Array(n===1?6:2).fill(0),countRevision:a?.revision??0,guestCounts:a?.guest_counts??null};
+  // Include absent docs, revisions, operation ids and every value/lock; not wall-clock or client-supplied totals.
+  evidence.push({mode:n,aggregate:a?{revision:a.revision,operation_id:a.operation_id,counts:a.counts,guest_counts:a.guest_counts??null}:null,items:n===1?[]:people.map((pid,i)=>{const x=rows[1+i];return [pid,x?{revision:x.revision,operation_id:x.operation_id,status:x.status,position_id:x.position_id}:null];}),locks:n===3?seatIds.map((sid,i)=>[sid,rows[1+people.length+i]?.person_id??null]):[]});
+ }
+ const comparison=compareSavedModes(modes,records,source),priority=resolvePriorityPreview(modes,records,source);
+ const blockers=[];if(!priority.totals)blockers.push('TOTALS_UNCONFIRMED');
+ if(priority.unselected.length)blockers.push('UNSELECTED_PERSONS');
+ if(priority.pendingSeats.length)blockers.push('SEAT_ASSIGNMENT_PENDING');
+ if(modes.includes(3)&&priority.guestSource!==3)blockers.push('MODE3_GUEST_UNCONFIRMED');
+ if(modes.includes(2)&&records[2].countRevision===0)blockers.push('MODE2_GUEST_UNCONFIRMED');
+ if(modes.includes(1)&&records[1].countRevision===0)blockers.push('MODE1_NOT_SAVED');
+ // A mismatch is reviewable under the approved priority. Missing independent observations are not silently completed.
+ for(const n of modes)if(!comparison.summaries[n].ready)blockers.push('MODE_'+n+'_INCOMPLETE');
+ const discrepancies=comparison.checks.filter(x=>x.state!=='MATCH');
+ const snapshot={schema_version:1,meeting_id:meetingId,revision_id:revisionId,revision_no:v.revision_no,version:v.version,meeting_date:m.meeting_date,meeting_type:m.meeting_type,source_sha256:p.sha256,selected_modes:[...modes].sort(),evidence};
+ const digest=sha(json(snapshot));
+ const candidate={digest,snapshot,preferred_mode:priority.preferredMode,totals:priority.totals,regular:priority.regular,guest:priority.guest,person_statuses:sorted(priority.people),conflicts:priority.conflicts,discrepancies,blockers,official:false};
+ // The historical canonical schema needs individual guest rows and membership-at-meeting snapshots;
+ // this aggregate observation candidate must not fabricate either.
+ const canonicalBlockers=['CANONICAL_MAPPING_NOT_APPROVED','MEMBERSHIP_AT_MEETING_NOT_VERIFIED'];
+ if(priority.guest&&(priority.guest.inPerson||priority.guest.zoom))canonicalBlockers.push('GUEST_IDENTITY_MAPPING_NOT_APPROVED');
+ if(priority.preferredMode===1)canonicalBlockers.push('AGGREGATE_ONLY_CANONICAL_CONTRACT_PENDING');
+ return {mp,rp,v,candidate:{...candidate,canonicalBlockers}};
+}
+export function createFinalizationCandidate({repository,verifyToken,clock=()=>new Date(),allowFreeze=false}){
+ check(typeof repository?.transaction==='function'&&typeof verifyToken==='function','TRUSTED_ADAPTER_REQUIRED');
+ async function actor(token){const x=await verifyToken(token);check(id(x?.uid)&&x.firebase?.sign_in_provider==='google.com','MASTER_REQUIRED');return x.uid;}
+ async function execute(request,freeze){const {meetingId,revisionId,expectedVersion}=request;
+  check(id(meetingId)&&id(revisionId)&&int(expectedVersion),'INVALID_REQUEST');const uid=await actor(request.token),now=clock();check(now instanceof Date&&!Number.isNaN(now.getTime()),'INVALID_CLOCK');
+  return repository.transaction(async tx=>{
+   const plan=await readPlan(tx,{meetingId,revisionId,expectedVersion,uid,now});
+   if(!freeze)return plan.candidate;
+   check(allowFreeze===true,'FREEZE_NOT_ENABLED');check(id(request.attemptId),'INVALID_ATTEMPT');
+   check(request.expectedDigest===plan.candidate.digest,'STALE_FINALIZATION_SNAPSHOT');
+   check(plan.candidate.blockers.length===0,'INCOMPLETE_FINALIZATION_INPUT');
+   check(!plan.candidate.discrepancies.length||request.acceptDiscrepancies===true,'DISCREPANCIES_REQUIRE_REVIEW');
+   const frozen={...plan.candidate,attempt_id:request.attemptId,actor_uid:uid,started_at:now.toISOString(),version:expectedVersion+1};
+   check(Buffer.byteLength(json(frozen),'utf8')<700000,'SNAPSHOT_TOO_LARGE');
+   tx.update(plan.rp,{state:'FINALIZING',version:expectedVersion+1,finalization_attempt_id:request.attemptId,finalization_started_at:now.toISOString(),finalization_candidate:frozen});
+   return frozen; // never CLOSED; canonical mapping/release approval remains a separate gate.
+  });
+ }
+ return Object.freeze({preview:request=>execute(request,false),freeze:request=>execute(request,true)});
+}

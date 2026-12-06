@@ -1,5 +1,5 @@
 /* Read-only comparison and finalization planning. NOT a canonical writer.
-   Mode 1 cannot establish regular/guest identity. Mode 3 has no guest counts yet. */
+   Mode 1 cannot establish regular/guest identity. Guest zone allocation remains unknown. */
 import {guestTotals} from './attendance-mode-store.mjs';
 const count=x=>Number.isSafeInteger(x)&&x>=0&&x<=9999;
 const assert=(x,msg)=>{if(!x)throw Error(msg);};
@@ -19,21 +19,21 @@ export function summarizeMode(n,record,source){
  for(const k of record.values.keys())assert(ids.has(k),'UNKNOWN_PERSON');
  for(const id of ids){const v=record.values.get(id);if(v==null||v==='UNSELECTED'){missing++;continue;}let status=v;if(n===3&&v!=='ZOOM'&&v!=='ABSENT'){assert(seats.get(v)&&!used.has(v),'INVALID_OR_DUPLICATE_SEAT');used.add(v);z[seats.get(v)]++;status='IN_PERSON';}assert(['IN_PERSON','ZOOM','ABSENT'].includes(status),'INVALID_STATUS');people.set(id,status);if(status==='IN_PERSON')inPerson++;else if(status==='ZOOM')zoom++;else absent++;}
  const regular={inPerson,zoom,absent,total:inPerson+zoom};
- // Mode 2 stores anonymous guest totals only; Mode 3 has no approved guest input contract.
+ // Legacy mode2 total or explicit category details; never infer an absent aggregate.
  const details=record.guestCounts??null;
  if(details!=null){const totals=guestTotals(details);assert(record.counts?.length===2&&totals.every((v,i)=>v===record.counts[i]),'GUEST_TOTAL_MISMATCH');}
- const guest=n===2||details!=null?(assert(record.counts?.length===2&&record.counts.every(count),'INVALID_GUEST_COUNTS'),{inPerson:record.counts[0],zoom:record.counts[1],...(details!=null?{categories:GUEST_CATEGORIES.map(([id,label],i)=>({id,label,inPerson:details[i*2],zoom:details[i*2+1]}))}:{})}):null;
+ const guest=(n===2&&record.countRevision>0)||details!=null?(assert(record.counts?.length===2&&record.counts.every(count),'INVALID_GUEST_COUNTS'),{inPerson:record.counts[0],zoom:record.counts[1],...(details!=null?{categories:GUEST_CATEGORIES.map(([id,label],i)=>({id,label,inPerson:details[i*2],zoom:details[i*2+1]}))}:{})}):null;
  const combined=guest?{inPerson:inPerson+guest.inPerson,zoom:zoom+guest.zoom}:null;
- return {mode:n,ready:missing===0&&(n===3||record.countRevision>0),regular,guest,people,missing,zones:n===3?z:null,inPerson:combined?.inPerson??null,zoom:combined?.zoom??null,total:combined?combined.inPerson+combined.zoom:null};
+ return {mode:n,ready:missing===0&&record.countRevision>0,regular,guest,people,missing,zones:n===3?z:null,inPerson:combined?.inPerson??null,zoom:combined?.zoom??null,total:combined?combined.inPerson+combined.zoom:null};
 }
 export function compareSavedModes(selected,records,source){
  assert(Array.isArray(selected)&&selected.length>0&&selected.length<=3&&new Set(selected).size===selected.length&&selected.every(n=>[1,2,3].includes(n)),'INVALID_SELECTED_MODES');
  const modes=[...selected].sort(),summaries=Object.fromEntries(modes.map(n=>[n,summarizeMode(n,records[n],source)])),checks=[];
  const add=(pair,label,a,b)=>checks.push({pair,label,a,b,state:a==null||b==null?'PENDING':a===b?'MATCH':'MISMATCH'});
  for(const n of modes)if(!summaries[n].ready)add(String(n),'입력 미완료',null,null);
- for(let i=0;i<modes.length;i++)for(let j=i+1;j<modes.length;j++){const x=modes[i],y=modes[j],a=summaries[x],b=summaries[y],pair=x+'+'+y;if(!a.ready||!b.ready)continue;
+ for(let i=0;i<modes.length;i++)for(let j=i+1;j<modes.length;j++){const x=modes[i],y=modes[j],a=summaries[x],b=summaries[y],pair=x+'+'+y;if(x===1&&!a.ready||y===1&&!b.ready||a.missing>0||b.missing>0)continue;
   for(const [k,label] of [['inPerson','대면'],['zoom','줌'],['total','총 참석']])add(pair,label,a[k],b[k]);
-  if(x===1&&y===3){for(const k of zones)add(pair,'구역 '+k,a.zones[k],null);} // Cannot compare full headcount with regular-only seat positions.
+  if(x===1&&y===3){for(const k of zones)add(pair,'구역 '+k,a.zones[k],b.guest?.inPerson===0?b.zones[k]:null);} // No fabricated guest zone.
   if(x===2&&y===3){let diff=0;for(const [p,v] of a.people)if(b.people.get(p)!==v)diff++;add(pair,'성원별 불일치 건수',diff,0);add(pair,'임시 대면',a.guest?.inPerson,b.guest?.inPerson);add(pair,'임시 줌',a.guest?.zoom,b.guest?.zoom);if(a.guest?.categories&&b.guest?.categories)for(let i=0;i<GUEST_CATEGORIES.length;i++){add(pair,GUEST_CATEGORIES[i][1]+' 대면',a.guest.categories[i].inPerson,b.guest.categories[i].inPerson);add(pair,GUEST_CATEGORIES[i][1]+' 줌',a.guest.categories[i].zoom,b.guest.categories[i].zoom);}}
  }
  return {state:checks.some(c=>c.state==='MISMATCH')?'MISMATCH':checks.some(c=>c.state==='PENDING')?'PENDING':modes.length===1?'SINGLE':'MATCH',checks,summaries,official:false};
