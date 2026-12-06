@@ -8,6 +8,7 @@ export function createFirestoreFinalizationRepository(db){
   return fn({
    get:async path=>{readGuard();return data(await raw.get(db.doc(path)));},
    getMany:async paths=>{readGuard();if(!paths.length)return [];return (await raw.getAll(...paths.map(p=>db.doc(p)))).map(data);},
+   create:(path,value)=>{wrote=true;raw.create(db.doc(path),value);},
    update:(path,patch)=>{wrote=true;raw.update(db.doc(path),patch);}
   });
  })});

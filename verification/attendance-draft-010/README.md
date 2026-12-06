@@ -55,3 +55,7 @@ Actual close path added to synthetic domain and Emulator tests using already-pro
 Read-only legacy CLOSED monthly/period statistics, all/regular separated, latest finalized pointer only (OPEN revision never replaces it), group attendance copy-text built from historical group snapshots with summary count checks. Reopen pure planner preserves historical COPY_IN_PROGRESS + attendanceReopenJobs cursor contract, rejects stale cursor and target overwrite. No actual job creation, copying or activation in production: must connect approved observation/lock copy, complete manifest checks and historical physical mappings. No browser report endpoint or Firebase deployment.
 
 Readback hardening: an older server revision is re-read up to three times (read-only); same/newer mismatching operation remains COMMIT_UNKNOWN, no automatic write replay. Fixed combined mode3 guest aggregate + seat edit ordering (aggregate, releases, claims), covered by domain regression. Prior runtime COMMIT_UNKNOWN cause not proven; all CI must pass before release.
+
+
+## 1207-031 reopen execution candidate
+Server-only start and cursor copy transaction, default disabled. Validated active CLOSED source/version, reason and master link; create target and job with immutable item digests, preserve official pointer. Copy one canonical item and advance cursor atomically; exact last-cursor retry checks copied digest. No target activation or observation/seat lock migration yet. Tests use synthetic in-memory repository; Admin SDK create adapter added. No production changes.
