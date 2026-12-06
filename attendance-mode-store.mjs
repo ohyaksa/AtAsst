@@ -116,6 +116,35 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
   }catch(err){throw Object.assign(Error('COMMIT_UNKNOWN'),{code:'COMMIT_UNKNOWN',cause:err});}
   throw Object.assign(Error('COMMIT_UNKNOWN'),{code:'COMMIT_UNKNOWN'});
  }
+ // Mode 2 only: bounded atomic chunks share control reads. Mode 3 retains
+ // single-item transactions because of seat lock dependencies and Rules budgets.
+ async function saveMode2Chunk(c,changes){
+  guard(c.uid);check(Array.isArray(changes)&&changes.length>0&&changes.length<=10,'INVALID_MODE2_CHUNK');
+  const entries=changes.map(change=>{
+   const {personId=null,expectedRevision,operationId}=change;
+   check(id(operationId)&&Number.isSafeInteger(expectedRevision)&&expectedRevision>=0,'INVALID_OPERATION');
+   const isCounts=personId===null;
+   if(isCounts)aggregateShape(2,change.counts,change.guestCounts??null);
+   const value=isCounts?{counts:[...change.counts],...(change.guestCounts!=null?{guest_counts:[...change.guestCounts]}:{})}:normalizeObservation(2,personId,change.value,c.binding);
+   return {personId,isCounts,expectedRevision,operationId,value,ref:isCounts?modeRef(c,2):itemRef(c,2,personId)};
+  });
+  check(new Set(entries.map(x=>x.personId)).size===entries.length&&new Set(entries.map(x=>x.operationId)).size===entries.length,'DUPLICATE_CHUNK_OPERATION');
+  const exact=(x,e)=>!!x&&x.source_sha256===c.binding.sourceSha&&x.revision===e.expectedRevision+1&&x.operation_id===e.operationId&&x.updated_by===c.uid&&(e.isCounts?JSON.stringify(x.counts)===JSON.stringify(e.value.counts)&&JSON.stringify(x.guest_counts??null)===JSON.stringify(e.value.guest_counts??null):x.person_id===e.personId&&x.status===e.value.status&&x.position_id===e.value.position_id);
+  async function controls(tx){const [m,v,p,...rows]=await Promise.all([tx.get(meeting(c)),tx.get(root(c)),tx.get(sourcePointer()),...entries.map(e=>tx.get(e.ref))]);validate(c,m.exists()?m.data():null,v.exists()?v.data():null,p.exists()?p.data():null);guard(c.uid);return rows.map(x=>x.exists()?x.data():null);}
+  await runTransaction(db,async tx=>{
+   guard(c.uid);const rows=await controls(tx),pending=[];
+   for(let i=0;i<entries.length;i++){const e=entries[i],old=rows[i],rev=old?.revision??0;
+    if(old)check(old.source_sha256===c.binding.sourceSha&&Number.isSafeInteger(rev)&&rev>0,'INVALID_EXISTING_OBSERVATION');
+    if(old?.operation_id===e.operationId){check(exact(old,e),'OPERATION_ID_REUSED');continue;}
+    check(rev===e.expectedRevision,'STALE_OBSERVATION');
+    if(e.isCounts&&old?.guest_counts!=null)check(e.value.guest_counts!=null,'GUEST_DETAILS_REQUIRED');pending.push(e);
+   }
+   guard(c.uid);for(const e of pending)tx.set(e.ref,{...e.value,...(e.isCounts?{}:{person_id:e.personId}),source_sha256:c.binding.sourceSha,revision:e.expectedRevision+1,operation_id:e.operationId,updated_by:c.uid,updated_at:serverTimestamp()});
+  });
+  try{const confirmed=await runTransaction(db,async tx=>{guard(c.uid);const rows=await controls(tx);return entries.every((e,i)=>exact(rows[i],e));});guard(c.uid);if(confirmed)return entries.length;}
+  catch(err){throw Object.assign(Error('COMMIT_UNKNOWN'),{code:'COMMIT_UNKNOWN',cause:err});}
+  throw Object.assign(Error('COMMIT_UNKNOWN'),{code:'COMMIT_UNKNOWN'});
+ }
  // Watch only the selected mode and its two control documents. Never expose cached/pending data.
  function watch(c,n,{onChange,onOffline,onError}){
   check(modes.includes(n)&&typeof onSnapshot==='function','WATCH_UNAVAILABLE');guard(c.uid);
@@ -137,7 +166,7 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
   });}catch(err){fail(err);}
   return close;
  }
- return Object.freeze({connect,connectToday,load,save,watch,resolveToday});
+ return Object.freeze({connect,connectToday,load,save,saveMode2Chunk,watch,resolveToday});
 }
 // Capture and diff independent UI states. The adapter never fills unchecked persons automatically.
 export function planChanges(baseline,current,binding){

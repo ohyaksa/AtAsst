@@ -14,15 +14,19 @@ test('150 people, 300 positions; full mode2/mode3 save and exact comparison, rea
  const zeros=Array(12).fill(0);
  const save=(n,change,op,expectedRevision=0)=>store.save(c,n,{...change,operationId:op,expectedRevision});
  await save(1,{counts:[0,150,0,0,0,0]},'scale-m1');await save(2,{counts:[0,0],guestCounts:zeros},'scale-m2');await save(3,{counts:[0,0],guestCounts:zeros},'scale-m3');
- const t2=performance.now();for(let i=0;i<150;i++)await save(2,{personId:'p'+i,value:'IN_PERSON'},'scale-m2-'+i);
+ const t2=performance.now();for(let i=0;i<150;i+=10)await store.saveMode2Chunk(c,Array.from({length:10},(_,j)=>({personId:'p'+(i+j),value:'IN_PERSON',operationId:'scale-m2-'+(i+j),expectedRevision:0})));
  const t3=performance.now();for(let i=0;i<150;i++)await save(3,{personId:'p'+i,value:'s'+i},'scale-m3-'+i);
  const t4=performance.now(),records={};for(const n of [1,2,3])records[n]=await store.load(c,n);
  assert.equal(records[2].values.size,150);assert.equal(records[3].values.size,150);assert.equal(new Set(records[3].values.values()).size,150);assert.equal(compareSavedModes([1,2,3],records,source).state,'MATCH');
- assert.equal(metrics.queryDocuments,300);assert.equal(metrics.sets,453);assert.equal(metrics.deletes,0);assert.equal(metrics.transactions,606);
+ assert.equal(metrics.queryDocuments,300);assert.equal(metrics.sets,453);assert.equal(metrics.deletes,0);assert.equal(metrics.transactions,336);assert.equal(metrics.transactionGets,1764);
  // No mutation for unchanged captured data, and all expected seat claims exist.
  assert.deepEqual(planChanges(records[3],records[3],binding),[]);
  const initialMetrics={...metrics,connectMs:Math.round(t2-t0),mode2Ms:Math.round(t3-t2),mode3Ms:Math.round(t4-t3),loadMs:Math.round(performance.now()-t4)};
  console.log('SCALE_METRICS '+JSON.stringify(initialMetrics));
+ // A stale entry must abort its entire chunk; exact replay must not rewrite.
+ const chunk=[{personId:'p0',value:'ZOOM',operationId:'chunk-valid',expectedRevision:1},{personId:'p1',value:'ABSENT',operationId:'chunk-stale',expectedRevision:0}];
+ await assert.rejects(store.saveMode2Chunk(c,chunk),/STALE_OBSERVATION/);assert.equal((await store.load(c,2)).values.get('p0'),'IN_PERSON');
+ const beforeReplay=metrics.sets;assert.equal(await store.saveMode2Chunk(c,Array.from({length:10},(_,i)=>({personId:'p'+i,value:'IN_PERSON',operationId:'scale-m2-'+i,expectedRevision:0}))),10);assert.equal(metrics.sets,beforeReplay);
  await assert.rejects(save(3,{personId:'p149',value:'s0'},'clash',1),/SEAT_OCCUPIED/);
  await save(3,{personId:'p149',value:'ZOOM'},'release',1);await save(2,{personId:'p149',value:'ZOOM'},'m2-zoom',1);await save(1,{counts:[0,149,0,0,0,1]},'m1-zoom',1);
  for(const n of [1,2,3])records[n]=await store.load(c,n);
