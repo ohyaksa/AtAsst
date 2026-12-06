@@ -71,3 +71,7 @@ Existing linked ADMIN only: inspect and optional suspend/reactivate with actor G
 Management Emulator regression uses synthetic fixture and actual Firestore transactions via a test facade (create guarded by prior reads). Reopen cursor, prior CLOSED stats/read access, client denial for target copy and job, and existing ADMIN status audit tested. No production execution.
 
 Reopen preserves raw Firestore field types (including Timestamp) rather than structuredClone stripping prototypes; Emulator fixture now verifies an original timestamp survives exact copy. No original item mutations.
+
+
+## 1207-032 commit readback
+Latest prior runtime regression showed COMMIT_UNKNOWN during mode2 save. Replaced listener-influenced readback with a backend read-only transaction checking exact revision, operation, actor, payload, and active session. No write replay; failure stays COMMIT_UNKNOWN. Also recheck busy after reconciliation read to prevent applying stale snapshots during save. Root cause not yet proven; regression rerun required.

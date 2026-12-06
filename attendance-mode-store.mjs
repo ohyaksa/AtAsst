@@ -100,13 +100,16 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
    if(newSeat&&newSeat!==oldSeat)tx.set(lockRef(c,newSeat),{person_id:personId,position_id:newSeat,source_sha256:c.binding.sourceSha,updated_by:c.uid,updated_at:stamp});
    return rev+1;
   });
-  // A successful transaction still needs exact server readback. Retry read-only if the
-  // snapshot is older than the acknowledged revision; never replay the write automatically.
-  for(let i=0;i<3;i++){
-   guard(c.uid);const x=read(await getDocFromServer(ref));guard(c.uid);
-   if(x&&x.revision===result&&x.operation_id===operationId)return result;
-   if(x&&x.revision>=result)break; // conflicting/superseding commit: do not claim success
-  }
+  // Read-only transaction uses backend reads rather than the listener/local-view path.
+  // Never replay a mutation. A superseding or mismatched operation stays unknown.
+  try{
+   const confirmed=await runTransaction(db,async tx=>{
+    guard(c.uid);const [m,v,p,docSnap]=await Promise.all([tx.get(meeting(c)),tx.get(root(c)),tx.get(sourcePointer()),tx.get(ref)]);
+    validate(c,m.exists()?m.data():null,v.exists()?v.data():null,p.exists()?p.data():null);
+    const x=docSnap.exists()?docSnap.data():null;
+    return !!x&&x.revision===result&&x.operation_id===operationId&&x.updated_by===c.uid&&x.source_sha256===c.binding.sourceSha&&(isCounts?JSON.stringify(x.counts)===JSON.stringify(value.counts)&&JSON.stringify(x.guest_counts??null)===JSON.stringify(value.guest_counts??null):x.person_id===personId&&x.status===value.status&&x.position_id===value.position_id);
+   });guard(c.uid);if(confirmed)return result;
+  }catch(err){throw Object.assign(Error('COMMIT_UNKNOWN'),{code:'COMMIT_UNKNOWN',cause:err});}
   throw Object.assign(Error('COMMIT_UNKNOWN'),{code:'COMMIT_UNKNOWN'});
  }
  // Watch only the selected mode and its two control documents. Never expose cached/pending data.

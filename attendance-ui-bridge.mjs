@@ -28,6 +28,7 @@ export function createDraftUIBridge({store,source,capture,restore,operationId=()
   queued=false;refreshing=true;const c=session,n=baseline.mode;
   try{
    const next=await store.load(c,n);guard(e);
+   if(busy){queued=true;return;}
    if(sameBaseline(baseline,next)){remotePending=false;}
    else if(dirty()){remotePending=true;} // preserve all unsaved local edits; explicit save still uses CAS.
    else{baseline=next;restore(n,next);remotePending=false;}
