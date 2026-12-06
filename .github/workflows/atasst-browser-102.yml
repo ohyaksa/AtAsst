@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - 'verification/RELEASE-1208.md'
       - 'index.html'
       - 'integrated-demo-099.html'
       - 'mode1-ui-100.*'

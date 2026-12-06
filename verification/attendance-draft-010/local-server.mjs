@@ -1,5 +1,6 @@
 // Development entry point. Only the two loopback demo Emulators may be used.
 import {createServer} from 'node:http';
+import {readFile} from 'node:fs/promises';
 import {Readable} from 'node:stream';
 import {pathToFileURL} from 'node:url';
 import {initializeApp} from 'firebase-admin/app';
@@ -14,6 +15,18 @@ export function serveCandidate(config,port=0){
    const host=incoming.headers.host;
    if(!/^127\.0\.0\.1:\d+$/.test(host)||!incoming.url.startsWith('/')||incoming.url.startsWith('//')){
     out.writeHead(403);out.end();return;
+   }
+   if(incoming.method==='GET'){
+    const path=new URL(incoming.url,'http://'+host).pathname;
+    const file=path==='/'?'index.html':path.slice(1);
+    const allowed=['index.html','theme-102.css','mode1-ui-100.css','mode1-ui-100.js','real-source-103.css','real-source-103.js','source-intake-105.js','atasst-haptic.js','atasst-settings.js','attendance-mode-store.mjs','attendance-release-menu.mjs','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-comparison.mjs','closed-stats-ui.mjs','server/closed-statistics.mjs','server/mode-summary.mjs','server/canonical-close.mjs'];
+    if(!allowed.includes(file)){out.writeHead(404);out.end();return;}
+    let content=await readFile(new URL('../../'+file,import.meta.url),'utf8');
+    if(file==='index.html'){
+     if(!content.includes('const localRelease=false;'))throw Error('MISSING_LOCAL_GATE');
+     content=content.replace('const localRelease=false;','const localRelease=true;');
+    }
+    out.writeHead(200,{'cache-control':'no-store','content-type':(file.endsWith('.html')?'text/html':file.endsWith('.css')?'text/css':'text/javascript')+'; charset=utf-8'});out.end(content);return;
    }
    const init={method:incoming.method,headers:incoming.headers};
    if(incoming.method==='POST'){init.body=Readable.toWeb(incoming);init.duplex='half';}

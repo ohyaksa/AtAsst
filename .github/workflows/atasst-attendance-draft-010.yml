@@ -2,6 +2,7 @@ name: AtAsst attendance draft 010
 on:
   push:
     paths:
+      - 'verification/RELEASE-1208.md'
       - 'attendance-draft-engine.mjs'
       - 'attendance-mode-store.mjs'
       - 'attendance-ui-bridge.mjs'
