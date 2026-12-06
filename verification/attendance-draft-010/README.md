@@ -25,3 +25,5 @@ Restored original gender stripe colors while preserving pastel attendance state 
 
 ## 1207-028 guest aggregate contract
 Six ordered categories, each [in-person, zoom]. Optional guest_counts on mode2 aggregate for backward compatibility; existing 2-count legacy records remain unclassified, never inferred as category OTHER. Mode3 aggregate requires explicit 12 values; zeros are explicit. Both totals must equal sums, CAS and Rules enforce shape and no removal of saved detail. Mode3 details take priority in preview; guest seats/zone allocation remains unknown, canonical writes still denied. No UI yet. Emulator suites separated into independent CI jobs, runtime isolated with diagnostic phase logs. No production changes.
+
+Guest editor integrated in mode2/3 as collapsed details. Existing mode2 total controls retained until explicit category apply. Editing without applying blocks capture; prior total changes require confirmation. Mode3 guest counts independent; seat locations for guests not inferred. No production activation.

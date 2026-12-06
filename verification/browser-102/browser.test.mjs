@@ -131,6 +131,13 @@ try{
    const el=page.locator(selector);await el.evaluate(e=>e.scrollTop=0);const r=await el.boundingBox();await page.mouse.move(r.x+r.width/2,r.y+r.height/2);await page.mouse.wheel(0,180);await page.waitForFunction(sel=>document.querySelector(sel).scrollTop>0,selector);await el.evaluate(e=>e.scrollTop=0);pass('mode3 scroll gesture '+selector);
   }
   await page.locator('.real-inline-picker button').filter({hasText:'완료'}).click();assert.equal(await page.locator('.real-inline-picker').count(),0);assert.equal(await first.innerText(),'가나다');pass('mode3 close preserves assignments');
+  const guestAudit=await page.evaluate(()=>{
+   const panel=document.querySelector('#panel');atTestRender(2);let editor=panel.querySelector('[data-guest-mode="2"]');editor.open=true;
+   const field=editor.querySelector('[data-guest-index="0"]');field.value='2';field.dispatchEvent(new Event('input'));let blocked=false;try{atTestOps.captureDraft(2);}catch(e){blocked=e.message==='GUEST_DETAILS_NOT_APPLIED';}
+   [...editor.querySelectorAll('button')].find(b=>b.textContent==='6종 입력 적용').click();const two=atTestOps.captureDraft(2);
+   atTestRender(3);editor=panel.querySelector('[data-guest-mode="3"]');editor.open=true;const z=editor.querySelector('[data-guest-index="3"]');z.value='1';z.dispatchEvent(new Event('input'));[...editor.querySelectorAll('button')].find(b=>b.textContent==='6종 입력 적용').click();const three=atTestOps.captureDraft(3);
+   const result={blocked,two:two.counts,three:three.counts,twoDetails:two.guestCounts.length,threeDetails:three.guestCounts.length,independent:atTestOps.captureDraft(2).counts[0]===2};atTestOps.restoreDraft(2,{mode:2,counts:[0,0],values:two.values});atTestOps.restoreDraft(3,{mode:3,values:three.values});return result;
+  });assert.deepEqual(guestAudit,{blocked:true,two:[2,0],three:[0,1],twoDetails:12,threeDetails:12,independent:true});pass('six guest categories input and independent mode counts; unconfirmed edits block capture');
   const linkedAudit=await page.evaluate(async()=>{
    const a=AtRealSource103,raw=atTestOps.draftSource(),panel=document.querySelector('#panel'),make=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;},button=(text,fn)=>{const b=make('button',text);b.onclick=fn;return b;};
    let activeMode=2,enabled=true;const changes=[];const payload_json=JSON.stringify(raw.source),sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload_json))),b=>b.toString(16).padStart(2,'0')).join('');
