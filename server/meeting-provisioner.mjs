@@ -1,3 +1,4 @@
+import {requireCurrentSession} from './account-session.mjs';
 /* Trusted initial meeting provisioner. Explicit selected modes, no attendance creation.
  * Default OFF; use only in approved runtime. No client access to provisioning paths.
  */
@@ -23,7 +24,7 @@ export function createMeetingProvisioner({repository,verifyToken,clock=()=>new D
   const modes=[...selectedModes].sort(),mid='meeting-'+meetingDate,rid='rev-1',mp='attendanceMeetings/'+mid,rp=mp+'/attendanceRevisions/'+rid,dp='attendanceMeetingDays/'+meetingDate;
   return repository.transaction(async tx=>{
    const [account,pointer,m,v,d]=await tx.getMany(['userAccounts/'+uid,'sourceImportState/current',mp,rp,dp]);
-   check(account?.role==='MASTER_ADMIN'&&account.account_status==='ACTIVE'&&id(account.person_id),'MASTER_REQUIRED');
+   check(account?.role==='MASTER_ADMIN'&&account.account_status==='ACTIVE'&&id(account.person_id),'MASTER_REQUIRED');requireCurrentSession(account,token.auth_time);
    const owner=await tx.get('people/'+account.person_id);check(owner?.is_active===true&&owner.user_account_uid===uid,'MASTER_LINK_INVALID');
    check(pointer?.sha256===expectedSourceSha&&pointer.revision===expectedSourceRevision,'STALE_SOURCE_POINTER');
    const batch=await tx.get('sourceImportBatches/'+expectedSourceSha);
@@ -31,7 +32,7 @@ export function createMeetingProvisioner({repository,verifyToken,clock=()=>new D
    const source=JSON.parse(batch.payload_json);check(source.schema==='atasst-private-source-v1'&&Array.isArray(source.meeting_dates),'INVALID_SOURCE_SCHEMA');
    const day=source.meeting_dates.filter(x=>x.date===meetingDate);
    check(day.length===1&&day[0].meeting_type===meetingType,'SCHEDULE_MISSING_OR_AMBIGUOUS');
-   const binding=bindingFromSource(source,expectedSourceSha);
+   const binding=bindingFromSource(source,expectedSourceSha,modes);
    const meeting={meeting_id:mid,meeting_date:meetingDate,meeting_type:meetingType,active_revision_id:rid,pending_revision_id:null,latest_finalized_revision_id:null};
    const revision={meeting_id:mid,revision_id:rid,revision_no:1,state:'OPEN',version:0,source_sha256:expectedSourceSha,roster_ids:[...binding.personIds],seat_ids:[...binding.seatIds],selected_modes:modes,item_document_count:0};
    const dayPointer={date:meetingDate,meeting_type:meetingType,source_sha256:expectedSourceSha,meeting_id:mid,revision_id:rid};

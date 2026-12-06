@@ -10,8 +10,9 @@ const modes=[1,2,3];
 // Fixed order: six existing guest categories, each [in-person, zoom].
 export function guestTotals(details){check(arr(details,12),'INVALID_GUEST_DETAILS');const totals=[0,0];details.forEach((v,i)=>totals[i%2]+=v);check(arr(totals,2),'INVALID_GUEST_TOTAL');return totals;}
 function aggregateShape(n,counts,details){check(arr(counts,n===1?6:2),'INVALID_COUNTS');if(details!=null){check(n!==1&&JSON.stringify(guestTotals(details))===JSON.stringify(counts),'GUEST_TOTAL_MISMATCH');}else check(n!==3,'MODE3_GUEST_DETAILS_REQUIRED');}
-export function bindingFromSource(source,sourceSha){
- check(source&&sha(sourceSha)&&Array.isArray(source.people)&&source.people.length>0&&source.people.length<=150&&Array.isArray(source.seats),'SOURCE_BINDING_INVALID');
+export function bindingFromSource(source,sourceSha,selectedModes=[]){
+ const aggregateOnly=selectedModes.length===1&&selectedModes[0]===1;
+ check(source&&sha(sourceSha)&&Array.isArray(source.people)&&(aggregateOnly||source.people.length>0)&&source.people.length<=150&&Array.isArray(source.seats),'SOURCE_BINDING_INVALID');
  const personIds=source.people.map(p=>p.person_id),seatIds=source.seats.map(s=>s.seat_id);
  check(personIds.every(id)&&seatIds.every(s=>id(s)&&!status.includes(s))&&new Set(personIds).size===personIds.length&&new Set(seatIds).size===seatIds.length&&seatIds.length<=300,'SOURCE_ID_INVALID');
  return Object.freeze({sourceSha,personIds:Object.freeze(personIds),seatIds:Object.freeze(seatIds)});
@@ -26,7 +27,7 @@ export function normalizeObservation(mode,personId,value,b){
  if(value==='ZOOM'||value==='ABSENT')return {status:value,position_id:null};
  check(b.seatIds.includes(value),'SEAT_NOT_IN_SOURCE');return {status:'IN_PERSON',position_id:value};
 }
-export function createObservationStore({db,sdk,getUid,sessionValid}){
+export function createObservationStore({db,sdk,getUid,sessionValid,rotateSeats=null}){
  const {doc,collection,runTransaction,getDocFromServer,getDocsFromServer,serverTimestamp,onSnapshot}=sdk;
  const actor=()=>{const uid=getUid();check(id(uid)&&sessionValid(uid),'NOT_AUTHORIZED');return uid;};
  const guard=uid=>check(getUid()===uid&&sessionValid(uid),'STALE_SESSION');
@@ -46,7 +47,7 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
  }
  async function connect(meetingId,revisionId,binding){
   check(id(meetingId)&&id(revisionId),'INVALID_MEETING_ID');const uid=actor(),c={meetingId,revisionId,binding,uid};
-  const [m,v,p]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c)),getDocFromServer(sourcePointer())]);guard(uid);validate(c,read(m),read(v),read(p));return Object.freeze(c);
+  const [m,v,p]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c)),getDocFromServer(sourcePointer())]);guard(uid);validate(c,read(m),read(v),read(p));if(rotateSeats)c.version=read(v).version;return Object.freeze(c);
  }
  // One authenticated resolution: read date pointer plus all three controls once.
  // load/save still perform their own server validation; no persistent cache.
@@ -56,7 +57,7 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
   check(x&&x.date===date&&x.meeting_type===type&&x.source_sha256===binding.sourceSha&&id(x.meeting_id)&&id(x.revision_id),'TODAY_POINTER_MISSING_OR_MISMATCH');
   const c={meetingId:x.meeting_id,revisionId:x.revision_id,binding,uid};
   const [ms,vs,ps]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c)),getDocFromServer(sourcePointer())]);guard(uid);
-  const m=read(ms);validate(c,m,read(vs),read(ps));
+  const m=read(ms);validate(c,m,read(vs),read(ps));if(rotateSeats)c.version=read(vs).version;
   check(m.meeting_date===date&&m.meeting_type===type,'TODAY_MEETING_MISMATCH');
   return Object.freeze(c);
  }
@@ -172,10 +173,14 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
   });}catch(err){fail(err);}
   return close;
  }
- return Object.freeze({connect,connectToday,load,save,saveMode2Chunk,watch,resolveToday});
+ async function saveSeatCycle(c,moves,operationId){
+  guard(c.uid);const r=await rotateSeats({meetingId:c.meetingId,revisionId:c.revisionId,expectedVersion:c.version,moves,operationId});guard(c.uid);
+  check(r?.saved===moves.length,'COMMIT_UNKNOWN');return r.saved;
+ }
+ return Object.freeze({connect,connectToday,load,save,saveMode2Chunk,watch,resolveToday,...(typeof rotateSeats==='function'?{saveSeatCycle}:{})});
 }
 // Capture and diff independent UI states. The adapter never fills unchecked persons automatically.
-export function planChanges(baseline,current,binding){
+export function planChanges(baseline,current,binding,atomicCycles=false){
  const n=baseline.mode;check(n===current.mode&&modes.includes(n),'MODE_MISMATCH');
  const changes=[];
  if(n!==3||current.guestCounts!=null||baseline.guestCounts!=null){
@@ -198,7 +203,11 @@ export function planChanges(baseline,current,binding){
    changes.length=0;
    while(pending.length){
     const i=pending.findIndex(change=>!occupiedSeats.has(change.value));
-    check(i>=0,'SEAT_MOVE_CYCLE');
+    if(i===-1){
+     check(atomicCycles,'SEAT_MOVE_CYCLE');
+     changes.push({moves:pending.map(m=>({personId:m.personId,fromSeat:baseline.values.get(m.personId),toSeat:m.value,revision:m.expectedRevision}))});
+     break;
+    }
     const [change]=pending.splice(i,1);
     occupiedSeats.delete(baseline.values.get(change.personId));
     if(binding.seatIds.includes(change.value))occupiedSeats.add(change.value);

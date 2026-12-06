@@ -1,3 +1,4 @@
+import {serveCandidate} from './local-server.mjs';
 /* Real Admin SDK + Auth Emulator; synthetic IdP tokens only, no live Google OAuth. */
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
@@ -87,4 +88,40 @@ test('actual Auth Emulator disabled account linking and reset preparation cannot
  await assert.rejects(runtime.provisioner.create({...req(),token:login.idToken}),/MASTER_REQUIRED/);
  await assert.rejects(runtime.admin.change({token,targetUid:existing.uid,expectedStatus:'SUSPENDED',expectedVersion:1,nextStatus:'ACTIVE',operationId:'reset-bypass',reason:'synthetic'}),/ADMIN_AUTH_REVIEW_PENDING/);
  assert.equal((await db.doc('userAccounts/'+existing.uid).get()).data().account_status,'SUSPENDED');
+});
+
+test('live Auth Emulator password change, session revocation and fresh re-login complete the linked ADMIN reset',async()=>{
+ const isolated=createCandidateRuntime({db,auth,projectId:project,expectedProjectId:project,mode:'DEMO_ONLY',managementCandidate:true});
+ const token=master.idToken,personId='full-admin',name='Synthetic Full Admin',operationId='full-enroll';
+ await db.doc('people/'+personId).create({is_active:true,display_name:name});
+ const reserved=await isolated.enrollment.reserve({token,personId,name,operationId,reason:'emulator'});
+ const user=await auth.createUser({email:reserved.alias,password:'enroll-demo-only',disabled:true});
+ await isolated.enrollment.linkDisabled({token,operationId,targetUid:user.uid});
+ const job='full-recovery',req={token,operationId:job};
+ await isolated.enrollment.prepareReset({...req,targetUid:user.uid,expectedVersion:0,reason:'emulator recovery'});
+ await auth.updateUser(user.uid,{password:'temporary-demo-only'});
+ await isolated.recoveryReview.recordTemporaryCredential(req);
+ await auth.updateUser(user.uid,{disabled:false});
+ const login=password=>post('signInWithPassword',{email:reserved.alias,password,returnSecureToken:true});
+ const temporary=await login('temporary-demo-only');
+ await post('update',{idToken:temporary.idToken,password:'changed-demo-only',returnSecureToken:true});
+ await new Promise(resolve=>setTimeout(resolve,1200));
+ await auth.revokeRefreshTokens(user.uid);
+ await assert.rejects(isolated.recoveryReview.complete({...req,passwordLoginToken:temporary.idToken}));
+ await new Promise(resolve=>setTimeout(resolve,1100));
+ const fresh=await login('changed-demo-only');
+ assert.equal((await isolated.recoveryReview.complete({...req,passwordLoginToken:fresh.idToken})).state,'COMPLETED');
+ assert.equal((await db.doc('userAccounts/'+user.uid).get()).data().account_status,'ACTIVE');
+ assert.equal((await db.doc('adminPersonReservations/'+personId).get()).data().state,'COMPLETED');
+});
+
+test('loopback server uses a real Emulator token for a scoped request and rejects anonymous or unlinked users',async()=>{
+ const server=await serveCandidate({db,auth,projectId:project,expectedProjectId:project,mode:'DEMO_ONLY',managementCandidate:true});
+ try{
+  const url='http://127.0.0.1:'+server.address().port+'/source/versions';
+  const read=token=>fetch(url,{method:'POST',headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},body:'{}'});
+  assert.equal((await read(null)).status,401);assert.equal((await read(outsider.idToken)).status,403);
+  const response=await read(master.idToken);assert.equal(response.status,200);
+  assert((await response.json()).some(row=>row.current&&row.sha256===hash));
+ }finally{await new Promise(resolve=>server.close(resolve));}
 });

@@ -39,7 +39,10 @@ test('mode3 releases occupied destinations in dependency order and detects cycle
  const after=values=>({mode:3,values:new Map(values)});
  const moves=planChanges(before,after([['a','s2'],['b','s3'],['c','s4']]),binding);
  assert.deepEqual(moves.map(m=>[m.personId,m.expectedRevision]),[['c',3],['b',2],['a',1]]);
- assert.throws(()=>planChanges(before,after([['a','s2'],['b','s1'],['c','ZOOM']]),binding),/SEAT_MOVE_CYCLE/);
+ const swap=after([['a','s2'],['b','s1'],['c','ZOOM']]);
+ assert.throws(()=>planChanges(before,swap,binding),/SEAT_MOVE_CYCLE/);
+ assert.deepEqual(planChanges(before,swap,binding,true),[{personId:'c',expectedRevision:3,value:'ZOOM'},
+  {moves:[{personId:'a',fromSeat:'s1',toSeat:'s2',revision:1},{personId:'b',fromSeat:'s2',toSeat:'s1',revision:2}]}]);
 });
 
 test('all seven mode selections use one attendance total and preserve individual observations',()=>{

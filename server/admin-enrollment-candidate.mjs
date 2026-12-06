@@ -1,3 +1,4 @@
+import {requireCurrentSession} from './account-session.mjs';
 /* PC-only ADMIN onboarding/reset preparation candidate.
  * No passwords, Auth mutations, public signup, or automatic activation.
  * Existing Auth account is manually created DISABLED by authorized PC operator.
@@ -16,15 +17,15 @@ export function checkNewPasswordLength(value){return typeof value==='string'&&va
 export function createAdminEnrollmentCandidate({project,repository,authReader,verifyToken,readNameMatches,clock=()=>new Date(),enabled=false}){
  check(id(project)&&typeof repository?.transaction==='function'&&typeof verifyToken==='function','TRUSTED_ADAPTER_REQUIRED');
  const opPath=op=>'adminEnrollmentJobs/'+op,aliasPath=alias=>'adminAliasReservations/'+hash(alias);
- async function actor(token){check(enabled===true,'ADMIN_ENROLLMENT_NOT_ENABLED');const a=await verifyToken(token);check(id(a?.uid)&&a.firebase?.sign_in_provider==='google.com','MASTER_REQUIRED');return a.uid;}
- async function master(tx,uid){const a=await tx.get('userAccounts/'+uid);check(a?.role==='MASTER_ADMIN'&&a.account_status==='ACTIVE'&&id(a.person_id),'MASTER_REQUIRED');const p=await tx.get('people/'+a.person_id);check(p?.is_active===true&&p.user_account_uid===uid,'MASTER_LINK_INVALID');}
+ async function actor(token){check(enabled===true,'ADMIN_ENROLLMENT_NOT_ENABLED');const a=await verifyToken(token);check(id(a?.uid)&&a.firebase?.sign_in_provider==='google.com','MASTER_REQUIRED');return a;}
+ async function master(tx,uid,authTime){const a=await tx.get('userAccounts/'+uid);check(a?.role==='MASTER_ADMIN'&&a.account_status==='ACTIVE'&&id(a.person_id),'MASTER_REQUIRED');requireCurrentSession(a,authTime);const p=await tx.get('people/'+a.person_id);check(p?.is_active===true&&p.user_account_uid===uid,'MASTER_LINK_INVALID');}
  function at(){const d=clock();check(d instanceof Date&&!Number.isNaN(d.getTime()),'INVALID_CLOCK');return d.toISOString();}
  async function reserve(req){
-  const uid=await actor(req.token),{personId,operationId}=req,name=normal(req.name),alias=legacyAdminAlias(project,name),reason=normal(req.reason);
+  const {uid,auth_time:authTime}=await actor(req.token),{personId,operationId}=req,name=normal(req.name),alias=legacyAdminAlias(project,name),reason=normal(req.reason);
   check(id(personId)&&id(operationId)&&reason.length>0&&reason.length<=300,'INVALID_ENROLLMENT_REQUEST');
   check(typeof readNameMatches==='function','NAME_INVENTORY_REQUIRED');
   return repository.transaction(async tx=>{
-   await master(tx,uid);const person=await tx.get('people/'+personId),existing=await tx.get(opPath(operationId)),reserved=await tx.get(aliasPath(alias));
+   await master(tx,uid,authTime);const person=await tx.get('people/'+personId),existing=await tx.get(opPath(operationId)),reserved=await tx.get(aliasPath(alias));
    const intent={kind:'ENROLL',person_id:personId,alias,actor_uid:uid,reason};
    if(existing){check(Object.entries(intent).every(([k,v])=>existing[k]===v)&&reserved?.operation_id===operationId,'OPERATION_ID_CONFLICT');return {state:existing.state,operationId,alias,replayed:true};}
    check(person?.is_active===true&&!person.user_account_uid,'PERSON_ALREADY_LINKED_OR_INACTIVE');
@@ -38,14 +39,14 @@ export function createAdminEnrollmentCandidate({project,repository,authReader,ve
   });
  }
  async function linkDisabled(req){
-  const uid=await actor(req.token),{operationId,targetUid}=req;check(id(operationId)&&id(targetUid)&&targetUid!==uid,'INVALID_ENROLLMENT_REQUEST');
+  const {uid,auth_time:authTime}=await actor(req.token),{operationId,targetUid}=req;check(id(operationId)&&id(targetUid)&&targetUid!==uid,'INVALID_ENROLLMENT_REQUEST');
   check(typeof authReader?.getUser==='function'&&typeof authReader?.getUserByEmail==='function','AUTH_READER_REQUIRED');
   // Auth and Firestore cannot share a transaction. The PC operator must keep the Auth user disabled.
   const a=await authReader.getUser(targetUid);
   check(a?.uid===targetUid&&a.disabled===true&&typeof a.email==='string'&&a.providerData?.length===1&&a.providerData[0].providerId==='password','DISABLED_PASSWORD_ACCOUNT_REQUIRED');
   const byEmail=await authReader.getUserByEmail(a.email);check(byEmail?.uid===targetUid&&byEmail.disabled===true,'AUTH_ALIAS_MISMATCH');
   return repository.transaction(async tx=>{
-   await master(tx,uid);const j=await tx.get(opPath(operationId));check(j?.kind==='ENROLL'&&j.actor_uid===uid&&id(j.person_id)&&j.alias===a.email,'ENROLLMENT_JOB_MISMATCH');
+   await master(tx,uid,authTime);const j=await tx.get(opPath(operationId));check(j?.kind==='ENROLL'&&j.actor_uid===uid&&id(j.person_id)&&j.alias===a.email,'ENROLLMENT_JOB_MISMATCH');
    const personPath='people/'+j.person_id,ap='userAccounts/'+targetUid,ar=aliasPath(j.alias),pr='adminPersonReservations/'+j.person_id;
    const [person,account,alias,personRes]=await tx.getMany([personPath,ap,ar,pr]);
    check(alias?.operation_id===operationId&&personRes?.operation_id===operationId,'RESERVATION_MISMATCH');
@@ -57,10 +58,10 @@ export function createAdminEnrollmentCandidate({project,repository,authReader,ve
   });
  }
  async function prepareReset(req){
-  const uid=await actor(req.token),{targetUid,operationId,expectedVersion}=req,reason=normal(req.reason);
+  const {uid,auth_time:authTime}=await actor(req.token),{targetUid,operationId,expectedVersion}=req,reason=normal(req.reason);
   check(id(targetUid)&&targetUid!==uid&&id(operationId)&&Number.isSafeInteger(expectedVersion)&&expectedVersion>=0&&reason.length>0&&reason.length<=300,'INVALID_RESET_REQUEST');
   return repository.transaction(async tx=>{
-   await master(tx,uid);const ap='userAccounts/'+targetUid,account=await tx.get(ap),old=await tx.get(opPath(operationId));
+   await master(tx,uid,authTime);const ap='userAccounts/'+targetUid,account=await tx.get(ap),old=await tx.get(opPath(operationId));
    check(account?.role==='ADMIN'&&id(account.person_id)&&['ACTIVE','SUSPENDED'].includes(account.account_status),'EXISTING_ADMIN_REQUIRED');
    const person=await tx.get('people/'+account.person_id);check(person?.user_account_uid===targetUid,'ADMIN_LINK_INVALID');
    const intent={kind:'RESET',target_uid:targetUid,person_id:account.person_id,actor_uid:uid,from_version:expectedVersion,reason};

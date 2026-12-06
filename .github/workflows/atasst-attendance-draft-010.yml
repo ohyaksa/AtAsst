@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [canonical, observations, source, runtime, guest, finalization, management, lifecycle, scale, admin-sdk, auth-runtime, membership]
+        suite: [canonical, observations, source, runtime, guest, finalization, management, lifecycle, scale, admin-sdk, auth-runtime, membership, combined, v2]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:

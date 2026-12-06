@@ -1,3 +1,4 @@
+import {requireCurrentSession} from './account-session.mjs';
 /* Trusted server-only reopen copy. Explicit release gates; no automatic activation.
  * readClosedItems must return all canonical rows within the SAME transaction. */
 import {createHash} from 'node:crypto';
@@ -10,18 +11,19 @@ const int=x=>Number.isSafeInteger(x)&&x>=0;
 const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
 const digest=x=>createHash('sha256').update(JSON.stringify(stable(x))).digest('hex');
 const rp=(m,r)=>'attendanceMeetings/'+m+'/attendanceRevisions/'+r;
-export function createReopenExecutor({repository,verifyToken,readClosedItems,clock=()=>new Date(),enabled=false,allowActivate=false,verifyLegacyInventory=null,strictObservationInventory=false}){
+export function createReopenExecutor({repository,verifyToken,readClosedItems,clock=()=>new Date(),enabled=false,allowActivate=false,verifyLegacyInventory=null,strictObservationInventory=false,sourceSummaryVersion=null}){
  check(typeof repository?.transaction==='function'&&typeof verifyToken==='function','TRUSTED_ADAPTER_REQUIRED');
- async function actor(req){check(enabled===true,'REOPEN_NOT_ENABLED');const v=await verifyToken(req.token);check(id(v?.uid)&&v.firebase?.sign_in_provider==='google.com','MASTER_REQUIRED');return v.uid;}
- async function auth(tx,uid){const a=await tx.get('userAccounts/'+uid);check(a?.role==='MASTER_ADMIN'&&a.account_status==='ACTIVE'&&id(a.person_id),'MASTER_REQUIRED');const p=await tx.get('people/'+a.person_id);check(p?.is_active===true&&p.user_account_uid===uid,'MASTER_LINK_INVALID');}
+ async function actor(req){check(enabled===true,'REOPEN_NOT_ENABLED');const v=await verifyToken(req.token);check(id(v?.uid)&&v.firebase?.sign_in_provider==='google.com','MASTER_REQUIRED');return v;}
+ async function auth(tx,uid,authTime){const a=await tx.get('userAccounts/'+uid);check(a?.role==='MASTER_ADMIN'&&a.account_status==='ACTIVE'&&id(a.person_id),'MASTER_REQUIRED');requireCurrentSession(a,authTime);const p=await tx.get('people/'+a.person_id);check(p?.is_active===true&&p.user_account_uid===uid,'MASTER_LINK_INVALID');}
  async function start(req){
-  const uid=await actor(req),{meetingId,sourceRevisionId,targetRevisionId,jobId,expectedVersion}=req,reason=typeof req.reason==='string'?req.reason.trim():'';
+  const {uid,auth_time:authTime}=await actor(req),{meetingId,sourceRevisionId,targetRevisionId,jobId,expectedVersion}=req,reason=typeof req.reason==='string'?req.reason.trim():'';
   check([meetingId,sourceRevisionId,targetRevisionId,jobId].every(id)&&int(expectedVersion)&&reason.length>0&&reason.length<=300,'INVALID_REOPEN_REQUEST');
   check(typeof readClosedItems==='function','CANONICAL_READER_REQUIRED');
   return repository.transaction(async tx=>{
-   await auth(tx,uid);const mp='attendanceMeetings/'+meetingId,sp=rp(meetingId,sourceRevisionId),tp=rp(meetingId,targetRevisionId),jp='attendanceReopenJobs/'+jobId;
+   await auth(tx,uid,authTime);const mp='attendanceMeetings/'+meetingId,sp=rp(meetingId,sourceRevisionId),tp=rp(meetingId,targetRevisionId),jp='attendanceReopenJobs/'+jobId;
    const [m,s,t,j]=await tx.getMany([mp,sp,tp,jp]);
    check(m?.meeting_id===meetingId&&s?.revision_id===sourceRevisionId&&s.version===expectedVersion,'STALE_REOPEN_SOURCE');
+   if(sourceSummaryVersion!==null)check(s?.finalized_summary?.schema_version===sourceSummaryVersion,'REOPEN_SCHEMA_MISMATCH');
    if(j){check(j.meeting_id===meetingId&&j.source_revision_id===sourceRevisionId&&j.target_revision_id===targetRevisionId&&j.source_version===expectedVersion&&j.created_by===uid&&j.reason===reason&&m.pending_revision_id===targetRevisionId&&t?.reopen_job_id===jobId,'REOPEN_JOB_CONFLICT');return {jobId,status:j.status,copied:j.copied_count,replayed:true};}
    check(!t,'REOPEN_TARGET_EXISTS');const items=await readClosedItems(tx,{meetingId,revisionId:sourceRevisionId});
    const plan=planReopen({meeting:m,sourceRevision:s,sourceItems:items,targetRevisionId,jobId});
@@ -33,9 +35,9 @@ export function createReopenExecutor({repository,verifyToken,readClosedItems,clo
   });
  }
  async function copy(req){
-  const uid=await actor(req),{jobId,expectedIndex}=req;check(id(jobId)&&int(expectedIndex),'INVALID_REOPEN_REQUEST');
+  const {uid,auth_time:authTime}=await actor(req),{jobId,expectedIndex}=req;check(id(jobId)&&int(expectedIndex),'INVALID_REOPEN_REQUEST');
   return repository.transaction(async tx=>{
-   await auth(tx,uid);const jp='attendanceReopenJobs/'+jobId,j=await tx.get(jp);check(j&&[j.meeting_id,j.source_revision_id,j.target_revision_id].every(id),'REOPEN_JOB_MISSING');
+   await auth(tx,uid,authTime);const jp='attendanceReopenJobs/'+jobId,j=await tx.get(jp);check(j&&[j.meeting_id,j.source_revision_id,j.target_revision_id].every(id),'REOPEN_JOB_MISSING');
    const mp='attendanceMeetings/'+j.meeting_id,sp=rp(j.meeting_id,j.source_revision_id),tp=rp(j.meeting_id,j.target_revision_id);
    const [m,s,t]=await tx.getMany([mp,sp,tp]);check(s?.version===j.source_version&&t?.reopen_job_id===jobId&&Array.isArray(j.manifest_item_digests)&&j.manifest_item_digests.length===j.manifest_count,'REOPEN_SOURCE_CHANGED');
    if(expectedIndex===j.next_index-1&&j.last_committed_item_key===j.manifest_item_keys[expectedIndex]){
@@ -54,10 +56,10 @@ export function createReopenExecutor({repository,verifyToken,readClosedItems,clo
  // Atomic observation copy + activation candidate. Requires an independently reviewed legacy
  // inventory verifier (canonical rows and meeting-level occupancy); never infer unknown legacy data.
  async function activate(req){
-  const uid=await actor(req),{jobId}=req;
+  const {uid,auth_time:authTime}=await actor(req),{jobId}=req;
   check(allowActivate===true&&typeof verifyLegacyInventory==='function','REOPEN_ACTIVATION_NOT_ENABLED');check(id(jobId),'INVALID_REOPEN_REQUEST');
   return repository.transaction(async tx=>{
-   await auth(tx,uid);const jp='attendanceReopenJobs/'+jobId,j=await tx.get(jp);check(j&&[j.meeting_id,j.source_revision_id,j.target_revision_id].every(id),'REOPEN_JOB_MISSING');
+   await auth(tx,uid,authTime);const jp='attendanceReopenJobs/'+jobId,j=await tx.get(jp);check(j&&[j.meeting_id,j.source_revision_id,j.target_revision_id].every(id),'REOPEN_JOB_MISSING');
    const mp='attendanceMeetings/'+j.meeting_id,sp=rp(j.meeting_id,j.source_revision_id),tp=rp(j.meeting_id,j.target_revision_id);
    const [m,s,t,p]=await tx.getMany([mp,sp,tp,'sourceImportState/current']);
    if(j.status==='COMPLETED'){check(m?.active_revision_id===j.target_revision_id&&m.latest_finalized_revision_id===j.source_revision_id&&!m.pending_revision_id&&t?.state==='OPEN'&&t.reopen_job_id===jobId,'REOPEN_REPLAY_MISMATCH');return {state:'OPEN',revisionId:j.target_revision_id,replayed:true};}
@@ -66,7 +68,7 @@ export function createReopenExecutor({repository,verifyToken,readClosedItems,clo
    const frozen=s.finalization_candidate,snap=frozen?.snapshot;check(frozen?.digest===s.finalization_digest&&snap&&digest(snap)===frozen.digest&&snap.meeting_id===j.meeting_id&&snap.revision_id===j.source_revision_id&&snap.meeting_date===m.meeting_date&&snap.meeting_type===m.meeting_type,'FROZEN_EVIDENCE_REQUIRED');
    check(p?.sha256===s.source_sha256&&snap.source_sha256===p.sha256,'SOURCE_POINTER_CHANGED');
    const batch=await tx.get('sourceImportBatches/'+p.sha256);check(batch?.schema==='atasst-private-source-v1'&&batch.sha256===p.sha256&&typeof batch.payload_json==='string'&&createHash('sha256').update(batch.payload_json).digest('hex')===p.sha256,'SOURCE_PAYLOAD_INVALID');
-   const binding=bindingFromSource(JSON.parse(batch.payload_json),p.sha256);validateBinding(binding,s);
+   const binding=bindingFromSource(JSON.parse(batch.payload_json),p.sha256,s.selected_modes);validateBinding(binding,s);
    const modes=s.selected_modes;check(Array.isArray(modes)&&modes.length>0&&modes.length<=3&&new Set(modes).size===modes.length&&modes.every(x=>[1,2,3].includes(x))&&JSON.stringify([...modes].sort())===JSON.stringify(snap.selected_modes)&&Array.isArray(snap.evidence)&&snap.evidence.length===modes.length,'MODE_MANIFEST_MISMATCH');
    check(typeof m.meeting_date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(m.meeting_date),'INVALID_MEETING_DATE');
    const dp='attendanceMeetingDays/'+m.meeting_date,day=await tx.get(dp);check(day?.date===m.meeting_date&&day.meeting_id===j.meeting_id&&day.revision_id===j.source_revision_id&&day.meeting_type===m.meeting_type&&day.source_sha256===p.sha256,'REOPEN_DATE_POINTER_MISMATCH');
