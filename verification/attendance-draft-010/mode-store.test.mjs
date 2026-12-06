@@ -14,7 +14,7 @@ const makeStore=(uid)=>createObservationStore({db:db(uid),sdk,getUid:()=>uid,ses
 before(async()=>{
  if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');
  env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:readFileSync(new URL('./firestore.integration.rules',import.meta.url),'utf8')}});
- await env.withSecurityRulesDisabled(async ctx=>{const d=ctx.firestore(),b=sdk.writeBatch(d);for(const uid of ['mode-master','mode-other','mode-admin']){b.set(sdk.doc(d,'userAccounts',uid),{role:uid==='mode-admin'?'ADMIN':'MASTER_ADMIN',account_status:'ACTIVE',person_id:'id-'+uid});b.set(sdk.doc(d,'people','id-'+uid),{is_active:true,user_account_uid:uid});}b.set(sdk.doc(d,'sourceImportState','current'),{sha256:sourceSha,revision:2});b.set(sdk.doc(d,mp),{meeting_id:m,active_revision_id:r,pending_revision_id:null});b.set(sdk.doc(d,rp),{meeting_id:m,state:'OPEN',source_sha256:sourceSha,roster_ids:[...binding.personIds],seat_ids:[...binding.seatIds]});await b.commit();});
+ await env.withSecurityRulesDisabled(async ctx=>{const d=ctx.firestore(),b=sdk.writeBatch(d);for(const uid of ['mode-master','mode-other','mode-admin']){b.set(sdk.doc(d,'userAccounts',uid),{role:uid==='mode-admin'?'ADMIN':'MASTER_ADMIN',account_status:'ACTIVE',person_id:'id-'+uid});b.set(sdk.doc(d,'people','id-'+uid),{is_active:true,user_account_uid:uid});}b.set(sdk.doc(d,'sourceImportState','current'),{sha256:sourceSha,revision:2});b.set(sdk.doc(d,mp),{meeting_id:m,active_revision_id:r,pending_revision_id:null,meeting_date:'2026-12-06',meeting_type:'WEEKEND'});b.set(sdk.doc(d,rp),{meeting_id:m,state:'OPEN',source_sha256:sourceSha,roster_ids:[...binding.personIds],seat_ids:[...binding.seatIds],selected_modes:[1,2,3]});b.set(sdk.doc(d,'attendanceMeetingDays','2026-12-06'),{date:'2026-12-06',meeting_type:'WEEKEND',source_sha256:sourceSha,meeting_id:m,revision_id:r});await b.commit();});
  store=makeStore('mode-master');c=await store.connect(m,r,binding);
 });
 after(async()=>env?.cleanup());
@@ -91,3 +91,14 @@ test('atomic source switch plus attendance write denied by getAfter source guard
  await assertFails(batch.commit());assert.equal((await sdk.getDocFromServer(sdk.doc(d,'sourceImportState','current'))).data().sha256,sourceSha);
 });
 
+
+test('published integration guard rejects unselected modes and incorrect day binding even by direct SDK',async()=>{
+ const d=db('mode-master'),target=rp+'/modeObservations/mode2/items/p25',day='attendanceMeetingDays/2026-12-06';
+ const row={person_id:'p25',status:'ZOOM',position_id:null,source_sha256:sourceSha,revision:1,operation_id:'gate-test',updated_by:'mode-master',updated_at:sdk.serverTimestamp()};
+ const patch=async (path,data)=>env.withSecurityRulesDisabled(ctx=>sdk.updateDoc(sdk.doc(ctx.firestore(),path),data));
+ await patch(rp,{selected_modes:[1,3]});await assertFails(sdk.setDoc(sdk.doc(d,target),row));await assertFails(sdk.getDocFromServer(sdk.doc(d,target)));
+ await patch(rp,{selected_modes:[1,2,2]});await assertFails(sdk.setDoc(sdk.doc(d,target),row));
+ await patch(rp,{selected_modes:[1,2,3]});await patch(day,{revision_id:'wrong'});await assertFails(sdk.setDoc(sdk.doc(d,target),row));
+ await patch(day,{revision_id:r,meeting_type:'OTHER'});await assertFails(sdk.setDoc(sdk.doc(d,target),row));
+ await patch(day,{meeting_type:'WEEKEND'});await sdk.setDoc(sdk.doc(d,target),row);assert.equal((await sdk.getDocFromServer(sdk.doc(d,target))).data().status,'ZOOM');
+});
