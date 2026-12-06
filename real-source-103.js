@@ -293,10 +293,11 @@
   function draftSource(){if(!allowed())throw Error("SOURCE_UNAVAILABLE");return {source,sourceSha};}
   function captureDraft(n){if(!allowed())throw Error("SOURCE_UNAVAILABLE");if(guestEdits.has(n))throw Error("GUEST_DETAILS_NOT_APPLIED");if(n===2)return {mode:2,values:new Map(mode2),counts:[...temp],...(guest2?{guestCounts:[...guest2]}:{})};if(n===3)return {mode:3,values:new Map(mode3),...(guest3?{guestCounts:[...guest3],counts:guestSum(guest3)}:{})};throw Error("INVALID_MODE");}
   function restoreDraft(n,data){if(!allowed()||data.mode!==n)throw Error("SOURCE_UNAVAILABLE");if(n===2){mode2=new Map(data.values);temp.splice(0,2,...data.counts);guest2=data.guestCounts?[...data.guestCounts]:null;guestEdits.delete(2);mode2Done=false;const a=live2?.()??false;return linked()?(live3?.()??a):a;}if(n===3){mode3=new Map(data.values);guest3=data.guestCounts?[...data.guestCounts]:null;guestEdits.delete(3);undo3=null;const a=live3?.()??false;return linked()?(live2?.()??a):a;}throw Error("INVALID_MODE");}
+  function refreshProjection(){live2?.();live3?.();}
   function rememberView(){const v=view3Snapshot?.();if(v)view3=v;view3Snapshot=null;live2=null;live3=null;}
   function hasInput(){return mode2.size>0||mode3.size>0||temp.some(Boolean)||guest2!==null||guest3!==null||guestEdits.size>0;}
   function todayMeeting(day){return allowed()?todayFromSource(source,day):{state:"UNAVAILABLE",date:day,types:[]};}
-  return {clear,load,renderMode:(parent,n)=>n===2?renderMode2(parent):renderMode3(parent),renderPage,draftSource,captureDraft,restoreDraft,rememberView,hasInput,todayMeeting};
+  return {clear,load,renderMode:(parent,n)=>n===2?renderMode2(parent):renderMode3(parent),renderPage,draftSource,captureDraft,restoreDraft,refreshProjection,rememberView,hasInput,todayMeeting};
  }
  root.AtRealSource103=Object.freeze({create,decode,PATH,seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle,todayFromSource,appointmentRole,appointmentPlan,monthEnd,projectModes,modePriority});
 })(globalThis);

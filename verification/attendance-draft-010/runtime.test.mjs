@@ -37,11 +37,13 @@ test('linked peer server updates preserve independent local pending records and 
  const rt=createAttendanceRuntime({store,source:()=>({source,sourceSha}),today:()=>day,capture:n=>state.get(n),restore:(n,x)=>state.set(n,{mode:n,values:new Map(x.values),counts:[...x.counts],guestCounts:x.guestCounts}),isPending:n=>pending.has(n),clearPending:n=>pending.delete(n),authorized:()=>true,linkedModes:()=>[2,3],notify:x=>last=x,operationId:()=> 'peer-'+(++seq)});
  const wait=async fn=>{for(let i=0;i<150;i++){if(fn())return;await new Promise(r=>setTimeout(r,40));}throw Error('PEER_TIMEOUT');};
  try{
-  await rt.connect(2);assert.equal(last.peerMode,3);assert.equal(last.peerState,'SYNCED');
+  await rt.connect(2);assert.equal(last.peerMode,3);assert.equal(last.peerState,'SYNCED');assert(last.projectionReady);
   const c2=await other.connect(m,r,binding);await other.save(c2,3,{personId:'p30',value:'ZOOM',expectedRevision:0,operationId:'peer-remote'});
   await wait(()=>state.get(3)?.values.get('p30')==='ZOOM');
   pending.add(3);state.get(3).values.set('p31','ABSENT');await other.save(c2,3,{personId:'p32',value:'ZOOM',expectedRevision:0,operationId:'peer-remote2'});
-  await wait(()=>last.peerState==='LOCAL_PENDING');assert.equal(state.get(3).values.get('p31'),'ABSENT');assert(!state.get(3).values.has('p32'));
+  await wait(()=>last.peerState==='LOCAL_PENDING');assert(last.projectionReady);assert.equal(state.get(3).values.get('p31'),'ABSENT');assert(!state.get(3).values.has('p32'));
   assert(!state.get(2).values.has('p30'));rt.clear();assert.equal(rt.current().peerMode,null);
  }finally{rt.clear();}
 });
+
+test('new context with pending or failed peer cannot project previous meeting records',async()=>{const state=new Map(),pending=new Set(),day={date:'2026-12-06',state:'ONE',types:['WEEKEND']};let ref='a',fail=false,last;const record=(n)=>({mode:n,values:new Map([[ref,'ZOOM']]),revisions:new Map([[ref,1]]),counts:[0,0],countRevision:1});const fake={resolveToday:async()=>({meetingId:ref,revisionId:'r'}),connect:async(m,r,binding)=>({meetingId:m,revisionId:r,binding}),load:async(c,n)=>{if(n===3&&fail)throw Error('READ_DENIED');return record(n);}};const rt=createAttendanceRuntime({store:fake,source:()=>({source,sourceSha}),today:()=>day,capture:n=>state.get(n),restore:(n,x)=>state.set(n,x),isPending:n=>pending.has(n),clearPending:n=>pending.delete(n),authorized:()=>true,linkedModes:()=>[2,3],notify:x=>last=x});await rt.connect(2);assert(last.projectionReady);ref='b';pending.add(3);await rt.connect(2);assert.equal(last.peerState,'LOCAL_PENDING');assert(!last.projectionReady);assert(state.get(3).values.has('a'));pending.delete(3);fail=true;await rt.connect(2);assert.equal(last.peerState,'READ_BLOCKED');assert(!last.projectionReady);fail=false;await rt.reload(2);assert(last.projectionReady);assert(state.get(3).values.has('b'));rt.clear();assert(!rt.current().serverAttempted);});

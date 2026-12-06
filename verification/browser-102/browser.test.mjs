@@ -175,6 +175,7 @@ try{
    const source=()=>atTestOps.draftSource(),raw=source(),binding=bindingFromSource(raw.source,raw.sourceSha),values=new Map(),pending=new Set([2]),day={date:'2026-12-06',state:'ONE',types:['WEEKEND']};let seq=0,active=true,counts=[0,0,0,0,0,0];
    function record(n){if(!values.has(n))values.set(n,{mode:n,values:new Map(),revisions:new Map(),counts:Array(n===1?6:2).fill(0),countRevision:0});return values.get(n);}
    const store={resolveToday:async()=>({meetingId:'m',revisionId:'r'}),connect:async()=>({binding}),load:async(c,n)=>{const x=record(n);return {...x,values:new Map(x.values),revisions:new Map(x.revisions),counts:[...x.counts]};},save:async(c,n,x)=>{const r=record(n);if(x.personId){if(x.value==null)r.values.delete(x.personId);else r.values.set(x.personId,x.value);r.revisions.set(x.personId,x.expectedRevision+1);}else{r.counts=[...x.counts];r.countRevision++;}return x.expectedRevision+1;}};
+   let chunks=0;store.saveMode2Chunk=async(c,changes)=>{chunks++;for(const x of changes)await store.save(c,2,x);return changes.length;};
    const rt=createAttendanceRuntime({store,source,today:()=>day,capture:n=>n===1?{mode:1,counts:[...counts]}:atTestOps.captureDraft(n),restore:(n,b)=>{if(n===1)counts=[...b.counts];else atTestOps.restoreDraft(n,b);},isPending:n=>pending.has(n),clearPending:n=>pending.delete(n),authorized:()=>active,operationId:()=> 'browser-'+(++seq)});
    const result={};try{await rt.connect(2);}catch(e){result.pending=e.message==='LOCAL_INPUT_REQUIRES_CONFIRMATION';}
    atTestRender(2);await rt.connect(2,{discard:true});const row=document.querySelector('.real-mode2-person'),face=row.querySelector('[data-status="IN_PERSON"]');face.click();result.mode2Dirty=rt.dirty();
@@ -183,8 +184,8 @@ try{
    atTestRender(3);await rt.connect(3);document.querySelector('[data-seat-id="s0"]').click();document.querySelector('.real-inline-picker .real-name').click();await rt.save(3);result.mode3Saved=record(3).values.size===1;
    atTestRender(2);await rt.connect(2);result.mode2Restored=document.querySelector('.real-mode2-person [data-status="IN_PERSON"]').getAttribute('aria-pressed')==='true';
    await rt.connect(1);counts[0]=7;await rt.save(1);result.mode1Saved=record(1).counts[0]===7;
-   day.date='2026-12-07';try{await rt.save(1);}catch(e){result.dayBlocked=e.message==='MEETING_DAY_CHANGED';}rt.clear();return result;
-  });assert.deepEqual(integration,{pending:true,mode2Dirty:true,blocked:true,mode2Saved:true,mode3Saved:true,mode2Restored:true,mode1Saved:true,dayBlocked:true});pass('latest actual mode UI runtime integration and independent save/restore (isolated store)');
+   day.date='2026-12-07';try{await rt.save(1);}catch(e){result.dayBlocked=e.message==='MEETING_DAY_CHANGED';}result.chunkPath=chunks===1;rt.clear();return result;
+  });assert.deepEqual(integration,{pending:true,mode2Dirty:true,blocked:true,mode2Saved:true,mode3Saved:true,mode2Restored:true,mode1Saved:true,dayBlocked:true,chunkPath:true});pass('latest actual mode UI runtime integration and independent save/restore (isolated store)');
   await page.evaluate(()=>{
    const panel=document.querySelector('#panel'),make=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;},button=(text,fn)=>{const b=make('button',text);b.type='button';b.onclick=fn;return b;};
    const data={schema:'atasst-private-source-v1',people:[{person_id:'p1',display_name:'시험',gender:'남자',group_id:'g1',group_name:'G1',source_group_history:{},source_attendee_type:''}],vehicles:[],meeting_dates:[],appointments:[],seats:[],source_files:[]};
