@@ -69,3 +69,5 @@ Monthly/range (max 367 days), all/regular selection, totals and group report cop
 Existing linked ADMIN only: inspect and optional suspend/reactivate with actor Google master, reverse UID link, status/version CAS, reason and atomic audit operation ID. No MASTER_ADMIN edits or self edits, no password/credentials, no Firebase Auth provisioning, no role expansion. Proposed admin_status_version field and adminStatusEvents collection require review; gate false, no operational writer/endpoint. Recovery of Auth credentials and first provisioning remain separate. Existing master-only Rules unchanged for identity.
 
 Management Emulator regression uses synthetic fixture and actual Firestore transactions via a test facade (create guarded by prior reads). Reopen cursor, prior CLOSED stats/read access, client denial for target copy and job, and existing ADMIN status audit tested. No production execution.
+
+Reopen preserves raw Firestore field types (including Timestamp) rather than structuredClone stripping prototypes; Emulator fixture now verifies an original timestamp survives exact copy. No original item mutations.

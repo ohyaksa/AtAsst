@@ -17,5 +17,5 @@ export function nextReopenCopy({meeting,sourceRevision,targetRevision,job,expect
  check(expectedIndex===job.next_index,'STALE_REOPEN_CURSOR');
  if(job.next_index===job.manifest_count)return {complete:true,activationAllowed:false};
  const key=job.manifest_item_keys[job.next_index];check(id(key)&&sourceItem?.participant_key===key&&targetItem==null,'REOPEN_ITEM_MISMATCH_OR_ALREADY_EXISTS');
- return {complete:false,key,item:structuredClone(sourceItem),jobPatch:{next_index:job.next_index+1,copied_count:job.copied_count+1,last_committed_item_key:key},activationAllowed:false};
+ return {complete:false,key,item:{...sourceItem},jobPatch:{next_index:job.next_index+1,copied_count:job.copied_count+1,last_committed_item_key:key},activationAllowed:false};
 }
