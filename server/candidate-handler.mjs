@@ -11,7 +11,7 @@ export function createCandidateHandler(config){
   ['/admin/reserve',runtime.enrollment.reserve],['/admin/link-disabled',runtime.enrollment.linkDisabled],['/admin/reset',runtime.enrollment.prepareReset],
   ['/admin/temporary',runtime.recoveryReview.recordTemporaryCredential],['/admin/complete',runtime.recoveryReview.complete],['/admin/master-grant',runtime.redeemMasterGrant],
   ['/source/versions',runtime.sourceManagement?.versions],['/source/restore',runtime.sourceManagement?.restore],
-  ['/source/appointment',runtime.sourceManagement?.saveAppointment],['/settings/appointment-permission',runtime.sourceManagement?.setAppointmentPermission]
+  ['/source/appointment',runtime.sourceManagement?.saveAppointment],['/settings/appointment-permission/inspect',runtime.sourceManagement?.inspectAppointmentPermission],['/settings/appointment-permission',runtime.sourceManagement?.setAppointmentPermission]
  ]);
  return async request=>{
   const headers={'cache-control':'no-store'},reply=(value,status)=>Response.json(value,{status,headers});

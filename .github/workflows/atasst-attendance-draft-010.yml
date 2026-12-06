@@ -2,6 +2,7 @@ name: AtAsst attendance draft 010
 on:
   push:
     paths:
+      - 'verification/RELEASE-1208.md'
       - 'attendance-draft-engine.mjs'
       - 'attendance-mode-store.mjs'
       - 'attendance-ui-bridge.mjs'
@@ -44,5 +45,6 @@ jobs:
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           npm ci --no-audit --no-fund
       - run: python3 test_firebase_readonly_preflight.py
+      - run: python3 test_release_mapping.py
       - run: npm run test:domain
       - run: npm run test:${{ matrix.suite }}

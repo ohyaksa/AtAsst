@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const {chromium}=await import(pathToFileURL(join(process.env.RUNNER_TEMP,'atasst-browser-102/node_modules/playwright/index.mjs')).href);
-const allowed=new Set(['index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','atasst-haptic.js','atasst-settings.js','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-mode-store.mjs','attendance-comparison.mjs','closed-stats-ui.mjs','server/closed-statistics.mjs','server/canonical-close.mjs','server/mode-summary.mjs']);
+const allowed=new Set(['attendance-release-menu.mjs','index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','atasst-haptic.js','atasst-settings.js','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-mode-store.mjs','attendance-comparison.mjs','closed-stats-ui.mjs','server/closed-statistics.mjs','server/canonical-close.mjs','server/mode-summary.mjs']);
 const server=createServer(async(req,res)=>{const p=new URL(req.url,'http://localhost').pathname.slice(1)||'index.html';if(!allowed.has(p)){res.writeHead(404);res.end();return;}try{const file=await readFile(p);res.writeHead(200,{'Content-Type':p.endsWith('.css')?'text/css':/\.m?js$/.test(p)?'application/javascript':'text/html; charset=utf-8'});res.end(file);}catch{res.writeHead(500);res.end();}});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin='http://127.0.0.1:'+server.address().port;
@@ -47,6 +47,17 @@ try{
   await context.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort());
   const page=await context.newPage();await page.goto(origin+'/index.html');
   await page.waitForFunction(()=>!!globalThis.AtRealSource103);
+  const flow=await page.evaluate(async()=>{
+   const {createReleaseMenu}=await import('/attendance-release-menu.mjs'),box=document.createElement('section'),calls=[];
+   const req={meeting_id:'m',active_revision_id:'r'},rev={state:'OPEN',version:0,revision_no:1,item_document_count:1};
+   const menu=createReleaseMenu({session:()=>()=>true,dirty:()=>false,today:()=>({state:'ONE',date:'2026-12-07',types:['WEEKEND']}),source:async()=>({sha256:'x',revision:1}),modes:()=>[2],
+    read:async(...path)=>path.length===4?rev:path[0]==='attendanceMeetingDays'?{meeting_id:'m',revision_id:'r'}:req,
+    call:async(path)=>{calls.push(path);return ({'/attendance/preview':{blockers:[],discrepancies:[],preferred_mode:2,totals:{total:1},digest:'d'},'/attendance/freeze':{attempt_id:'a',digest:'d',version:1},'/attendance/complete':{official:true},'/reopen/start':{copied:0}})[path]??{};}});
+   const confirmOld=window.confirm,promptOld=window.prompt;window.confirm=()=>true;window.prompt=()=>'synthetic';
+   try{menu.attendance(box);const b=box.querySelectorAll('button');await b[0].onclick();await b[1].onclick();rev.state='CLOSED';await b[2].onclick();menu.appointment(box);await box.querySelector('button:last-of-type').onclick();return calls;}
+   finally{window.confirm=confirmOld;window.prompt=promptOld;}
+  });
+  assert.deepEqual(flow,['/attendance/provision','/attendance/preview','/attendance/freeze','/attendance/complete','/reopen/start','/reopen/copy','/reopen/activate','/source/appointment']);pass('local menu invokes verified lifecycle and appointment adapters');
   await page.evaluate(async()=>{
    const panel=document.querySelector('#panel');
    const make=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};

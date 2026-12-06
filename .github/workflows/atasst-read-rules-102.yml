@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - 'verification/RELEASE-1208.md'
       - 'verification/release-read-102/**'
       - '.github/workflows/atasst-read-rules-102.yml'
 permissions:

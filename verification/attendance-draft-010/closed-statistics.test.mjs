@@ -9,3 +9,13 @@ test('monthly report uses current finalized pointer even with another OPEN revis
 test('invalid pointer, duplicate meeting and missing summary fail closed',()=>{assert.throws(()=>selectClosed(meeting,{...revision,state:'OPEN'}));assert.throws(()=>closedPeriodReport([{meeting,revision},{meeting,revision}],monthlyBounds('2026-12')));assert.throws(()=>selectClosed(meeting,{...revision,finalized_summary:{...summary,all:{...all,zoom_count:9}}}));});
 test('group report only historical regular members and verifies count',()=>{const r=closedGroupReport(meeting,revision,items,'g1');assert.equal(r.inPerson.length,1);assert.equal(r.absent.length,1);assert.equal(r.zoom.length,0);assert(r.text.includes('미참석 1명'));assert.throws(()=>closedGroupReport(meeting,revision,items.slice(0,2),'g1'));});
 test('reopen plan preserves source and previous official pointer; copy one with cursor',()=>{const p=planReopen({meeting,sourceRevision:revision,sourceItems:items,targetRevisionId:'r3',jobId:'j'});assert.deepEqual(p.meetingPatch,{pending_revision_id:'r3'});assert.equal(p.target.state,'COPY_IN_PROGRESS');assert.equal(p.target.revision_no,3);assert.equal(p.activationAllowed,false);const m={...meeting,...p.meetingPatch},job=p.job,src=items.find(i=>i.participant_key===job.manifest_item_keys[0]);const x=nextReopenCopy({meeting:m,sourceRevision:revision,targetRevision:p.target,job,expectedIndex:0,sourceItem:src,targetItem:null});assert.deepEqual(x.item,src);assert.equal(x.jobPatch.next_index,1);assert.equal(m.latest_finalized_revision_id,'r');assert.throws(()=>nextReopenCopy({meeting:m,sourceRevision:revision,targetRevision:p.target,job:{...job,...x.jobPatch},expectedIndex:0,sourceItem:src,targetItem:null}),/STALE_REOPEN_CURSOR/);assert.throws(()=>nextReopenCopy({meeting:m,sourceRevision:revision,targetRevision:p.target,job,expectedIndex:0,sourceItem:src,targetItem:src}));});
+test('mixed CLOSED v1 and v2 month preserves v1 guest items and propagates uncollected regular totals',()=>{
+ const before=structuredClone({meeting,revision,items});
+ const aggregate={...all,item_count:null,absent_count:null,unconfirmed_count:null,audience_seat_assigned_count:null,audience_seat_unassigned_count:null};
+ const m={...meeting,meeting_id:'second',meeting_date:'2026-12-07'};
+ const r={...revision,meeting_id:m.meeting_id,item_document_count:0,finalized_summary:{schema_version:2,preferred_mode:1,all:aggregate,regular:null,guest:null}};
+ const pairs=[{meeting,revision},{meeting:m,revision:r}],range=monthlyBounds('2026-12');
+ assert.equal(closedPeriodReport(pairs,range).total,4);
+ assert.equal(closedPeriodReport(pairs,{...range,view:'regular'}).total,null);
+ assert.deepEqual({meeting,revision,items},before);
+});

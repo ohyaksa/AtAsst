@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - 'verification/RELEASE-1208.md'
       - 'verification/source-intake-105/**'
       - '.github/workflows/atasst-source-intake-105.yml'
 permissions:
