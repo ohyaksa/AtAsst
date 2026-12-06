@@ -41,16 +41,21 @@ service cloud.firestore {
   function oi(m,r,n,p){return /databases/$(database)/documents/attendanceMeetings/$(m)/attendanceRevisions/$(r)/modeObservations/$(n)/items/$(p);}
   function ol(m,r,s){return /databases/$(database)/documents/attendanceMeetings/$(m)/attendanceRevisions/$(r)/modeObservations/mode3/seatLocks/$(s);}
   function dayPath(date){return /databases/$(database)/documents/attendanceMeetingDays/$(date);}
-  function validObservationDay(m,r){
-   let meet=get(mt(m)).data;
+  function validObservationDay(meet,v,m,r){
    let d=get(dayPath(meet.meeting_date)).data;
-   return meet.meeting_date is string && meet.meeting_date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && d.date==meet.meeting_date && d.meeting_id==m && d.revision_id==r && d.meeting_type==meet.meeting_type && d.source_sha256==observationRevision(m,r).source_sha256;
+   return d.date==meet.meeting_date && d.meeting_id==m && d.revision_id==r && d.meeting_type==meet.meeting_type && d.source_sha256==v.source_sha256;
   }
-  function selectedMode(m,r,n){
-   let s=observationRevision(m,r).selected_modes;
+  function selectedMode(s,n){
    return s is list && s.size()>0 && s.size()<=3 && s.hasOnly([1,2,3]) && s.toSet().size()==s.size() && ((n=='mode1' && 1 in s)||(n=='mode2' && 2 in s)||(n=='mode3' && 3 in s));
   }
-  function observationOpen(m,r,n){return master() && activeOpen(m,r) && get(statePath()).data.sha256==observationRevision(m,r).source_sha256 && sha(observationRevision(m,r).source_sha256) && observationRevision(m,r).roster_ids is list && observationRevision(m,r).roster_ids.size()<=150 && observationRevision(m,r).seat_ids is list && observationRevision(m,r).seat_ids.size()<=300 && selectedMode(m,r,n) && validObservationDay(m,r);}
+  function observationOpen(m,r,n){
+   let meet=get(mt(m)).data;
+   let v=get(rv(m,r)).data;
+   return master() && meet.meeting_id==m && meet.active_revision_id==r && meet.get('pending_revision_id',null)==null && v.meeting_id==m && v.state=='OPEN'
+    && sha(v.source_sha256) && get(statePath()).data.sha256==v.source_sha256
+    && v.roster_ids is list && v.roster_ids.size()<=150 && v.seat_ids is list && v.seat_ids.size()<=300
+    && selectedMode(v.selected_modes,n) && meet.meeting_date is string && meet.meeting_date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && validObservationDay(meet,v,m,r);
+  }
   function sourceStillCurrent(m,r){return getAfter(statePath()).data.sha256==observationRevision(m,r).source_sha256;}
   function obsMeta(x,m,r){return x.source_sha256==observationRevision(m,r).source_sha256 && x.revision is int && x.revision>=1 && safeId(x.operation_id) && x.updated_by==request.auth.uid && x.updated_at==request.time;}
   function countOK(v){return v is int && v>=0 && v<=9999;}
