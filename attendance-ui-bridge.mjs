@@ -2,10 +2,10 @@
 import {bindingFromSource,planChanges} from './attendance-mode-store.mjs';
 const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const sameMap=(a,b)=>a.size===b.size&&[...a].every(([k,v])=>b.get(k)===v&&b.has(k));
-function sameBaseline(a,b){return a.mode===b.mode&&a.countRevision===b.countRevision&&eq(a.counts,b.counts)&&sameMap(a.values,b.values)&&sameMap(a.revisions,b.revisions);}
+function sameBaseline(a,b){return a.mode===b.mode&&a.countRevision===b.countRevision&&eq(a.counts,b.counts)&&eq(a.guestCounts??null,b.guestCounts??null)&&sameMap(a.values,b.values)&&sameMap(a.revisions,b.revisions);}
 function dirtyState(b,u){
  if(!b||!u||b.mode!==u.mode)return true;
- return (b.mode!==3&&!eq(b.counts,u.counts))||(b.mode!==1&&!sameMap(b.values,u.values));
+ return ((b.mode!==3||b.guestCounts!=null||u.guestCounts!=null)&&!eq(b.counts,u.counts))||!eq(b.guestCounts??null,u.guestCounts??null)||(b.mode!==1&&!sameMap(b.values,u.values));
 }
 export function createDraftUIBridge({store,source,capture,restore,operationId=()=>crypto.randomUUID(),notify=()=>{}}){
  let session=null,baseline=null,busy=false,blocked=false,offline=false,remotePending=false,epoch=0,unsubscribe=null,refreshing=false,queued=false;

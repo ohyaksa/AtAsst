@@ -42,7 +42,8 @@ service cloud.firestore {
   function sourceStillCurrent(m,r){return getAfter(statePath()).data.sha256==observationRevision(m,r).source_sha256;}
   function obsMeta(x,m,r){return x.source_sha256==observationRevision(m,r).source_sha256 && x.revision is int && x.revision>=1 && safeId(x.operation_id) && x.updated_by==request.auth.uid && x.updated_at==request.time;}
   function countOK(v){return v is int && v>=0 && v<=9999;}
-  function countsShape(x,m,r,n){return x.keys().hasOnly(['counts','source_sha256','revision','operation_id','updated_by','updated_at']) && obsMeta(x,m,r) && x.counts is list && ((n=='mode1' && x.counts.size()==6 && countOK(x.counts[2]) && countOK(x.counts[3]) && countOK(x.counts[4]) && countOK(x.counts[5])) || (n=='mode2' && x.counts.size()==2)) && countOK(x.counts[0]) && countOK(x.counts[1]);}
+  function guestShape(x,n){let g=x.get('guest_counts',null);return g==null ? n!='mode3' : (n in ['mode2','mode3'] && g is list && g.size()==12 && countOK(g[0]) && countOK(g[1]) && countOK(g[2]) && countOK(g[3]) && countOK(g[4]) && countOK(g[5]) && countOK(g[6]) && countOK(g[7]) && countOK(g[8]) && countOK(g[9]) && countOK(g[10]) && countOK(g[11]) && x.counts[0]==g[0]+g[2]+g[4]+g[6]+g[8]+g[10] && x.counts[1]==g[1]+g[3]+g[5]+g[7]+g[9]+g[11]);}
+  function countsShape(x,m,r,n){return x.keys().hasOnly(['counts','guest_counts','source_sha256','revision','operation_id','updated_by','updated_at']) && obsMeta(x,m,r) && x.counts is list && ((n=='mode1' && x.counts.size()==6 && countOK(x.counts[2]) && countOK(x.counts[3]) && countOK(x.counts[4]) && countOK(x.counts[5])) || (n in ['mode2','mode3'] && x.counts.size()==2)) && countOK(x.counts[0]) && countOK(x.counts[1]) && guestShape(x,n);}
   function obsPerson(x,m,r,n,p){return x.keys().hasOnly(['person_id','status','position_id','source_sha256','revision','operation_id','updated_by','updated_at']) && obsMeta(x,m,r) && safeId(p) && x.person_id==p && p in observationRevision(m,r).roster_ids && x.status in ['IN_PERSON','ZOOM','ABSENT','UNSELECTED'] && ((n=='mode2' && x.position_id==null) || (n=='mode3' && ((x.status=='IN_PERSON' && safeId(x.position_id) && x.position_id in observationRevision(m,r).seat_ids) || (x.status!='IN_PERSON' && x.position_id==null))));}
   function obsNext(x){return x.revision==resource.data.revision+1 && x.operation_id!=resource.data.operation_id && x.source_sha256==resource.data.source_sha256;}
   function obsLockAfter(m,r,p,s){return s==null || (existsAfter(ol(m,r,s)) && getAfter(ol(m,r,s)).data.person_id==p && getAfter(ol(m,r,s)).data.position_id==s);}
@@ -50,7 +51,7 @@ service cloud.firestore {
   match /attendanceMeetings/{m}/attendanceRevisions/{r}/modeObservations/{n}{
    allow get: if observationOpen(m,r) && n in ['mode1','mode2','mode3'];
    allow create: if observationOpen(m,r) && sourceStillCurrent(m,r) && countsShape(request.resource.data,m,r,n) && request.resource.data.revision==1;
-   allow update: if observationOpen(m,r) && sourceStillCurrent(m,r) && countsShape(request.resource.data,m,r,n) && obsNext(request.resource.data);
+   allow update: if observationOpen(m,r) && sourceStillCurrent(m,r) && countsShape(request.resource.data,m,r,n) && obsNext(request.resource.data) && (resource.data.get('guest_counts',null)==null || request.resource.data.get('guest_counts',null)!=null);
    allow list,delete: if false;
    match /items/{p}{
     allow get,list: if observationOpen(m,r) && n in ['mode2','mode3'];

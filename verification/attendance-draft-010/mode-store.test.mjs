@@ -102,3 +102,12 @@ test('atomic source switch plus attendance write denied by getAfter source guard
  batch.set(sdk.doc(d,target),{person_id:'p20',status:'ZOOM',position_id:null,source_sha256:sourceSha,revision:1,operation_id:'mixed',updated_by:'mode-master',updated_at:sdk.serverTimestamp()});
  await assertFails(batch.commit());assert.equal((await sdk.getDocFromServer(sdk.doc(d,'sourceImportState','current'))).data().sha256,sourceSha);
 });
+
+test('guest details CAS, explicit zero, no legacy fabrication, totals and Rules enforcement',async()=>{
+ const before=await store.load(c,2);assert.equal(before.guestCounts,null);
+ const g=[1,0,0,1,2,0,0,0,0,0,0,0];const rev=await store.save(c,2,{counts:[3,1],guestCounts:g,expectedRevision:before.countRevision,operationId:'guest2'});assert.deepEqual((await store.load(c,2)).guestCounts,g);
+ await assert.rejects(store.save(c,2,{counts:[4,1],guestCounts:g,expectedRevision:rev,operationId:'guest-bad'}),/GUEST_TOTAL_MISMATCH/);
+ await assert.rejects(store.save(c,2,{counts:[3,1],expectedRevision:rev,operationId:'guest-remove'}),/GUEST_DETAILS_REQUIRED/);
+ const zeros=Array(12).fill(0);await store.save(c,3,{counts:[0,0],guestCounts:zeros,expectedRevision:0,operationId:'guest3zero'});assert.deepEqual((await store.load(c,3)).guestCounts,zeros);
+ const d=db('mode-master');await assertFails(sdk.setDoc(sdk.doc(d,rp+'/modeObservations/mode3'),{counts:[1,0],guest_counts:zeros,source_sha256:sourceSha,revision:2,operation_id:'direct-bad-guest',updated_by:'mode-master',updated_at:sdk.serverTimestamp()}));
+});

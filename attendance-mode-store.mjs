@@ -7,6 +7,9 @@ const count=x=>Number.isSafeInteger(x)&&x>=0&&x<=9999;
 const arr=(v,n)=>Array.isArray(v)&&v.length===n&&v.every(count);
 const equalSet=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&new Set(a).size===a.length&&new Set(b).size===b.length&&a.every(x=>b.includes(x));
 const modes=[1,2,3];
+// Fixed order: six existing guest categories, each [in-person, zoom].
+export function guestTotals(details){check(arr(details,12),'INVALID_GUEST_DETAILS');const totals=[0,0];details.forEach((v,i)=>totals[i%2]+=v);check(arr(totals,2),'INVALID_GUEST_TOTAL');return totals;}
+function aggregateShape(n,counts,details){check(arr(counts,n===1?6:2),'INVALID_COUNTS');if(details!=null){check(n!==1&&JSON.stringify(guestTotals(details))===JSON.stringify(counts),'GUEST_TOTAL_MISMATCH');}else check(n!==3,'MODE3_GUEST_DETAILS_REQUIRED');}
 export function bindingFromSource(source,sourceSha){
  check(source&&sha(sourceSha)&&Array.isArray(source.people)&&source.people.length>0&&source.people.length<=150&&Array.isArray(source.seats),'SOURCE_BINDING_INVALID');
  const personIds=source.people.map(p=>p.person_id),seatIds=source.seats.map(s=>s.seat_id);
@@ -58,23 +61,23 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
   check(modes.includes(n),'INVALID_MODE');guard(c.uid);
   const [m,v,a,p]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c)),getDocFromServer(modeRef(c,n)),getDocFromServer(sourcePointer())]);
   guard(c.uid);validate(c,read(m),read(v),read(p));const aggregate=read(a);const values=new Map(),revisions=new Map();
-  if(aggregate){check(aggregate.source_sha256===c.binding.sourceSha&&Number.isSafeInteger(aggregate.revision)&&aggregate.revision>0&&arr(aggregate.counts,n===1?6:2),'INVALID_AGGREGATE');}
+  if(aggregate){check(aggregate.source_sha256===c.binding.sourceSha&&Number.isSafeInteger(aggregate.revision)&&aggregate.revision>0 ,'INVALID_AGGREGATE');aggregateShape(n,aggregate.counts,aggregate.guest_counts??null);}
   if(n!==1){
    const q=await getDocsFromServer(collection(db,...modePath(c,n),'items'));guard(c.uid);check(!q.metadata.fromCache&&!q.metadata.hasPendingWrites,'UNVERIFIED_READ');
    const occupied=new Set();
    for(const s of q.docs){const x=s.data();check(x.source_sha256===c.binding.sourceSha&&x.person_id===s.id&&c.binding.personIds.includes(s.id)&&Number.isSafeInteger(x.revision)&&x.revision>0&&status.includes(x.status),'INVALID_OBSERVATION');const value=x.status==='UNSELECTED'?null:n===3&&x.status==='IN_PERSON'?x.position_id:x.status;const normal=normalizeObservation(n,s.id,value,c.binding);check(normal.status===x.status&&normal.position_id===x.position_id,'INVALID_OBSERVATION');if(x.position_id){check(!occupied.has(x.position_id),'DUPLICATE_SEAT');occupied.add(x.position_id);}if(value!==null)values.set(s.id,value);revisions.set(s.id,x.revision);}
   }
   const [m2,v2,p2]=await Promise.all([getDocFromServer(meeting(c)),getDocFromServer(root(c)),getDocFromServer(sourcePointer())]);guard(c.uid);validate(c,read(m2),read(v2),read(p2));
-  return {mode:n,values,revisions,counts:aggregate?.counts??Array(n===1?6:2).fill(0),countRevision:aggregate?.revision??0};
+  return {mode:n,values,revisions,counts:aggregate?.counts??Array(n===1?6:2).fill(0),countRevision:aggregate?.revision??0,guestCounts:aggregate?.guest_counts??null};
  }
  async function save(c,n,change){
   check(modes.includes(n),'INVALID_MODE');guard(c.uid);
   const {personId=null,expectedRevision,operationId}=change;
   check(id(operationId)&&Number.isSafeInteger(expectedRevision)&&expectedRevision>=0,'INVALID_OPERATION');
   const isCounts=personId===null;
-  check(isCounts?n!==3:n!==1,'INVALID_MODE_OPERATION');
-  if(isCounts)check(arr(change.counts,n===1?6:2),'INVALID_COUNTS');
-  const value=isCounts?{counts:[...change.counts]}:normalizeObservation(n,personId,change.value,c.binding);
+  check(isCounts||n!==1,'INVALID_MODE_OPERATION');
+  if(isCounts)aggregateShape(n,change.counts,change.guestCounts??null);
+  const value=isCounts?{counts:[...change.counts],...(change.guestCounts!=null?{guest_counts:[...change.guestCounts]}:{})}:normalizeObservation(n,personId,change.value,c.binding);
   const ref=isCounts?modeRef(c,n):itemRef(c,n,personId);
   const result=await runTransaction(db,async tx=>{
    guard(c.uid);const [m,v,s,p]=await Promise.all([tx.get(meeting(c)),tx.get(root(c)),tx.get(ref),tx.get(sourcePointer())]);
@@ -82,10 +85,11 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
    const old=s.exists()?s.data():null,rev=old?.revision??0;
    if(old)check(old.source_sha256===c.binding.sourceSha&&Number.isSafeInteger(rev)&&rev>0,'INVALID_EXISTING_OBSERVATION');
    if(old?.operation_id===operationId){
-    check(rev===expectedRevision+1&&old.updated_by===c.uid&& (isCounts?JSON.stringify(old.counts)===JSON.stringify(value.counts):old.status===value.status&&old.position_id===value.position_id),'OPERATION_ID_REUSED');
+    check(rev===expectedRevision+1&&old.updated_by===c.uid&& (isCounts?JSON.stringify(old.counts)===JSON.stringify(value.counts)&&JSON.stringify(old.guest_counts??null)===JSON.stringify(value.guest_counts??null):old.status===value.status&&old.position_id===value.position_id),'OPERATION_ID_REUSED');
     return rev;
    }
    check(rev===expectedRevision,'STALE_OBSERVATION');
+   if(isCounts&&old?.guest_counts!=null)check(value.guest_counts!=null,'GUEST_DETAILS_REQUIRED');
    const oldSeat=n===3?old?.position_id??null:null,newSeat=n===3?value.position_id:null;
    const locks=new Map();for(const seat of new Set([oldSeat,newSeat].filter(Boolean)))locks.set(seat,await tx.get(lockRef(c,seat)));
    if(oldSeat){const lock=locks.get(oldSeat);check(lock.exists()&&lock.data().person_id===personId,'SEAT_LOCK_MISMATCH');}
@@ -125,7 +129,11 @@ export function createObservationStore({db,sdk,getUid,sessionValid}){
 export function planChanges(baseline,current,binding){
  const n=baseline.mode;check(n===current.mode&&modes.includes(n),'MODE_MISMATCH');
  const changes=[];
- if(n!==3){check(arr(current.counts,n===1?6:2),'INVALID_COUNTS');if(JSON.stringify(baseline.counts)!==JSON.stringify(current.counts)||baseline.countRevision===0)changes.push({expectedRevision:baseline.countRevision,counts:[...current.counts]});}
+ if(n!==3||current.guestCounts!=null||baseline.guestCounts!=null){
+  const details=current.guestCounts??null;aggregateShape(n,current.counts,details);
+  if(baseline.guestCounts!=null)check(details!=null,'GUEST_DETAILS_REQUIRED');
+  if(JSON.stringify(baseline.counts)!==JSON.stringify(current.counts)||JSON.stringify(baseline.guestCounts??null)!==JSON.stringify(details)||baseline.countRevision===0)changes.push({expectedRevision:baseline.countRevision,counts:[...current.counts],...(details!=null?{guestCounts:[...details]}:{})});
+ }
  if(n!==1){
   check(current.values instanceof Map,'INVALID_UI_VALUES');
   const occupied=new Set();
