@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [canonical, observations, source, runtime]
+        suite: [canonical, observations, source, runtime, guest]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:

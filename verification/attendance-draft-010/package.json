@@ -14,6 +14,7 @@
     "test:observations": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit mode-store.test.mjs\"",
     "test:source": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit source-regression.test.mjs\"",
     "test:runtime": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit runtime.test.mjs\"",
-    "test:emulator": "npm run test:canonical && npm run test:observations && npm run test:source && npm run test:runtime"
+    "test:emulator": "npm run test:canonical && npm run test:observations && npm run test:source && npm run test:runtime && npm run test:guest",
+    "test:guest": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit guest.test.mjs\""
   }
 }
