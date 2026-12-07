@@ -77,6 +77,8 @@ export function createMonthlyReferenceStore({db,enabled=false}={}){
    const ids=new Set(base.fixed.people.map(x=>x.person_id));
    const days=new Map(copy.meeting_dates.map(x=>[x.date,x.meeting_type]));
    check(days.size===copy.meeting_dates.length&&copy.appointments.every(x=>ids.has(x.person_id)&&days.get(x.date)===x.meeting_type),'REFERENCE_LINK_INVALID');
+   const talks=await tx.get(db.collection('publicTalkAssignments').where('__name__','>=',period+'-01').where('__name__','<',period+'-32'));
+   check(talks.docs.every(d=>['WEEKEND','주말','주말 집회','공개 강연','공개 강연 및 파수대 연구','특별 강연','순회 방문 공개 강연'].includes(days.get(d.id))),'REFERENCE_LINK_INVALID');
    const v=h.version+1,nextMonths=[...new Set([...h.months,period])].sort();
    const monthVersions={...base.monthVersions,[period]:v};
    tx.create(db.doc(group(period,v)),{...copy,version:v});
@@ -98,6 +100,8 @@ export function createMonthlyReferenceStore({db,enabled=false}={}){
    if(row.speaker_kind==='EXTERNAL'){
     const person=(await tx.get(db.doc('externalSpeakers/'+row.speaker_id))).data()?.row;
     check(person?.name===row.speaker_name&&person.congregation===row.congregation,'TALK_SPEAKER_MISSING');
+   }else{
+    check(row.speaker_kind==='LOCAL'&&versions.fixed.people.some(p=>p.person_id===row.speaker_id&&p.display_name===row.speaker_name),'TALK_SPEAKER_MISSING');
    }
    check(row.revision===expectedRevision+1&&row.operation_id===operationId,'TALK_REVISION_INVALID');
    const data={schema:'atasst-public-talk-row-v1',sequence:0,row:clone(row)};
@@ -107,8 +111,11 @@ export function createMonthlyReferenceStore({db,enabled=false}={}){
  }
  async function readTalkMonth(period){
   ready();check(month(period),'INVALID_MONTH');
-  const [assignments,history]=await Promise.all([db.collection('publicTalkAssignments').where('__name__','>=',period+'-01').where('__name__','<',period+'-32').get(),db.collection('publicTalkHistory').where('__name__','>=',period+'-01').where('__name__','<',period+'-32').get()]);
-  return {assignments:assignments.docs.map(x=>clone(x.data().row)),history:history.docs.map(x=>clone(x.data().row))};
+  return db.runTransaction(async tx=>{
+   const assignments=await tx.get(db.collection('publicTalkAssignments').where('__name__','>=',period+'-01').where('__name__','<',period+'-32'));
+   const history=await Promise.all(assignments.docs.map(doc=>tx.get(db.collection('publicTalkHistory/'+doc.id+'/versions').orderBy('row.revision'))));
+   return {assignments:assignments.docs.map(x=>clone(x.data().row)),history:history.flatMap(s=>s.docs.map(x=>clone(x.data().row)))};
+  },{readOnly:true});
  }
  return Object.freeze({initialize,readMonth,saveMonth,readTalkMonth,saveTalk});
 }

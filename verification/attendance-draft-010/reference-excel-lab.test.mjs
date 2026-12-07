@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {initializeApp,deleteApp} from 'firebase-admin/app';
@@ -46,5 +47,13 @@ test('Excel weekend commit, stale concurrent import, replay, monthly read and em
   const restored=await api.load({token});
   assert.deepEqual(restored.talk,current.talk);assert.deepEqual(restored.source,current.source);
   assert.equal((await db.doc('sourceImportState/current').get()).data().sha256,raw.sha256);
+  const large=structuredClone(restored.source);
+  large.appointments=Array.from({length:450},(_,i)=>({...current.source.appointments[0],source_row:i+1,assignment_text:'자료'.repeat(200)}));
+  const payload_json=JSON.stringify(large),sha256=createHash('sha256').update(payload_json).digest('hex');
+  assert(Buffer.byteLength(payload_json)>262143);
+  const enlarged={schema:'atasst-reference-rebind-plan-v1',operationId:'large',expected:{source_sha256:restored.sourceState.sha256,source_revision:restored.sourceState.revision,talk_sha256:restored.talkSha,talk_revision:restored.talkRevision,activity_version:0},raw:{schema:raw.schema,payload_json,sha256},talkState:restored.talk};
+  await api.commit({token,plan:enlarged,confirmed:true});
+  assert.deepEqual((await api.month({token,period:'2027-02'})).appointments,large.appointments);
+  assert.deepEqual((await api.load({token})).sourceState.raw,enlarged.raw);
  }finally{await db.terminate();await deleteApp(app)}
 });

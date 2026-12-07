@@ -12,7 +12,7 @@ try{
  config.firestore.rules='firestore.rules';
  await writeFile(join(dir,'firebase.json'),JSON.stringify(config));
  const bin=fileURLToPath(new URL('./node_modules/firebase-tools/lib/bin/firebase.js',import.meta.url));
- const result=spawnSync(process.execPath,[bin,'emulators:exec','--config',join(dir,'firebase.json'),'--only','firestore,auth','--project','demo-atasst-draft-010',process.argv[2]==='--check'?'node seed-release-lab.mjs && node ../browser-102/release-check.mjs':'node seed-release-lab.mjs && node local-server.mjs'],{
+ const result=spawnSync(process.execPath,[bin,'emulators:exec','--config',join(dir,'firebase.json'),'--only','firestore,auth','--project','demo-atasst-draft-010',process.argv[2]==='--check'?'node seed-release-lab.mjs && node ../browser-102/release-check.mjs && ATASST_REFERENCE_EXCEL_LAB=1 node ../browser-102/release-check.mjs':'node seed-release-lab.mjs && node local-server.mjs'],{
   cwd:fileURLToPath(new URL('.',import.meta.url)),stdio:'inherit',env:{...process.env,ATASST_DRAFT_CONFIRM:'demo-atasst-draft-010'}});
  process.exitCode=result.status??1;
 }finally{await rm(dir,{recursive:true,force:true});}

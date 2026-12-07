@@ -25,6 +25,8 @@ test('monthly source and physical talk collections survive concurrent edits and 
   const row={date:'2026-12-01',topic_number:12,title:'Synthetic title',speaker_kind:'LOCAL',speaker_id:'p',speaker_name:'Synthetic',congregation:'Sample',status:'SCHEDULED',revision:1,operation_id:'talk-one'};
   await store.saveTalk(row.date,row,{expectedRevision:0,operationId:'talk-one'});
   assert.equal((await store.readTalkMonth('2026-12')).assignments[0].topic_number,12);
+  assert.deepEqual((await store.readTalkMonth('2026-12')).history,[row]);
+  await assert.rejects(store.saveMonth('2026-12',{expectedVersion:2,meeting_dates:[],appointments:[]}),/REFERENCE_LINK_INVALID/);
   await assert.rejects(store.saveTalk(row.date,row,{expectedRevision:0,operationId:'talk-one'}),/STALE_TALK_ASSIGNMENT/);
   assert.equal((await db.doc('publicTalkHistory/2026-12-01/versions/1').get()).data().row.title,'Synthetic title');
   await assert.rejects(store.saveMonth('2026-12',{expectedVersion:2,meeting_dates:[],appointments:next.appointments}),/REFERENCE_LINK_INVALID/);

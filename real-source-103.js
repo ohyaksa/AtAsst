@@ -5,9 +5,10 @@
  const id=x=>typeof x==="string"&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
  const str=(x,n=200)=>typeof x==="string"&&x.length>0&&x.length<=n;
  const date=x=>typeof x==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(x);
- async function decode(doc){
+ const referenceLimit=root.location?.hostname==="127.0.0.1"&&root.document?.documentElement?.hasAttribute("data-reference-excel-lab")?2097152:262143;
+ async function decode(doc,limit=referenceLimit){
   assert(doc?.schema===SCHEMA&&typeof doc.payload_json==="string"&&/^[a-f0-9]{64}$/.test(doc.sha256));
-  const bytes=new TextEncoder().encode(doc.payload_json);assert(bytes.length<256*1024);
+  const bytes=new TextEncoder().encode(doc.payload_json);assert(bytes.length<=limit);
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");assert(hash===doc.sha256);
   const v=JSON.parse(doc.payload_json);assert(v.schema===SCHEMA&&Array.isArray(v.people)&&v.people.length>0&&v.people.length<=150&&Array.isArray(v.vehicles)&&Array.isArray(v.appointments)&&Array.isArray(v.meeting_dates)&&Array.isArray(v.seats));
   const people=new Set();for(const p of v.people){assert(id(p.person_id)&&str(p.display_name,60)&&["남자","여자"].includes(p.gender)&&id(p.group_id)&&str(p.group_name,60)&&!people.has(p.person_id));people.add(p.person_id);}
@@ -308,5 +309,5 @@
   function todayMeeting(day){return allowed()?todayFromSource(source,day):{state:"UNAVAILABLE",date:day,types:[]};}
   return {clear,load,renderMode:(parent,n)=>n===2?renderMode2(parent):renderMode3(parent),renderPage,draftSource,captureDraft,restoreDraft,refreshProjection,rememberView,hasInput,todayMeeting};
  }
- root.AtRealSource103=Object.freeze({create,decode,PATH,seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle,todayFromSource,appointmentRole,soundRole,SOUND_ROLES,appointmentPlan,monthEnd,projectModes,modePriority});
+ root.AtRealSource103=Object.freeze({create,decode,referenceLimit,PATH,seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle,todayFromSource,appointmentRole,soundRole,SOUND_ROLES,appointmentPlan,monthEnd,projectModes,modePriority});
 })(globalThis);

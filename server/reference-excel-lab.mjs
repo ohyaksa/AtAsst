@@ -1,5 +1,6 @@
 // Trusted loopback adapter for the Excel workflow. All durable objects belong
 // to this isolated reference namespace, including the pointers and receipts.
+import '../source-intake-105.js';
 import {isDeepStrictEqual} from 'node:util';
 import {createHash} from 'node:crypto';
 import {requireCurrentSession} from './account-session.mjs';
@@ -15,6 +16,19 @@ const json=JSON.stringify;
 const id=x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,120}$/.test(x);
 const project='demo-atasst-draft-010';
 const activity={schema:'spark-source-activity-v1',version:0,active_meeting_id:null,active_revision_id:null};
+// With no approved identity mapping for extension columns, preserve every
+// extended row intact or reject the import before publishing either pointer.
+function preserveExtendedRows(old,next){
+ for(const [,key,columns] of globalThis.AtSourceIntake105.SPECS){
+  const pending=[...(next[key]??[])];
+  for(const row of old[key]??[]){
+   if(Object.keys(row).every(k=>columns.includes(k)))continue;
+   const match=pending.findIndex(value=>isDeepStrictEqual(value,row));
+   check(match>=0,'REFERENCE_UNKNOWN_FIELD_REMOVED');
+   pending.splice(match,1);
+  }
+ }
+}
 export function createReferenceExcelLab({db,auth}){
  const root=db.doc('excelReferenceLab/current');
  const obj=(bucket,key)=>root.collection(bucket).doc(key);
@@ -46,20 +60,26 @@ export function createReferenceExcelLab({db,auth}){
   const clean={...manifest,index:entries.map(({object,...entry})=>entry)};
   const rebuilt=await reconstructSourcePartition({manifest:clean,manifest_sha256:h.layout,chunks});
   const talk=reconstructTalkState(docs);
-  const raw=await read('originals',h.original);
+  let raw=await read('originals',h.original);
+  if(raw.parts){
+   const segments=await Promise.all(raw.parts.map(key=>read('sourceSegments',key)));
+   raw={schema:raw.schema,sha256:raw.sha256,payload_json:segments.join('')};
+  }
   check(hash(raw.payload_json)===h.sourceSha&&raw.sha256===h.sourceSha&&hash(json(talk))===h.talkSha,'REFERENCE_SNAPSHOT_INVALID');
   const source=JSON.parse(raw.payload_json);check(isDeepStrictEqual(rebuilt,source),'REFERENCE_LAYOUT_MISMATCH');
   return {source,talk,sourceState:{data:source,raw,revision:h.sourceRevision,sha256:h.sourceSha},talkRevision:h.talkRevision,talkSha:h.talkSha,activity};
  }
  async function publish(tx,old,raw,talk){
   check(raw?.schema==='atasst-private-source-v1'&&typeof raw.payload_json==='string'&&hash(raw.payload_json)===raw.sha256,'REFERENCE_SOURCE_INVALID');
-  const source=await globalThis.AtRealSource103.decode(raw),partition=await layoutSourcePartition(source),docs=layoutTalkState(talk);
+  const source=await globalThis.AtRealSource103.decode(raw,2097152),partition=await layoutSourcePartition(source),docs=layoutTalkState(talk);
   const objects=new Map();
   function stage(bucket,value){const body=json(value),key=hash(body);check(Buffer.byteLength(body)<950000,'REFERENCE_OBJECT_CAPACITY');objects.set(bucket+'/'+key,{ref:obj(bucket,key),body});return key}
   const chunks=new Map(partition.chunks.map(c=>[c.sha256,stage('chunks',c)]));
   const manifest=stage('manifests',{...partition.manifest,index:partition.manifest.index.map(e=>({...e,object:chunks.get(e.sha256)}))});
   const inventory=stage('inventories',docs.map(d=>({path:d.path,object:stage(d.path.split('/')[0],d.data)})));
-  const original=stage('originals',raw),talkSha=hash(json(talk));
+  const parts=[];
+  for(let i=0;i<raw.payload_json.length;i+=32768)parts.push(stage('sourceSegments',raw.payload_json.slice(i,i+32768)));
+  const original=stage('originals',{schema:raw.schema,sha256:raw.sha256,parts}),talkSha=hash(json(talk));
   const result={sourceSha:raw.sha256,talkSha,sourceRevision:(old?.sourceRevision??0)+Number(old?.sourceSha!==raw.sha256),talkRevision:(old?.talkRevision??0)+Number(old?.talkSha!==talkSha||old?.sourceSha!==raw.sha256)};
   if(old&&result.sourceSha===old.sourceSha&&result.talkSha===old.talkSha)return result;
   const h={...result,manifest,inventory,original,layout:partition.manifest_sha256};
@@ -88,6 +108,7 @@ export function createReferenceExcelLab({db,auth}){
    const next=JSON.parse(plan.raw.payload_json),talk=plan.talkState;
    if(plan.schema==='atasst-reference-rebind-plan-v1'){preserveReferenceSource(old.source,next);check(json(talk)===json(old.talk),'REFERENCE_TALK_MUTATION_FORBIDDEN')}
    else{check(plan.schema==='atasst-unified-weekend-plan-v1','INVALID_WEEKEND_PLAN');preserveSource(old.source,next)}
+   preserveExtendedRows(old.source,next);
    preserveTalk(old.talk,talk,next,plan.operationId);
    const value=await publish(tx,h,plan.raw,talk);tx.create(receipt,{uid,fingerprint,result:value});return value;
   });
@@ -124,7 +145,7 @@ export function createReferenceExcelLab({db,auth}){
   }),
   restore:({token,backup,confirmed})=>transact(token,async(tx,h)=>{
    check(!h,'ISOLATED_EMPTY_RECOVERY_REQUIRED');
-   const plan=await planIsolatedReferenceRecovery(backup,{projectId:project,inventory:[],confirmed});
+   const plan=await planIsolatedReferenceRecovery(backup,{projectId:project,inventory:[],confirmed,sourceLimit:2097152});
    return publish(tx,null,plan.sourceRaw,plan.talk);
   })
  };

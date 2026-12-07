@@ -25,7 +25,7 @@ export function serveCandidate(config,port=0){
     if(file==='index.html'){
      if(!content.includes('const localRelease=false;'))throw Error('MISSING_LOCAL_GATE');
      content=content.replace('const localRelease=false;','const localRelease=true;');
-     if(config.referenceExcelLab===true)content=content.replace('const referenceExcelLab=false;', 'const referenceExcelLab=true;');
+     if(config.referenceExcelLab===true)content=content.replace('<html lang="ko">','<html lang="ko" data-reference-excel-lab>').replace('const referenceExcelLab=false;', 'const referenceExcelLab=true;');
     }
     out.writeHead(200,{'cache-control':'no-store','content-type':(file.endsWith('.html')?'text/html':file.endsWith('.css')?'text/css':'text/javascript')+'; charset=utf-8'});out.end(content);return;
    }

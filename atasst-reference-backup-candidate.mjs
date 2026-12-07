@@ -44,8 +44,8 @@ function visible(source,talk,SPECS,canonical){
  const tabs=SPECS.map(([name,key,cols])=>[name,[cols,...s[key].map(r=>cols.map(k=>text(r[k])))]]);
  return [...tabs,['공개 강연 제목',[['번호','공개 강연 제목','사용 여부',...Array.from({length:topic.slots},(_,i)=>'연설일 '+(i+1))],...topic.rows]],['외부 연사',[sKeys,...talk.speakers.map(x=>sKeys.map(k=>text(x[k])))]],['공개 강연 임명',[aKeys,...talk.assignments.map(x=>aKeys.map(k=>text(x[k])))]],['공개 강연 이력',[aKeys,...talk.history.map(x=>aKeys.map(k=>text(x[k])))]]];
 }
-async function verifiedPayloads(sourceRaw,talkRaw){
- const source=await globalThis.AtRealSource103.decode(sourceRaw);
+async function verifiedPayloads(sourceRaw,talkRaw,sourceLimit){
+ const source=await globalThis.AtRealSource103.decode(sourceRaw,sourceLimit);
  check(talkRaw?.schema===TS&&sha(talkRaw.sha256)&&typeof talkRaw.payload_json==='string'&&enc.encode(talkRaw.payload_json).length<=1048576&&await hash(talkRaw.payload_json)===talkRaw.sha256,'TALK_BACKUP_HASH');
  const talk=JSON.parse(talkRaw.payload_json);checkTalk(talk);
  // A local speaker may have left the current roster but its original assignment
@@ -69,7 +69,7 @@ export async function readReferenceBackup({meta,partId,sheetNames,table,SPECS,ca
  const sourceRevision=num(meta.source_revision),talkRevision=num(meta.talk_revision);check(sourceRevision!==null&&talkRevision!==null,'REFERENCE_BACKUP_REVISION');
  const m=manifest(sourceRevision,meta.source_sha256,talkRevision,meta.talk_sha256);
  check(await hash(JSON.stringify(m))===meta.bundle_sha256,'REFERENCE_BUNDLE_HASH');
- const sourceRaw={schema:SRC,sha256:m.source_sha256,payload_json:await fromChunks(table,'원본보존',262143)},talkRaw={schema:TS,sha256:m.talk_sha256,payload_json:await fromChunks(table,'강연원본보존',1048576)};
+ const sourceRaw={schema:SRC,sha256:m.source_sha256,payload_json:await fromChunks(table,'원본보존',globalThis.AtRealSource103.referenceLimit)},talkRaw={schema:TS,sha256:m.talk_sha256,payload_json:await fromChunks(table,'강연원본보존',1048576)};
  const {source,talk}=await verifiedPayloads(sourceRaw,talkRaw);
  const tabs=visible(source,talk,SPECS,canonical),names=['안내',...tabs.map(x=>x[0]),'원본보존','강연원본보존'];
  check(sheetNames.length===names.length&&names.every(n=>sheetNames.includes(n)),'REFERENCE_BACKUP_SHEETS');
@@ -85,10 +85,10 @@ export async function readReferenceBackup({meta,partId,sheetNames,table,SPECS,ca
 }
 // A preparation plan only. Restore into isolated empty target, never replace a
 // nonempty live dataset or pretend an untrusted boolean establishes authority.
-export async function planIsolatedReferenceRecovery(backup,{projectId,inventory,confirmed=false}={}){
+export async function planIsolatedReferenceRecovery(backup,{projectId,inventory,confirmed=false,sourceLimit}={}){
  check(backup?.schema===SCHEMA&&backup.verified===true&&confirmed===true&&/^demo-atasst-[A-Za-z0-9-]+$/.test(projectId??'')&&Array.isArray(inventory)&&inventory.length===0,'ISOLATED_EMPTY_RECOVERY_REQUIRED');
  const m=backup.manifest;check(m?.schema===SCHEMA&&m.scope==='reference-only'&&rev(m.source_revision)&&rev(m.talk_revision)&&await hash(JSON.stringify(m))===backup.bundleSha&&m.source_sha256===backup.sourceRaw?.sha256&&m.talk_sha256===backup.talkRaw?.sha256,'REFERENCE_RECOVERY_MANIFEST');
- const {source,talk}=await verifiedPayloads(backup.sourceRaw,backup.talkRaw);
+ const {source,talk}=await verifiedPayloads(backup.sourceRaw,backup.talkRaw,sourceLimit);
  check(same(source,backup.source)&&same(talk,backup.talk),'REFERENCE_RECOVERY_EDITED');
  return {schema:'atasst-isolated-reference-recovery-plan-v1',projectId,sourceRaw:clone(backup.sourceRaw),sourceRevision:m.source_revision,talkRevision:m.talk_revision,talk:clone(talk),counts:{people:source.people.length,seats:source.seats.length,appointments:source.appointments.length,topics:talk.topics.length,speakers:talk.speakers.length,talkAssignments:talk.assignments.length,talkHistory:talk.history.length},requiresVerifiedEmptyTarget:true,activationAllowed:false,officialAttendanceIncluded:false};
 }

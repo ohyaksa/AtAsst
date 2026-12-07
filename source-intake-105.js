@@ -20,7 +20,7 @@ const PARTS=Object.freeze([
 const LEGACY_PROGRAM=Object.freeze({id:"program",label:"기존 통합 프로 임명표",filename:"02_프로_임명표.xlsx",keys:["appointments"]});
 const partSpec=id=>id==="program"?LEGACY_PROGRAM:PARTS.find(p=>p.id===id);
 const dateMergeScope=id=>["program_weekday","program_weekend","guides","sound"].includes(id);
-const LIMIT=262143, SCHEMA="atasst-private-source-v1", numberFields=new Set(["source_row","source_column","source_col","source_col_span"]);
+const LIMIT=root.AtRealSource103?.referenceLimit??262143, SCHEMA="atasst-private-source-v1", numberFields=new Set(["source_row","source_column","source_col","source_col_span"]);
 const req=(v,msg)=>{if(!v)throw Error(msg);};
 const utf=new TextDecoder("utf-8",{fatal:true});
 const text=(v)=>v===null||v===undefined?"":typeof v==="object"?JSON.stringify(v):String(v);
@@ -107,7 +107,7 @@ function checkEditableSource(input){
  req(text(input.source_note).length<=8000,"원본 설명 보존 필요");
  for(const [name,key,cols] of SPECS)if(Array.isArray(input[key]))for(const row of input[key])req(Object.keys(row).every(k=>cols.includes(k)),"추가 필드 보존 필요: "+name);
 }
-async function envelope(input){const data=canonical(input),payload_json=JSON.stringify(data),bytes=new TextEncoder().encode(payload_json);req(bytes.length<=LIMIT,"원본 크기 제한 256KiB");const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");const doc={schema:SCHEMA,sha256,payload_json};await root.AtRealSource103.decode(doc);return doc;}
+async function envelope(input){const data=canonical(input),payload_json=JSON.stringify(data),bytes=new TextEncoder().encode(payload_json);req(bytes.length<=LIMIT,"원본 크기 제한 초과");const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");const doc={schema:SCHEMA,sha256,payload_json};await root.AtRealSource103.decode(doc);return doc;}
 
 function appointmentClass(x){
  const lines=String(x.assignment_text??"").split(/\r?\n/).filter(v=>v.trim());
@@ -196,7 +196,7 @@ async function mergeAppointmentsByDate(base,imported,id,decide=()=>false,resolve
   const used=new Set(next.appointments.filter(x=>x.date===date&&x.meeting_type===rows[0].meeting_type).map(x=>x.source_row+":"+x.source_column));
   for(const a of rows){let x={...a};req(x.source_row>0&&x.source_column>0,"임명 원본 행/열 오류");while(used.has(x.source_row+":"+x.source_column)){x.source_column++;req(Number.isSafeInteger(x.source_column),"임명 열 범위 오류");}used.add(x.source_row+":"+x.source_column);next.appointments.push(x);}
  }
- next.meeting_dates.sort((a,b)=>a.date.localeCompare(b.date));
+
  const data=canonical(next);await envelope(data);return {data,report,approvedDates};
 }
 
