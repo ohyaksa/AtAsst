@@ -60,3 +60,6 @@ jobs:
       - name: Verify all seven attendance UI mode combinations
         working-directory: verification/attendance-draft-010
         run: node release-lab.mjs --spark-combinations
+      - name: Verify preapproved updated reference in actual three-mode UI
+        working-directory: verification/attendance-draft-010
+        run: node release-lab.mjs --spark-projected-check
