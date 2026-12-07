@@ -9,6 +9,7 @@ const weekday=x=>['평일','평일 집회','WEEKDAY','MIDWEEK'].includes(x);
 const HEADER=['집회일','이름','임명 내용'];
 const TALK=['연설일','회중명','연사 이름','강연 번호','강연 제목'];
 const clone=x=>JSON.parse(JSON.stringify(x));
+const digest=async x=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(x)))),b=>b.toString(16).padStart(2,'0')).join('');
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const opId=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,90}$/.test(x);
@@ -124,7 +125,7 @@ export async function planUnifiedWeekend({sourceState,talkState,talkRevision,act
   decisions.push({date,result:oldRows.length||oldTalk?'REPLACED':'ADDED'});
  }
  nextSource.meeting_dates.sort((a,b)=>a.date.localeCompare(b.date));const raw=await intake.envelope(nextSource);
- return {schema:'atasst-unified-weekend-plan-v1',expected:{source_sha256:sourceState.sha256,source_revision:sourceState.revision,talk_revision:talkRevision,activity_version:activity.version},raw,sourceChanged:raw.sha256!==sourceState.sha256,talkState:nextTalk,talkChanged:!same(nextTalk,talkState),decisions,requiresAtomicCommit:true,activationAllowed:false};
+ return {schema:'atasst-unified-weekend-plan-v1',operationId,expected:{source_sha256:sourceState.sha256,source_revision:sourceState.revision,talk_revision:talkRevision,talk_sha256:await digest(talkState),activity_version:activity.version},raw,sourceChanged:raw.sha256!==sourceState.sha256,talkState:nextTalk,talkChanged:!same(nextTalk,talkState),decisions,requiresAtomicCommit:true,activationAllowed:false};
 }
 // Shared view of the single canonical public talk; legacy source rows retained
 // until reviewed migration. Never manufacture a second stored assignment.
