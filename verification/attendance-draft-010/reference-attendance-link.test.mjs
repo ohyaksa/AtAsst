@@ -12,7 +12,7 @@ import {createReferenceExcelLab} from '../../server/reference-excel-lab.mjs';
 import {assertCurrentReferenceLinkLab} from '../../server/reference-attendance-link-lab.mjs';
 import {stageAttendanceSourceProjectionLab} from '../../server/attendance-source-projection-lab.mjs';
 import {projectAttendanceSourceCandidate} from '../../attendance-source-projection-candidate.mjs';
-import {provisionProjectedMeetingLab} from '../../server/projected-meeting-provision-lab.mjs';
+import {provisionProjectedMeetingLab,publishProjectedDayLab} from '../../server/projected-meeting-provision-lab.mjs';
 import {createSparkSeatCycleLab} from '../../server/spark-seat-cycle-lab.mjs';
 import {createCandidateHandler} from '../../server/candidate-handler.mjs';
 import {exportOperationalArchiveLab,verifyOperationalArchiveLab,recoverOperationalArchiveLab} from '../../server/operational-archive-candidate.mjs';
@@ -227,4 +227,33 @@ test('two-seat client exchange works without a trusted server, denies incomplete
  s=await f.inspect(x.day);s=await f.beginReopen(s,{confirmed:true});let copy;do{copy=await f.advanceCopy(s,{steps:4});}while(!copy.copyComplete);
  s=await f.activateCopy(s,{confirmed:true});const pp=await f.pinnedInput(s),cc=await store.connect(s.meetingId,s.revisionId,bindingFromSource(pp.source,pp.sourceSha,s.selectedModes));
  assert.equal(await store.saveSeatCycle(cc,revert,'direct-history'),2);assert.equal((await f.readOfficial(x.day)).rows.find(x=>x.person_id==='p1').seat_id,'s1');
+});
+
+test('prepublish approved source; direct smartphone provisioning rejects stale Work head and preserves legacy source',async()=>{
+ const x=await seed('prepared-client'),auth=getAuth(app),publish=async()=>{
+  const latest=(await x.api.load({token:x.token})).sourceState;
+  const q={db,types,projectId:project,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,meetingDate:x.day,meetingType:'WEEKEND',confirmed:true};
+  const staged=await stageAttendanceSourceProjectionLab(q);
+  return publishProjectedDayLab({...q,auth,token:x.token,receiptId:staged.receiptId,enabled:true});
+ };
+ const old=await publish();assert.equal(old.preparedOnly,true);assert.equal((await db.doc('attendanceMeetingDays/'+x.day).get()).exists,false);
+ const f=x.flow,input=a=>({projectedApproval:true,meetingDate:x.day,meetingType:a.meetingType,selectedModes:[1],expectedReceiptId:a.receiptId,expectedFullSourceSha:a.fullSourceSha,expectedFullSourceRevision:a.fullSourceRevision});
+ let approved=await f.inspectProjectedApproval(x.day);assert.equal(approved.receiptId,old.receiptId);
+ await assert.rejects(x.provision());await f.inspect(x.day);
+ await x.update();
+ await assert.rejects(f.provision(input(approved),{confirmed:true}));await f.inspect(x.day);
+ assert.equal((await db.doc('attendanceMeetingDays/'+x.day).get()).exists,false);
+ const next=await publish();assert.notEqual(next.receiptId,old.receiptId);
+ approved=await f.inspectProjectedApproval(x.day);assert.equal(approved.receiptId,next.receiptId);
+ await assert.rejects(f.provision(input(old),{confirmed:true}),/APPROVAL_CHANGED/);await f.inspect(x.day);
+ await assertFails(sdk.updateDoc(sdk.doc(x.d,'attendanceProjectedDays',x.day),{receiptId:old.receiptId}));
+ let s=await f.provision(input(approved),{confirmed:true});
+ const p=await f.pinnedInput(s);assert.equal(p.sourceSha,next.projectionSha);
+ const store=createObservationStore({db:x.d,sdk,getUid:()=>x.uid,sessionValid:u=>u===x.uid}),c=await store.connect(s.meetingId,s.revisionId,bindingFromSource(p.source,p.sourceSha,s.selectedModes));
+ await store.save(c,1,{counts:[1,0,0,0,0,0],expectedRevision:0,operationId:'phone-first'});
+ s=await f.lock(s,{confirmed:true});const v=await f.review(s);let proof;do{proof=await f.advanceProof(s,{steps:4});}while(!proof.observationProofComplete);
+ assert.equal((await f.close(s,{token:v.token,confirmed:true})).totals.total,1);
+ assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
+ assert.equal((await db.doc('attendanceSourceProjectionLab/'+old.receiptId).get()).exists,true);
+ await assert.rejects(publish(),/PROJECTION_EXISTING_MEETING/);
 });
