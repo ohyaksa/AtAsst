@@ -1,0 +1,131 @@
+// Trusted loopback adapter for the Excel workflow. All durable objects belong
+// to this isolated reference namespace, including the pointers and receipts.
+import {isDeepStrictEqual} from 'node:util';
+import {createHash} from 'node:crypto';
+import {requireCurrentSession} from './account-session.mjs';
+import {layoutSourcePartition,reconstructSourcePartition} from '../source-partition-candidate.mjs';
+import {layoutTalkState,reconstructTalkState} from '../public-talk-physical-migration-candidate.mjs';
+import {planIsolatedReferenceRecovery} from '../atasst-reference-backup-candidate.mjs';
+import {emptyTalkState} from '../public-talk-db-candidate.mjs';
+import {planCatalogImport} from '../atasst-final-excel-candidate.mjs';
+import {decodeTalk,preserveReferenceSource,preserveTalk,preserveSource} from '../atasst-spark-weekend-commit-candidate.mjs';
+const check=(x,c)=>{if(!x)throw Error(c)};
+const hash=x=>createHash('sha256').update(x).digest('hex');
+const json=JSON.stringify;
+const id=x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,120}$/.test(x);
+const project='demo-atasst-draft-010';
+const activity={schema:'spark-source-activity-v1',version:0,active_meeting_id:null,active_revision_id:null};
+export function createReferenceExcelLab({db,auth}){
+ const root=db.doc('excelReferenceLab/current');
+ const obj=(bucket,key)=>root.collection(bucket).doc(key);
+ async function transact(token,fn){
+  check(db.projectId===project&&auth.app.options.projectId===project&&process.env.ATASST_DRAFT_CONFIRM===project&&process.env.FIRESTORE_EMULATOR_HOST==='127.0.0.1:8080'&&process.env.FIREBASE_AUTH_EMULATOR_HOST==='127.0.0.1:9099','DEMO_ONLY');
+  const claims=await auth.verifyIdToken(token,true);
+  check(id(claims.uid)&&claims.firebase?.sign_in_provider==='google.com','MASTER_REQUIRED');
+  return db.runTransaction(async tx=>{
+   const account=(await tx.get(db.doc('userAccounts/'+claims.uid))).data();
+   check(account?.role==='MASTER_ADMIN'&&account.account_status==='ACTIVE'&&id(account.person_id),'MASTER_REQUIRED');
+   requireCurrentSession(account,claims.auth_time);
+   const person=(await tx.get(db.doc('people/'+account.person_id))).data();
+   check(person?.is_active&&person.user_account_uid===claims.uid,'MASTER_REQUIRED');
+   return fn(tx,(await tx.get(root)).data(),claims.uid);
+  });
+ }
+ async function decode(tx,h,period){
+  check(h,'REFERENCE_NOT_INITIALIZED');
+  const read=async(bucket,key)=>{const body=(await tx.get(obj(bucket,key))).data()?.body;check(typeof body==='string'&&hash(body)===key,'REFERENCE_OBJECT_INVALID');return JSON.parse(body)};
+  const manifest=await read('manifests',h.manifest);
+  const entries=manifest.index.filter(e=>!period||e.period===period||e.key==='people');
+  const chunks=await Promise.all(entries.map(e=>read('chunks',e.object)));
+  const talkRefs=(await read('inventories',h.inventory)).filter(e=>!period||e.path.startsWith('publicTalkAssignments/'+period+'-'));
+  const docs=await Promise.all(talkRefs.map(async e=>({path:e.path,data:await read(e.path.split('/')[0],e.object)})));
+  if(period){
+   const rows=key=>chunks.map(c=>JSON.parse(c.payload_json)).filter(x=>x.key===key).flatMap(x=>x.rows).sort((a,b)=>a.position-b.position).map(x=>x.row);
+   return {month:period,people:rows('people'),appointments:rows('appointments'),meeting_dates:rows('meeting_dates'),talks:docs.map(d=>d.data.row)};
+  }
+  const clean={...manifest,index:entries.map(({object,...entry})=>entry)};
+  const rebuilt=await reconstructSourcePartition({manifest:clean,manifest_sha256:h.layout,chunks});
+  const talk=reconstructTalkState(docs);
+  const raw=await read('originals',h.original);
+  check(hash(raw.payload_json)===h.sourceSha&&raw.sha256===h.sourceSha&&hash(json(talk))===h.talkSha,'REFERENCE_SNAPSHOT_INVALID');
+  const source=JSON.parse(raw.payload_json);check(isDeepStrictEqual(rebuilt,source),'REFERENCE_LAYOUT_MISMATCH');
+  return {source,talk,sourceState:{data:source,raw,revision:h.sourceRevision,sha256:h.sourceSha},talkRevision:h.talkRevision,talkSha:h.talkSha,activity};
+ }
+ async function publish(tx,old,raw,talk){
+  check(raw?.schema==='atasst-private-source-v1'&&typeof raw.payload_json==='string'&&hash(raw.payload_json)===raw.sha256,'REFERENCE_SOURCE_INVALID');
+  const source=await globalThis.AtRealSource103.decode(raw),partition=await layoutSourcePartition(source),docs=layoutTalkState(talk);
+  const objects=new Map();
+  function stage(bucket,value){const body=json(value),key=hash(body);check(Buffer.byteLength(body)<950000,'REFERENCE_OBJECT_CAPACITY');objects.set(bucket+'/'+key,{ref:obj(bucket,key),body});return key}
+  const chunks=new Map(partition.chunks.map(c=>[c.sha256,stage('chunks',c)]));
+  const manifest=stage('manifests',{...partition.manifest,index:partition.manifest.index.map(e=>({...e,object:chunks.get(e.sha256)}))});
+  const inventory=stage('inventories',docs.map(d=>({path:d.path,object:stage(d.path.split('/')[0],d.data)})));
+  const original=stage('originals',raw),talkSha=hash(json(talk));
+  const result={sourceSha:raw.sha256,talkSha,sourceRevision:(old?.sourceRevision??0)+Number(old?.sourceSha!==raw.sha256),talkRevision:(old?.talkRevision??0)+Number(old?.talkSha!==talkSha||old?.sourceSha!==raw.sha256)};
+  if(old&&result.sourceSha===old.sourceSha&&result.talkSha===old.talkSha)return result;
+  const h={...result,manifest,inventory,original,layout:partition.manifest_sha256};
+  const items=[...objects.values()],missing=[];
+  for(let i=0;i<items.length;i+=60){
+   const slice=items.slice(i,i+60);
+   const existing=await tx.getAll(...slice.map(item=>item.ref));
+   for(const [j,snap] of existing.entries()){
+    if(snap.exists)check(snap.data().body===slice[j].body,'REFERENCE_OBJECT_COLLISION');
+    else missing.push(slice[j]);
+   }
+  }
+  check(missing.length<=497,'REFERENCE_TRANSACTION_CAPACITY');
+  for(const item of missing)tx.create(item.ref,{body:item.body});
+  tx.create(obj('versions',String(result.talkRevision)),h);
+  tx.set(root,h);return result;
+ }
+ async function commit({token,plan,confirmed}){
+  check(confirmed===true&&id(plan?.operationId),'REFERENCE_CONFIRMATION_REQUIRED');
+  const result=await transact(token,async(tx,h,uid)=>{
+   const receipt=obj('receipts',plan.operationId),prior=(await tx.get(receipt)).data();
+   const fingerprint=hash(json(plan));
+   if(prior){check(prior.uid===uid&&prior.fingerprint===fingerprint,'REFERENCE_REPLAY_CONFLICT');return prior.result}
+   const old=await decode(tx,h),ex=plan.expected;
+   check(ex?.source_sha256===h.sourceSha&&ex.source_revision===h.sourceRevision&&ex.talk_sha256===h.talkSha&&ex.talk_revision===h.talkRevision&&ex.activity_version===0,'STALE_REFERENCE_BASE');
+   const next=JSON.parse(plan.raw.payload_json),talk=plan.talkState;
+   if(plan.schema==='atasst-reference-rebind-plan-v1'){preserveReferenceSource(old.source,next);check(json(talk)===json(old.talk),'REFERENCE_TALK_MUTATION_FORBIDDEN')}
+   else{check(plan.schema==='atasst-unified-weekend-plan-v1','INVALID_WEEKEND_PLAN');preserveSource(old.source,next)}
+   preserveTalk(old.talk,talk,next,plan.operationId);
+   const value=await publish(tx,h,plan.raw,talk);tx.create(receipt,{uid,fingerprint,result:value});return value;
+  });
+  return result;
+ }
+ return {
+  commit,
+  load:({token})=>transact(token,(tx,h)=>decode(tx,h)),
+  month:({token,period})=>{check(/^\d{4}-(0[1-9]|1[0-2])$/.test(period),'INVALID_MONTH');return transact(token,(tx,h)=>decode(tx,h,period))},
+  initialize:({token,candidate,confirmed})=>transact(token,async(tx,h)=>{
+   check(!h,'REFERENCE_ALREADY_INITIALIZED');
+   const p=(await tx.get(db.doc('sourceImportState/current'))).data();
+   check(/^[a-f0-9]{64}$/.test(p?.sha256),'SOURCE_MISSING');
+   const b=(await tx.get(db.doc('sourceImportBatches/'+p.sha256))).data();
+   check(b?.sha256===p.sha256,'SOURCE_MISSING');
+   const raw={schema:b.schema,sha256:b.sha256,payload_json:b.payload_json};
+   const ptr=(await tx.get(db.doc('publicTalkState/current'))).data();
+   const anchor=(await tx.get(db.doc('publicTalkCatalogAnchor/current'))).data();
+   if(ptr){
+    check(ptr.schema==='atasst-public-talk-pointer-v1'&&ptr.source_sha256===p.sha256&&ptr.source_revision===p.revision&&/^[a-f0-9]{64}$/.test(ptr.sha256),'PUBLIC_TALK_SOURCE_REBIND_REQUIRED');
+    const batch=(await tx.get(db.doc('publicTalkVersionBatches/'+ptr.sha256))).data();
+    check(batch?.sha256===ptr.sha256&&batch.catalog_sha256===ptr.catalog_sha256&&anchor?.schema==='atasst-public-talk-catalog-anchor-v1'&&anchor.sha256===ptr.catalog_sha256,'PUBLIC_TALK_CATALOG_INVALID');
+    const talk=await decodeTalk(batch);
+    planCatalogImport(candidate,talk,{confirmed});
+    return publish(tx,null,raw,talk);
+   }
+   check(!anchor,'EXISTING_TALK_MIGRATION_REQUIRED');
+   const catalog=planCatalogImport(candidate,null,{confirmed});
+   for(const collection of ['publicTalkTopics','externalSpeakers','publicTalkAssignments','publicTalkVersionBatches','publicTalkCommitEvents']){
+    check((await tx.get(db.collection(collection).limit(1))).empty,'EXISTING_TALK_MIGRATION_REQUIRED');
+   }
+   check((await tx.get(db.collectionGroup('versions').where('schema','==','atasst-public-talk-row-v1').limit(1))).empty,'EXISTING_TALK_MIGRATION_REQUIRED');
+   return publish(tx,null,raw,emptyTalkState(catalog.topics));
+  }),
+  restore:({token,backup,confirmed})=>transact(token,async(tx,h)=>{
+   check(!h,'ISOLATED_EMPTY_RECOVERY_REQUIRED');
+   const plan=await planIsolatedReferenceRecovery(backup,{projectId:project,inventory:[],confirmed});
+   return publish(tx,null,plan.sourceRaw,plan.talk);
+  })
+ };
+}

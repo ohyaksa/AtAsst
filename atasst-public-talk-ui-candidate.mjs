@@ -78,6 +78,20 @@ export function createPublicTalkUICandidate({reader,authorized,make,button,today
  let epoch=0;
  return {clear(){epoch++},render(parent,section){
   if(!authorized())return;
+  if(section==="appointments"&&reader.month){
+   const label=make("label","임명 조회 월"),input=make("input"),out=make("div");
+   input.type="month";input.value=today().slice(0,7);label.append(input);
+   async function load(){const e=++epoch;out.textContent="서버 확인 중";
+    try{const x=await reader.month(input.value);if(e!==epoch||!authorized()||!out.isConnected)return;
+     out.replaceChildren();const names=new Map(x.people.map(p=>[p.person_id,p.display_name]));
+     for(const day of x.meeting_dates){out.append(make("h3",day.date+" · "+day.meeting_type));
+      for(const a of x.appointments.filter(a=>a.date===day.date))out.append(make("p",a.assignment_text+" · "+names.get(a.person_id)));
+      const talk=x.talks.find(t=>t.date===day.date);if(talk)out.append(make("p",heading(talk)+" · "+talk.speaker_name));}
+     if(!x.meeting_dates.length)out.textContent="조회 결과 없음";
+    }catch{if(e===epoch)out.textContent="월별 자료 조회 실패";}
+   }
+   input.onchange=load;parent.append(label,button("월별 임명 조회",load),out);return;
+  }
   const current=++epoch,wrap=make('section'),status=make('p','공개 강연 자료 서버 확인 필요','hint'),out=make('div');
   const load=button('공개 강연 자료 조회',async()=>{const request=++epoch;load.disabled=true;out.replaceChildren();status.textContent='서버 확인 중';
    try{const x=await reader.load();if(request!==epoch||!authorized()||!wrap.isConnected)return;renderPublicTalkCandidate(out,{source:x.source,talk:x.talk,section,month:today().slice(0,7),make});status.textContent='검증된 자료 · 강연 버전 '+x.talkRevision;}

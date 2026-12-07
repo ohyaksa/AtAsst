@@ -101,7 +101,8 @@ export async function planUnifiedWeekend({sourceState,talkState,talkRevision,act
  check(candidate?.part==='program_weekend'&&candidate.import_schema==='atasst-excel-design-v2'&&opId(operationId)&&sha(sourceState?.sha256)&&Number.isSafeInteger(sourceState.revision)&&sourceState.revision>=0&&Number.isSafeInteger(talkRevision)&&talkRevision>=0,'UNIFIED_BASE_REQUIRED');
  check(activity?.schema==='spark-source-activity-v1'&&activity.active_meeting_id===null&&activity.active_revision_id===null&&Number.isSafeInteger(activity.version)&&activity.version>=0,'SOURCE_ACTIVITY_BUSY');
  validateTalkState(talkState);
- const source=clone(sourceState.data),initial=await intake.envelope(source);
+ const source=clone(sourceState.data),initial=sourceState.raw??await intake.envelope(source);
+ if(sourceState.raw)check(same(await globalThis.AtRealSource103.decode(initial),source),"SOURCE_BASE_HASH_MISMATCH");
  check(initial.sha256===sourceState.sha256,'SOURCE_BASE_HASH_MISMATCH');
  const program=expandProgramRows(candidate.program_rows,'program_weekend',{people:source.people,meetingDates:source.meeting_dates,resolveName}),talks=candidate.public_talk_rows??[];
  check(program.length+talks.length>0,'EMPTY_WEEKEND_IMPORT');
