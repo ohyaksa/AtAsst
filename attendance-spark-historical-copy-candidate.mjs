@@ -1,6 +1,7 @@
 // Disabled Spark historical copy experiment. Begin and copy only.
 // Activation is isolated; it never replaces the old official pointer.
 import {planSparkHistoricalReopen} from './attendance-spark-reopen-plan-candidate.mjs';
+import {readApprovedAnchor} from './attendance-manifest-version-candidate.mjs';
 const check=(v,c)=>{if(!v)throw Object.assign(Error(c),{code:c})};
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
 const integer=x=>Number.isSafeInteger(x)&&x>=0;
@@ -9,7 +10,7 @@ function steps(v){
  const modes=v.selected_modes,ids=v.roster_ids;
  return [...modes.map(n=>({kind:'aggregate',mode:'mode'+n})),...[2,3].filter(n=>modes.includes(n)).flatMap(n=>ids.map(person=>({kind:'person',mode:'mode'+n,person})))];
 }
-export function createSparkHistoricalCopyCandidate({db,sdk,getUid,sessionValid,enabled=false,attemptTracking=false}={}){
+export function createSparkHistoricalCopyCandidate({db,sdk,getUid,sessionValid,enabled=false,attemptTracking=false,versionedAnchors=false}={}){
  const {doc,runTransaction,getDocFromServer,serverTimestamp}=sdk??{};
  const guard=u=>check(enabled===true&&id(u)&&getUid()===u&&sessionValid(u),'REOPEN_NOT_AUTHORIZED');
  const verified=s=>{check(s.metadata?.fromCache===false&&s.metadata.hasPendingWrites===false,'REOPEN_UNVERIFIED_READ');return s.exists()?s.data():null};
@@ -37,9 +38,9 @@ export function createSparkHistoricalCopyCandidate({db,sdk,getUid,sessionValid,e
    const meet=ms.data(),closed=os.data(),gate=gs.data();
    if(vs.exists()||js.exists()){validate(m,r,op,meet,vs.data(),js.data(),gate);check(vs.data().source_revision_id===old,'REOPEN_REPLAY_CONFLICT');return;}
    check(closed?.revision_id===old&&closed.state==='CLOSED','OFFICIAL_CLOSED_REQUIRED');
-   const [as,bs,ps]=await Promise.all([doc(db,'sparkDayManifests',meet.meeting_date),doc(db,'sourceImportBatches',closed.source_sha256),doc(db,...root(m,old),'reviewProof',closed.lock_operation_id)].map(ref=>tx.get(ref)));
+   const [as,bs,ps]=await Promise.all([readApprovedAnchor({db,doc,day:meet.meeting_date,pinnedSha:closed.approved_manifest_sha256,versioned:versionedAnchors,read:async ref=>{const s=await tx.get(ref);return s.exists()?s.data():null;}}),... [doc(db,'sourceImportBatches',closed.source_sha256),doc(db,...root(m,old),'reviewProof',closed.lock_operation_id)].map(ref=>tx.get(ref))]);
    const previousId=meet.latest_attempt_revision_id??old,previousAttempt=previousId===old?null:(await tx.get(doc(db,...root(m,previousId)))).data();
-   const plan=await planSparkHistoricalReopen({meeting:meet,closed,anchor:as.data(),batch:bs.data(),proof:ps.data(),activity:gate,targetRevisionId:r,operationId:op,previousAttempt,attemptTracking,confirmed:true});
+   const plan=await planSparkHistoricalReopen({meeting:meet,closed,anchor:as.anchor,batch:bs.data(),proof:ps.data(),activity:gate,targetRevisionId:r,operationId:op,previousAttempt,attemptTracking,confirmed:true});
    guard(u);tx.update(x.meeting,plan.meetingPatch);tx.update(x.gate,plan.activityPatch);tx.set(x.target,plan.target);
    tx.set(x.job,{schema:'spark-reopen-copy-v1',operation_id:op,source_revision_id:old,total:steps(plan.target).length,next_index:0,updated_by:u,updated_at:serverTimestamp()});
   });
