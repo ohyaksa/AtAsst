@@ -1,0 +1,68 @@
+// Disabled Spark historical copy experiment. Begin and copy only.
+// It cannot activate OPEN, reclose or replace the old official pointer.
+import {planSparkHistoricalReopen} from './attendance-spark-reopen-plan-candidate.mjs';
+const check=(v,c)=>{if(!v)throw Object.assign(Error(c),{code:c})};
+const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
+const integer=x=>Number.isSafeInteger(x)&&x>=0;
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+function steps(v){
+ const modes=v.selected_modes,ids=v.roster_ids;
+ return [...modes.map(n=>({kind:'aggregate',mode:'mode'+n})),...[2,3].filter(n=>modes.includes(n)).flatMap(n=>ids.map(person=>({kind:'person',mode:'mode'+n,person})))];
+}
+export function createSparkHistoricalCopyCandidate({db,sdk,getUid,sessionValid,enabled=false}={}){
+ const {doc,runTransaction,getDocFromServer,serverTimestamp}=sdk??{};
+ const guard=u=>check(enabled===true&&id(u)&&getUid()===u&&sessionValid(u),'REOPEN_NOT_AUTHORIZED');
+ const verified=s=>{check(s.metadata?.fromCache===false&&s.metadata.hasPendingWrites===false,'REOPEN_UNVERIFIED_READ');return s.exists()?s.data():null};
+ const root=(m,r)=>['attendanceMeetings',m,'attendanceRevisions',r];
+ const refs=(m,r)=>({meeting:doc(db,'attendanceMeetings',m),target:doc(db,...root(m,r)),job:doc(db,...root(m,r),'reopenCopy','current'),gate:doc(db,'sparkSourceActivity','current')});
+ const obs=(m,r,step)=>doc(db,...root(m,r),'modeObservations',step.mode,...(step.kind==='person'?['items',step.person]:[]));
+ const lock=(m,r,s)=>doc(db,...root(m,r),'modeObservations','mode3','seatLocks',s);
+ const read=async(u,r)=>{guard(u);const d=verified(await getDocFromServer(r));guard(u);return d;};
+ function validate(m,r,op,meet,target,job,gate){
+  check(meet?.meeting_id===m&&meet.pending_revision_id===r&&meet.active_revision_id===meet.latest_finalized_revision_id&&meet.latest_finalized_revision_id===target?.source_revision_id&&target?.meeting_id===m&&target.revision_id===r&&target.state==='COPY_IN_PROGRESS'&&target.reopen_operation_id===op&&target.reopen_job_id===op,'REOPEN_POINTER_CHANGED');
+  check(gate?.schema==='spark-source-activity-v1'&&gate.active_meeting_id===m&&gate.active_revision_id===r,'REOPEN_ACTIVITY_CHANGED');
+  check(job?.schema==='spark-reopen-copy-v1'&&job.operation_id===op&&job.source_revision_id===target.source_revision_id&&job.total===steps(target).length&&integer(job.next_index)&&job.next_index<=job.total,'REOPEN_CURSOR_INVALID');
+  return steps(target);
+ }
+ async function inspect({meetingId:m,revisionId:r,operationId:op}){
+  const u=getUid?.();guard(u);check(id(m)&&id(r)&&id(op),'INVALID_REOPEN_REQUEST');
+  const x=refs(m,r),[meet,v,j,g]=await Promise.all([x.meeting,x.target,x.job,x.gate].map(ref=>read(u,ref)));
+  validate(m,r,op,meet,v,j,g);return {state:'COPY_IN_PROGRESS',nextIndex:j.next_index,total:j.total,copyComplete:j.next_index===j.total,sourceRevisionId:j.source_revision_id,activationAllowed:false};
+ }
+ async function begin({meetingId:m,sourceRevisionId:old,targetRevisionId:r,operationId:op,confirmed=false}){
+  const u=getUid?.();guard(u);check(confirmed===true&&id(m)&&id(old)&&id(r)&&id(op),'REOPEN_CONFIRMATION_REQUIRED');
+  const x=refs(m,r),oldRef=doc(db,...root(m,old));
+  await runTransaction(db,async tx=>{
+   guard(u);const [ms,vs,js,gs,os]=await Promise.all([x.meeting,x.target,x.job,x.gate,oldRef].map(ref=>tx.get(ref)));
+   const meet=ms.data(),closed=os.data(),gate=gs.data();
+   if(vs.exists()||js.exists()){validate(m,r,op,meet,vs.data(),js.data(),gate);check(vs.data().source_revision_id===old,'REOPEN_REPLAY_CONFLICT');return;}
+   check(closed?.revision_id===old&&closed.state==='CLOSED','OFFICIAL_CLOSED_REQUIRED');
+   const [as,bs,ps]=await Promise.all([doc(db,'sparkDayManifests',meet.meeting_date),doc(db,'sourceImportBatches',closed.source_sha256),doc(db,...root(m,old),'reviewProof',closed.lock_operation_id)].map(ref=>tx.get(ref)));
+   const plan=await planSparkHistoricalReopen({meeting:meet,closed,anchor:as.data(),batch:bs.data(),proof:ps.data(),activity:gate,targetRevisionId:r,operationId:op,confirmed:true});
+   guard(u);tx.update(x.meeting,plan.meetingPatch);tx.update(x.gate,plan.activityPatch);tx.set(x.target,plan.target);
+   tx.set(x.job,{schema:'spark-reopen-copy-v1',operation_id:op,source_revision_id:old,total:steps(plan.target).length,next_index:0,updated_by:u,updated_at:serverTimestamp()});
+  });
+  try{return await inspect({meetingId:m,revisionId:r,operationId:op})}catch{throw Error('REOPEN_BEGIN_COMMIT_UNKNOWN')}
+ }
+ async function advance({meetingId:m,revisionId:r,operationId:op,expectedIndex}){
+  const u=getUid?.();guard(u);check(id(m)&&id(r)&&id(op)&&integer(expectedIndex),'INVALID_REOPEN_COPY_REQUEST');
+  const x=refs(m,r);
+  const result=await runTransaction(db,async tx=>{
+   guard(u);const [ms,vs,js,gs]=await Promise.all([x.meeting,x.target,x.job,x.gate].map(ref=>tx.get(ref)));
+   const v=vs.data(),j=js.data(),list=validate(m,r,op,ms.data(),v,j,gs.data());
+   check(j.next_index===expectedIndex,'STALE_REOPEN_CURSOR');if(expectedIndex===j.total)return expectedIndex;
+   const step=list[expectedIndex],old=j.source_revision_id,src=obs(m,old,step),dest=obs(m,r,step),[ss,ds]=await Promise.all([tx.get(src),tx.get(dest)]);
+   check(ss.exists()&&!ds.exists(),'REOPEN_COPY_OBSERVATION_MISSING_OR_EXISTS');const data=ss.data();
+   check(data.source_sha256===v.source_sha256,'REOPEN_COPY_SOURCE_MISMATCH');
+   let seat=null,seatData=null;
+   if(step.kind==='person'&&step.mode==='mode3'&&data.position_id!==null){
+    seat=lock(m,r,data.position_id);const [ls,ld]=await Promise.all([tx.get(lock(m,old,data.position_id)),tx.get(seat)]);
+    check(ls.exists()&&!ld.exists()&&ls.data().person_id===step.person&&ls.data().position_id===data.position_id&&ls.data().source_sha256===v.source_sha256,'REOPEN_COPY_SEAT_MISMATCH');seatData=ls.data();
+   }
+   guard(u);tx.set(dest,data);if(seat)tx.set(seat,seatData);
+   tx.update(x.job,{next_index:expectedIndex+1,updated_by:u,updated_at:serverTimestamp()});return expectedIndex+1;
+  });
+  try{const fresh=await inspect({meetingId:m,revisionId:r,operationId:op});check(fresh.nextIndex===result,'REOPEN_COPY_COMMIT_UNKNOWN');return fresh;}catch{throw Error('REOPEN_COPY_COMMIT_UNKNOWN')}
+ }
+ return Object.freeze({begin,inspect,advance});
+}
