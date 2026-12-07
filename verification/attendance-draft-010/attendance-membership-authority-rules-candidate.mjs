@@ -41,7 +41,7 @@ export function attendanceMembershipAuthorityRulesCandidate(){
   }
   match /sparkMembershipEpoch/current {allow update: if epochUpdate(resource.data,request.resource.data);allow create,delete,list: if false;}
 `;
- member=once(member,'  function auditCreate(e,c){',m+'  function auditCreate(e,c){');
+ member=once(member,"  function auditCreate(e,c) { ",m+"  function auditCreate(e,c) { ");
  member=once(member,'return master() && auditShape(e,c) && changedControl','return master() && auditShape(e,c) && epochForAudit(c) && changedControl');
  return "rules_version = '2';\nservice cloud.firestore {\n"+scope(attendance)+'\n'+scope(member)+'\n}';
 }
