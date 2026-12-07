@@ -34,19 +34,39 @@ export function sparkReopenRecoveryRulesCandidate(){
     abandonMeetingShape(meet,getAfter(mt(m)).data,m,r,v) && abandonDayShape(get(d).data,getAfter(d).data,meet,v,m,r) &&
     releaseActivity(m,r);
   }
+  // Each supporting write requires a before/after target transition. The
+  // target's independently mandatory rule checks the entire abandon bundle.
+  function abandoning(m,r,v){
+   return v.state in ['COPY_IN_PROGRESS','OPEN','LOCKED_REVIEW'] && getAfter(rv(m,r)).data.state=='ABANDONED' &&
+    getAfter(rv(m,r)).data.version==v.version+1;
+  }
   function abandonMeeting(m){
    let a=resource.data;let r=a.get('latest_attempt_revision_id','');let v=get(rv(m,r)).data;
-   return master() && safeId(r) && abandonMeetingShape(a,request.resource.data,m,r,v) && abandonShape(v,getAfter(rv(m,r)).data) && releaseActivity(m,r);
+   return master() && safeId(r) && abandoning(m,r,v) && abandonMeetingShape(a,request.resource.data,m,r,v);
   }
   function abandonDay(date){
    let a=resource.data;let m=a.meeting_id;let r=a.revision_id;let meet=get(mt(m)).data;let v=get(rv(m,r)).data;
    return master() && date==a.date && v.state in ['OPEN','LOCKED_REVIEW'] && abandonDayShape(a,request.resource.data,meet,v,m,r) &&
-    abandonMeetingShape(meet,getAfter(mt(m)).data,m,r,v) && abandonShape(v,getAfter(rv(m,r)).data);
+    abandoning(m,r,v);
   }
   function activityAbandon(g,n){
-   let m=g.active_meeting_id;let r=g.active_revision_id;let v=get(rv(m,r)).data;let meet=get(mt(m)).data;
-   return safeId(m) && safeId(r) && held(g,m,r) && idle(n) && abandonShape(v,getAfter(rv(m,r)).data) &&
-    abandonMeetingShape(meet,getAfter(mt(m)).data,m,r,v);
+   let m=g.active_meeting_id;let r=g.active_revision_id;let v=get(rv(m,r)).data;
+   return safeId(m) && safeId(r) && held(g,m,r) && idle(n) && abandoning(m,r,v);
+  }
+  function recoveryActivityTransition(g,n){
+   return idle(g)?(n.active_revision_id=='rev-1'?activityAcquire(g,n):activityAcquireCopy(g,n)):
+    (safeId(g.active_meeting_id) && safeId(g.active_revision_id) && getAfter(rv(g.active_meeting_id,g.active_revision_id)).data.state=='ABANDONED'?activityAbandon(g,n):activityRelease(g,n));
+  }
+  function recoveryMeetingTransition(m){
+   let a=resource.data;let b=request.resource.data;
+   return a.get('latest_finalized_revision_id',null)!=b.get('latest_finalized_revision_id',null)?
+    (closePointerTransition(m) && releaseActivity(m,a.active_revision_id)):
+    (a.get('pending_revision_id',null)==null && b.get('pending_revision_id',null)!=null?startCopyMeeting(m):
+     (a.get('pending_revision_id',null)!=null && b.active_revision_id==a.pending_revision_id?activateCopyMeeting(m):abandonMeeting(m)));
+  }
+  function recoveryDayTransition(date){
+   let a=resource.data;let b=request.resource.data;let v=get(rv(a.meeting_id,a.revision_id)).data;
+   return getAfter(rv(a.meeting_id,a.revision_id)).data.state=='ABANDONED'?abandonDay(date):activateCopyDay(date);
   }
 `;
  s=once(s,anchor,add+anchor);
@@ -57,8 +77,8 @@ export function sparkReopenRecoveryRulesCandidate(){
  s=once(s,"b.diff(a).affectedKeys().hasOnly(['pending_revision_id']) && !exists(rv(m,r))","b.diff(a).affectedKeys().hasOnly(['pending_revision_id','latest_attempt_revision_id']) && b.latest_attempt_revision_id==r && !exists(rv(m,r))");
  s=once(s,"return master() && v.state=='COPY_IN_PROGRESS' && v.meeting_id==m && v.revision_id==r &&\n    j.schema","return master() && v.state=='COPY_IN_PROGRESS' && getAfter(rv(m,r)).data.state=='COPY_IN_PROGRESS' && v.meeting_id==m && v.revision_id==r &&\n    j.schema");
  s=once(s,"allow update: if resource.data.state=='COPY_IN_PROGRESS' ? activateCopyTarget(m,r) : (resource.data.state=='OPEN' ? lockReviewTransition(m,r) : (request.resource.data.state=='OPEN' ? abortTransition(m,r) : closeTransition(m,r)));","allow update: if request.resource.data.state=='ABANDONED' ? abandonTarget(m,r) : (resource.data.state=='COPY_IN_PROGRESS' ? activateCopyTarget(m,r) : (resource.data.state=='OPEN' ? lockReviewTransition(m,r) : (request.resource.data.state=='OPEN' ? abortTransition(m,r) : closeTransition(m,r))));");
- s=once(s,"|| startCopyMeeting(m) || activateCopyMeeting(m);","|| startCopyMeeting(m) || activateCopyMeeting(m) || abandonMeeting(m);");
- s=once(s,"allow update: if activateCopyDay(date);","allow update: if activateCopyDay(date) || abandonDay(date);");
- s=once(s,"|| activityAcquireCopy(resource.data,request.resource.data))","|| activityAcquireCopy(resource.data,request.resource.data) || activityAbandon(resource.data,request.resource.data))");
+ s=once(s,"allow update: if (closePointerTransition(m) && releaseActivity(m,resource.data.active_revision_id)) || startCopyMeeting(m) || activateCopyMeeting(m);","allow update: if recoveryMeetingTransition(m);");
+ s=once(s,"allow update: if activateCopyDay(date);","allow update: if recoveryDayTransition(date);");
+ s=once(s,"(activityAcquire(resource.data,request.resource.data) || activityRelease(resource.data,request.resource.data) || activityAcquireCopy(resource.data,request.resource.data))","recoveryActivityTransition(resource.data,request.resource.data)");
  return s;
 }
