@@ -35,15 +35,18 @@ export function sparkProvisionRulesCandidate(){
   function initialDay(day,m,h,x){
    return x=={'date':day,'meeting_type':h.meeting_type,'source_sha256':h.source_sha256,'meeting_id':m,'revision_id':'rev-1'};
   }
+  // All three create rules must authorize their own exact shape. The other
+  // two paths must be absent before and present after this atomic commit.
   function provisionBundle(day,part){
    let m='meeting-'+day;
    let a=get(approvedDayPath(day)).data;
-   let meet=part=='meeting'?request.resource.data:getAfter(mt(m)).data;
-   let rev=part=='revision'?request.resource.data:getAfter(rv(m,'rev-1')).data;
-   let ptr=part=='day'?request.resource.data:getAfter(dayPath(day)).data;
    return master() && approvedDay(day) &&
-    (part=='meeting' || !exists(mt(m))) && (part=='revision' || !exists(rv(m,'rev-1'))) && (part=='day' || !exists(dayPath(day))) &&
-    initialMeeting(day,m,a.manifest,meet) && initialRevision(m,'rev-1',a,rev) && initialDay(day,m,a.manifest,ptr);
+    (part=='meeting' || (!exists(mt(m)) && existsAfter(mt(m)))) &&
+    (part=='revision' || (!exists(rv(m,'rev-1')) && existsAfter(rv(m,'rev-1')))) &&
+    (part=='day' || (!exists(dayPath(day)) && existsAfter(dayPath(day)))) &&
+    (part=='meeting' ? initialMeeting(day,m,a.manifest,request.resource.data) :
+     part=='revision' ? initialRevision(m,'rev-1',a,request.resource.data) :
+      initialDay(day,m,a.manifest,request.resource.data));
   }
   match /sparkDayManifests/{day}{
    allow get: if master() && day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
@@ -52,7 +55,7 @@ export function sparkProvisionRulesCandidate(){
 `;
  rules=once(rules,anchor,helper+anchor);
  rules=once(rules,"match /attendanceMeetings/{m}{allow get,list: if master(); allow create,update,delete: if false;","match /attendanceMeetings/{m}{allow get,list: if master(); allow create: if m=='meeting-'+request.resource.data.meeting_date && provisionBundle(request.resource.data.meeting_date,'meeting'); allow update,delete: if false;");
- rules=once(rules,"allow list,create,delete: if false;\n      match /items/{p}","allow create: if r=='rev-1' && m=='meeting-'+request.resource.data.approved_manifest_day && provisionBundle(request.resource.data.approved_manifest_day,'revision'); allow list,delete: if false;\n      match /items/{p}");
+ rules=once(rules,"allow update: if lockReviewTransition(m,r) || abortTransition(m,r); allow list,create,delete: if false;","allow update: if lockReviewTransition(m,r) || abortTransition(m,r); allow create: if r=='rev-1' && m=='meeting-'+request.resource.data.approved_manifest_day && provisionBundle(request.resource.data.approved_manifest_day,'revision'); allow list,delete: if false;");
  rules=once(rules,"match /attendanceMeetingDays/{date} {allow get: if master(); allow list,create,update,delete: if false;}","match /attendanceMeetingDays/{date} {allow get: if master(); allow create: if provisionBundle(date,'day'); allow list,update,delete: if false;}");
  return rules;
 }
