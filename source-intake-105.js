@@ -18,6 +18,7 @@ const PARTS=Object.freeze([
 // Legacy 02 workbooks remain available in the advanced menu, not the five normal scopes.
 const LEGACY_PROGRAM=Object.freeze({id:"program",label:"기존 통합 프로 임명표",filename:"02_프로_임명표.xlsx",keys:["appointments"]});
 const partSpec=id=>id==="program"?LEGACY_PROGRAM:PARTS.find(p=>p.id===id);
+const dateMergeScope=id=>["program_weekday","program_weekend","guides"].includes(id);
 const LIMIT=262143, SCHEMA="atasst-private-source-v1", numberFields=new Set(["source_row","source_column","source_col","source_col_span"]);
 const req=(v,msg)=>{if(!v)throw Error(msg);};
 const utf=new TextDecoder("utf-8",{fatal:true});
@@ -53,7 +54,7 @@ async function readXlsx(buf,partId=null){
  }
  const data={schema:SCHEMA,source_note:"AtAsst 엑셀 입력 후보"};
  const guide=await table("안내");const meta=Object.fromEntries(guide.map(r=>r.values.slice(0,2)));const part=partSpec(partId);
- if(partId){req(part&&meta.schema==="atasst-split-xlsx-v1"&&meta.part===part.id&&/^[a-f0-9]{64}$/.test(meta.part_sha256||""),"파일 종류 또는 백업 기준 불일치");req(sheets.size===part.keys.length+1&&[...sheets.keys()].every(n=>n==="안내"||SPECS.some(([name,key])=>name===n&&part.keys.includes(key))),"다른 종류의 시트 포함 금지");data.part=part.id;data.part_sha256=meta.part_sha256;}
+ if(partId){const delta=dateMergeScope(partId)&&meta.schema==="atasst-appointment-import-v1";req(part&&meta.part===part.id&&(delta||meta.schema==="atasst-split-xlsx-v1"&&/^[a-f0-9]{64}$/.test(meta.part_sha256||"")),"파일 종류 또는 백업 기준 불일치");req(sheets.size===part.keys.length+1&&[...sheets.keys()].every(n=>n==="안내"||SPECS.some(([name,key])=>name===n&&part.keys.includes(key))),"다른 종류의 시트 포함 금지");data.part=part.id;data.part_sha256=meta.part_sha256;data.import_schema=meta.schema;}
  else req(!meta.part,"분리 파일은 지정된 메뉴에서 불러오세요");
  if(typeof meta.source_note==="string")data.source_note=meta.source_note;
  for(const [name,key,cols] of SPECS.filter(x=>!part||part.keys.includes(x[1]))){const rows=await table(name);const head=rows.find(r=>r.n===1)?.values||[];req(cols.every((c,i)=>head[i]===c)&&head.slice(cols.length).every(v=>!v),"열 이름 또는 순서 불일치: "+name);data[key]=[];
@@ -104,6 +105,46 @@ async function mergePart(base,imported,id){
  if(id==="other")next.source_note=imported.source_note;
  const normalized=canonical(next);await envelope(normalized);return normalized;
 }
+
+const weekdays=["일요일","월요일","화요일","수요일","목요일","금요일","토요일"];
+const appointmentKey=x=>JSON.stringify([x.date,x.meeting_type,x.person_id,x.assignment_text]);
+const sameRows=(a,b)=>JSON.stringify(a.map(appointmentKey).sort())===JSON.stringify(b.map(appointmentKey).sort());
+async function mergeAppointmentsByDate(base,imported,id,decide=()=>false){
+ req(dateMergeScope(id)&&imported.part===id&&Array.isArray(imported.appointments),"임명표 파일 종류 오류");
+ req(imported.appointments.length>0,"불러올 임명 없음");
+ const raw=canonical({...base,appointments:[]}),dates=new Map(raw.meeting_dates.map(x=>[x.date,x])),incoming=new Map(),keys=new Set();
+ for(const a of imported.appointments){
+  const date=String(a.date),type=String(a.meeting_type),ms=Date.parse(date+"T00:00:00Z");
+  req(/^\d{4}-\d{2}-\d{2}$/.test(date)&&Number.isFinite(ms)&&new Date(ms).toISOString().slice(0,10)===date&&type.trim()===type&&type,"집회일 오류");
+  req(belongs(a,id),"평일·주말·안내 임명 파일 종류 오류");
+  req(!dates.has(date)||dates.get(date).meeting_type===type,"동일 날짜 집회 종류 불일치: "+date);
+  if(!dates.has(date))dates.set(date,{date,meeting_type:type,weekday:weekdays[new Date(ms).getUTCDay()],source_row:a.source_row});
+  const k=appointmentKey(a);if(keys.has(k))continue;keys.add(k);
+  if(!incoming.has(date))incoming.set(date,[]);incoming.get(date).push(a);
+ }
+ // Validate all imported rows and references before showing any decision prompt.
+ const verified=canonical({...base,meeting_dates:[...dates.values()],appointments:[...incoming.values()].flat()});
+ await envelope(verified);
+ const next=canonical(base),report={added:0,replaced:0,unchanged:0,kept:0},approvedDates=[];
+ const grouped=new Map();for(const x of verified.appointments){if(!grouped.has(x.date))grouped.set(x.date,[]);grouped.get(x.date).push(x);}
+ for(const [date,rows] of [...grouped].sort(([a],[b])=>a.localeCompare(b))){
+  const old=next.appointments.filter(x=>x.date===date&&belongs(x,id));
+  if(sameRows(old,rows)){report.unchanged++;continue;}
+  if(old.length){
+   if(await decide({date,meeting_type:rows[0].meeting_type,old:[...old],incoming:[...rows]})!==true){report.kept++;continue;}
+   approvedDates.push(date);report.replaced++;
+   next.appointments=next.appointments.filter(x=>!(x.date===date&&belongs(x,id)));
+  }else report.added++;
+  if(!next.meeting_dates.some(x=>x.date===date))next.meeting_dates.push(verified.meeting_dates.find(x=>x.date===date));
+  // Source cell coordinates are used as a management identity. Allocate
+  // unused coordinates only where an imported coordinate collides.
+  const used=new Set(next.appointments.filter(x=>x.date===date&&x.meeting_type===rows[0].meeting_type).map(x=>x.source_row+":"+x.source_column));
+  for(const a of rows){let x={...a};req(x.source_row>0&&x.source_column>0,"임명 원본 행/열 오류");while(used.has(x.source_row+":"+x.source_column)){x.source_column++;req(Number.isSafeInteger(x.source_column),"임명 열 범위 오류");}used.add(x.source_row+":"+x.source_column);next.appointments.push(x);}
+ }
+ next.meeting_dates.sort((a,b)=>a.date.localeCompare(b.date));
+ const data=canonical(next);await envelope(data);return {data,report,approvedDates};
+}
+
 // Minimal XLSX writer: standard OOXML, uncompressed ZIP, all cells are literal text, never formulas.
 const enc=new TextEncoder(),escapeXml=v=>String(v??"").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("\r","&#13;");
 const crcTable=Array.from({length:256},(_,n)=>{let c=n;for(let i=0;i<8;i++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0;});
@@ -119,6 +160,14 @@ async function exportPart(input,id){
  const data=partData(input,id),part=partSpec(id),hash=await digestPart(input,id);
  const sheets=[["안내",[["schema","atasst-split-xlsx-v1"],["part",id],["part_sha256",hash],["source_note",id==="other"?data.source_note:""],["주의","개인정보 포함 · 비공개 보관 · 기준 해시는 수정하지 마세요."]]]];
  for(const [name,key,cols] of SPECS.filter(x=>part.keys.includes(x[1])))sheets.push([name,[cols,...data[key].map(r=>cols.map(k=>text(r[k])))]]);
+ return workbook(sheets);
+}
+async function exportFull(input){
+ const data=canonical(input);await envelope(data);
+ const sheets=[["안내",[["schema",SCHEMA],["source_note",data.source_note],["주의","전체 Excel 원본 자료 · 비공개 보관 · 참석 확정 기록 및 인증 계정은 포함하지 않음"]]]];
+ for(const [name,key,cols] of SPECS)sheets.push([name,[cols,...data[key].map(r=>cols.map(k=>text(r[k])))]]);return workbook(sheets);
+}
+function workbook(sheets){
  const ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main",rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships",pkg="http://schemas.openxmlformats.org/package/2006/relationships";
  const files=[["[Content_Types].xml",'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'+sheets.map((_,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join("")+'</Types>'],
  ["_rels/.rels",'<Relationships xmlns="'+pkg+'"><Relationship Id="rId1" Type="'+rel+'/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
@@ -128,20 +177,33 @@ async function exportPart(input,id){
  return zipStore(files);
 }
 function create({make,button,authorized,refresh,readState,save,afterSave}){
- let draft=null,base=null,notice="",busy=false,tab=0,epoch=0,fileName="",validation="대기",serverStatus="서버 확인 대기",knownBase=null,origin="";
- function clear(){epoch++;draft=null;base=null;notice="";busy=false;tab=0;fileName="";validation="대기";serverStatus="서버 확인 대기";knownBase=null;origin="";}
+ let draft=null,base=null,notice="",busy=false,tab=0,epoch=0,fileName="",validation="대기",serverStatus="서버 확인 대기",knownBase=null,origin="",approvedPayload=null;
+ function clear(){epoch++;draft=null;base=null;notice="";busy=false;tab=0;fileName="";validation="대기";serverStatus="서버 확인 대기";knownBase=null;origin="";approvedPayload=null;}
  const msg=s=>make("p",s,"hint");const active=e=>authorized()&&epoch===e;
  async function readBase(recheck=false){const e=epoch;try{const r=await readState();if(!active(e))return;if(recheck&&knownBase&&(knownBase.revision!==r.revision||knownBase.sha256!==r.sha256)){base=null;serverStatus="서버 자료가 변경됨 · 현재 DB 불러오기 후 다시 편집하세요.";return;}base=r;knownBase={revision:r.revision,sha256:r.sha256};serverStatus=r.data?"서버 연결 완료 · 현재 버전 "+r.revision:"서버 연결 완료 · 최초 등록 가능";}catch(err){if(!active(e))return;base=null;serverStatus=err?.code==="permission-denied"?"Firebase 등록/조회 권한 미적용 · 저장 잠금":"서버 기준 조회 실패 · 저장 잠금";}}
  async function backupPart(id){if(!authorized()||busy)return;const e=epoch;busy=true;refresh();try{const server=await readState();if(!active(e))return;req(server?.data,"현재 서버 자료 없음");const blob=await exportPart(server.data,id);if(!active(e))return;const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=partSpec(id).filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);notice="현재 서버 버전 "+server.revision+" 백업 요청 완료 · 기기 다운로드 확인";}catch(err){if(active(e))notice="백업 실패: "+String(err.message).slice(0,150);}finally{if(active(e)){busy=false;refresh();}}}
- async function choosePart(file,id){if(!authorized()||busy||!file)return;if(draft&&!confirm("현재 편집표를 서버 자료와 선택한 파일로 교체할까요? 미저장 변경은 사라집니다."))return;const e=epoch;busy=true;notice="분리 Excel 검증 중";refresh();try{req(/\.xlsx$/i.test(file.name)&&file.size<=8*1024*1024,".xlsx 파일만 허용");const server=await readState();if(!active(e))return;req(server?.data,"현재 서버 자료 필요 · 최초 등록은 고급 메뉴 이용");const candidate=await readXlsx(await file.arrayBuffer(),id);const next=await mergePart(server.data,candidate,id);if(!active(e))return;base=server;knownBase={revision:server.revision,sha256:server.sha256};draft=next;origin="excel";tab=SPECS.findIndex(x=>x[1]===partSpec(id).keys[0]);fileName=file.name;validation="PASS";serverStatus="서버 연결 완료 · 현재 버전 "+server.revision;notice="선택한 범위만 반영한 편집표 · 다른 자료 유지 · 저장 전 확인";}catch(err){if(active(e))notice="분리 파일 검증 실패: "+String(err.message).slice(0,150);}finally{if(active(e)){busy=false;refresh();}}}
- async function choose(file){if(!authorized()||busy||!file)return;if(draft&&!confirm("현재 편집표를 Excel 자료로 교체할까요? 아직 저장하지 않은 변경은 사라집니다."))return;const e=epoch;busy=true;notice="엑셀 읽는 중";refresh();try{req(/\.xlsx$/i.test(file.name)&&file.size<=8*1024*1024,".xlsx 파일(8MB 이하)만 허용");const candidate=await readXlsx(await file.arrayBuffer());await envelope(candidate);if(!active(e))return;draft=candidate;origin="excel";fileName=file.name;validation="PASS";tab=0;knownBase=null;await readBase();if(active(e))notice="엑셀 불러오기 완료 · 자료를 확인하고 등록하세요.";}catch(err){if(active(e))notice="읽기/검증 실패: "+String(err.message).slice(0,150);}finally{if(active(e)){busy=false;refresh();}}}
+ async function choosePart(file,id){if(!authorized()||busy||!file)return;if(draft&&!confirm("현재 편집표를 서버 자료와 선택한 파일로 교체할까요? 미저장 변경은 사라집니다."))return;const e=epoch;busy=true;notice="분리 Excel 검증 중";refresh();try{req(/\.xlsx$/i.test(file.name)&&file.size<=8*1024*1024,".xlsx 파일만 허용");const server=await readState();if(!active(e))return;req(server?.data,"현재 서버 자료 필요 · 최초 등록은 고급 메뉴 이용");const candidate=await readXlsx(await file.arrayBuffer(),id);let next,summary="";
+ if(dateMergeScope(id)){
+  const result=await mergeAppointmentsByDate(server.data,candidate,id,({date,meeting_type,old,incoming})=>active(e)&&confirm(date+" · "+meeting_type+"\n기존 "+old.length+"건: "+old.map(x=>x.person_id+" "+x.assignment_text).join(" / ")+"\n신규 "+incoming.length+"건: "+incoming.map(x=>x.person_id+" "+x.assignment_text).join(" / ")+"\n해당 날짜의 이 종류 임명표만 수정하시겠습니까?"));
+  next=result.data;summary=" · 추가 "+result.report.added+"일 · 수정 "+result.report.replaced+"일 · 동일 "+result.report.unchanged+"일 · 유지 "+result.report.kept+"일";
+  approvedPayload=JSON.stringify(next);
+ }else{next=await mergePart(server.data,candidate,id);approvedPayload=null;}
+ if(!active(e))return;base=server;knownBase={revision:server.revision,sha256:server.sha256};draft=next;origin="excel";tab=SPECS.findIndex(x=>x[1]===partSpec(id).keys[0]);fileName=file.name;validation="PASS";serverStatus="서버 연결 완료 · 현재 버전 "+server.revision;notice="선택한 범위만 반영한 편집표 · 다른 자료 유지 · 저장 전 확인"+summary;}catch(err){if(active(e))notice="분리 파일 검증 실패: "+String(err.message).slice(0,150);}finally{if(active(e)){busy=false;refresh();}}}
+
+ async function backupFull(){
+  if(!authorized()||busy)return;const e=epoch;busy=true;refresh();
+  try{const server=await readState();if(!active(e))return;req(server?.data,"현재 서버 자료 없음");const blob=await exportFull(server.data);if(!active(e))return;
+   const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="AtAsst_전체원본자료_v"+server.revision+".xlsx";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);notice="전체 Excel 원본 자료 백업 요청 완료 · 버전 "+server.revision;
+  }catch(err){if(active(e))notice="전체 백업 실패: "+String(err.message).slice(0,150);}finally{if(active(e)){busy=false;refresh();}}
+ }
+ async function choose(file,restore=false){if(!authorized()||busy||!file)return;if(draft&&!confirm("현재 편집표를 Excel 자료로 교체할까요? 아직 저장하지 않은 변경은 사라집니다."))return;const e=epoch;busy=true;notice="엑셀 읽는 중";refresh();try{req(/\.xlsx$/i.test(file.name)&&file.size<=8*1024*1024,".xlsx 파일(8MB 이하)만 허용");const candidate=await readXlsx(await file.arrayBuffer());await envelope(candidate);if(!active(e))return;draft=candidate;origin=restore?"restore":"excel";approvedPayload=null;fileName=file.name;validation="PASS";tab=0;knownBase=null;await readBase();if(active(e))notice=restore?"전체 원본 복원 후보 검증 완료 · 기존 버전과 ID 보존 조건 확인 후 저장":"엑셀 불러오기 완료 · 자료를 확인하고 등록하세요.";}catch(err){if(active(e))notice="읽기/검증 실패: "+String(err.message).slice(0,150);}finally{if(active(e)){busy=false;refresh();}}}
  function blank(){return Object.assign({schema:SCHEMA,source_note:"프로그램 직접 입력"},Object.fromEntries(SPECS.map(x=>[x[1],[]])));}
  async function loadCurrent(key,{ask=true}={}){
   if(busy||!authorized())return false;
   if(ask&&draft&&!confirm("편집 중인 표를 서버 자료로 바꿀까요? 아직 저장하지 않은 변경은 사라집니다."))return false;
   const e=epoch;busy=true;refresh();await readBase();
   if(!active(e))return false;
-  if(base?.data){draft=JSON.parse(JSON.stringify(base.data));origin="current";fileName="서버 현재 버전 "+base.revision;validation="서버 원본 확인";notice="기존 자료를 수정하거나 항목을 추가할 수 있습니다.";if(key)tab=SPECS.findIndex(x=>x[1]===key);}
+  if(base?.data){draft=JSON.parse(JSON.stringify(base.data));origin="current";approvedPayload=null;fileName="서버 현재 버전 "+base.revision;validation="서버 원본 확인";notice="기존 자료를 수정하거나 항목을 추가할 수 있습니다.";if(key)tab=SPECS.findIndex(x=>x[1]===key);}
   else if(base){notice="아직 서버에 등록된 원본이 없습니다. Excel 자료 관리에서 최초 등록하세요.";}
   busy=false;refresh();return !!base?.data;
  }
@@ -157,7 +219,7 @@ function create({make,button,authorized,refresh,readState,save,afterSave}){
   if(!base){notice="서버 기존 자료 확인 실패 · 신규 작성 차단";busy=false;refresh();return;}
   if(base.data){notice="기존 자료가 등록되어 있습니다. 신규 전체 작성은 차단됩니다. 기존 자료 조회·수정 기능을 이용하세요.";busy=false;refresh();return;}
   if(!confirm("서버에 기존 자료가 없습니다. 신규 전체 자료를 빈 표에서 작성할까요? 현재 편집표는 교체됩니다.")){busy=false;refresh();return;}
-  draft=blank();origin="new";fileName="신규 전체 자료";validation="입력 필요";tab=0;busy=false;refresh();
+  draft=blank();origin="new";approvedPayload=null;fileName="신규 전체 자료";validation="입력 필요";tab=0;busy=false;refresh();
  }
  function render(parent,scope="excel"){if(!authorized())return;const scoped=scope!=="excel",target=SPECS.findIndex(x=>x[1]===scope);if(scoped&&target<0)return;if(scoped)tab=target;
  const box=make("section",undefined,"at-import");box.append(make("h3",scoped?"기존 자료 조회·수정":"1. 작업 방법 선택"));
@@ -165,6 +227,8 @@ function create({make,button,authorized,refresh,readState,save,afterSave}){
  const actions=make("div",undefined,"modes");const read=button("기존 자료 조회·수정",()=>loadCurrent(scoped?scope:null));read.disabled=busy;actions.append(read);box.append(actions);
  if(!scoped){
  for(const part of PARTS){const section=make("section",undefined,"at-split-excel");section.dataset.part=part.id;section.append(make("h4",part.label));const backup=button("Excel 백업",()=>backupPart(part.id));backup.disabled=busy;const file=make("input");file.type="file";file.accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";file.disabled=busy;file.setAttribute("aria-label",part.label+" 불러오기");file.onchange=()=>choosePart(file.files?.[0],part.id);section.append(backup,file);box.append(section);}
+ const full=make("section",undefined,"at-full-excel");full.append(make("h4","전체 자료 백업·복원 (Excel 원본)"),msg("성원·차량·집회일·프로·안내 임명·좌석·출처 포함. 참석 확정 기록, 인증 계정 및 권한은 별도 보존 대상입니다."));
+ const allBackup=button("전체자료 백업하기",backupFull);allBackup.disabled=busy;const allRestore=make("input");allRestore.type="file";allRestore.accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";allRestore.disabled=busy;allRestore.setAttribute("aria-label","전체자료 복원하기");allRestore.onchange=()=>choose(allRestore.files?.[0],true);full.append(allBackup,make("label","전체자료 복원하기"),allRestore);box.append(full);
  const advanced=make("details");advanced.append(make("summary","고급 · 최초 전체 자료 등록"));const file=make("input");file.type="file";file.accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";file.disabled=busy;file.setAttribute("aria-label","기존 통합 Excel 호환 불러오기");file.onchange=()=>choose(file.files?.[0]);advanced.append(msg("기존 통합 Excel 파일 호환용 · 일상 작업은 위 5종 사용"),file);
   const legacyBackup=button("기존 통합 프로 임명표 백업",()=>backupPart("program"));legacyBackup.disabled=busy;
   const legacyFile=make("input");legacyFile.type="file";legacyFile.accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";legacyFile.disabled=busy;legacyFile.setAttribute("aria-label","기존 통합 프로 임명표 불러오기");legacyFile.onchange=()=>choosePart(legacyFile.files?.[0],"program");
@@ -174,10 +238,13 @@ function create({make,button,authorized,refresh,readState,save,afterSave}){
  if(scoped&&draft&&origin!=="current"){box.append(msg("Excel 또는 신규 전체 자료 편집 중입니다. 기존 자료를 조회하거나 Excel 자료 관리에서 편집을 계속하세요."));parent.append(box);return;}
  if(draft){box.append(make("h3",scoped?"편집 내용 확인":"2. 편집 내용 확인"));const tabs=make("div",undefined,"modes");SPECS.forEach(([n,k],i)=>{const b=button(n+" "+draft[k].length,()=>{tab=i;refresh();});b.setAttribute("aria-pressed",String(i===tab));b.disabled=busy;tabs.append(b);});if(!scoped)box.append(tabs);const [name,key,cols]=SPECS[tab],wrap=make("div",undefined,"at-import-scroll"),table=make("table"),head=make("tr");head.append(make("th","행"));for(const c of cols)head.append(make("th",COLS_KO[c]||c));table.append(head);draft[key].forEach((r,i)=>{const tr=make("tr");tr.append(make("th",String(i+2)));for(const c of cols){const td=make("td"),inp=make("input");inp.type="text";inp.value=text(r[c]);inp.disabled=busy;inp.setAttribute("aria-label",name+" "+(i+2)+" "+(COLS_KO[c]||c));inp.oninput=()=>{if(authorized()&&!busy){r[c]=inp.value;validation="수정됨 · 저장 전 자동 재검증";const v=box.querySelector("[data-intake-validation]");if(v)v.textContent="자료 검증: "+validation;}};td.append(inp);tr.append(td);}table.append(tr);});wrap.append(table);box.append(wrap);const add=button("항목 추가",()=>{if(!authorized()||busy)return;draft[key].push(Object.fromEntries(cols.map(c=>[c,""])));validation="수정됨 · 저장 전 자동 재검증";refresh();});add.disabled=busy;box.append(add);
  const validate=button("변경 내용 검증",async()=>{const e=epoch;try{const doc=await envelope(draft);if(active(e)){validation="PASS";notice="자료 검증 완료 · Firebase 저장을 실행하세요.";}}catch(err){if(active(e)){validation="실패";notice="검증 실패: "+String(err.message).slice(0,150);}}if(active(e))refresh();});validate.disabled=busy;box.append(validate);const valid=make("p","자료 검증: "+validation,"at-intake-status");valid.dataset.intakeValidation="";box.append(valid,make("h3","3. 변경사항 저장"));
- const commit=button("변경사항 저장 및 반영",async()=>{if(busy||!authorized()||!base)return;const e=epoch;busy=true;refresh();try{const doc=await envelope(draft);if(!active(e))return;const next=JSON.parse(doc.payload_json);if(origin==="new")req(!base.data,"기존 자료 존재 · 신규 전체 작성 저장 차단");if(base.data){const old=base.data;const missing=old.people.filter(p=>!next.people.some(q=>q.person_id===p.person_id)).length+old.seats.filter(p=>!next.seats.some(q=>q.seat_id===p.seat_id)).length;req(!missing,"기존 성원/좌석 ID 누락 · 삭제는 별도 승인 필요");for(const k of ["vehicles","meeting_dates","appointments","source_files"])req(next[k].length>=old[k].length,"기존 "+k+" 행 수 감소 · 삭제는 별도 승인 필요");}if(!confirm("실제 자료를 Firebase의 새 비공개 버전으로 등록합니다. 성원 "+next.people.length+"명, 차량 "+next.vehicles.length+"건, 임명 "+next.appointments.length+"건. 기존 버전은 보존됩니다. 저장 후 현재 미저장 참석 화면 입력은 초기화됩니다. 계속할까요?"))return;const res=await save(doc,base);if(!active(e))return;notice="서버 등록 및 재조회 PASS · 버전 "+res.revision;origin="current";base={revision:res.revision,sha256:doc.sha256,data:next};knownBase={revision:res.revision,sha256:doc.sha256};serverStatus="저장 완료 · 서버 버전 "+res.revision;validation="PASS";afterSave();}catch(err){if(active(e))notice=err?.code==="permission-denied"?"등록 권한 미적용 · 기존 자료 변경 없음":"등록 미확정: "+String(err.message).slice(0,150)+" · 현재 DB를 다시 확인하세요.";base=null;serverStatus="저장 결과 재확인 필요";}finally{if(active(e)){busy=false;refresh();}}});commit.disabled=busy||!base;box.append(commit,msg("파일 선택·검증만으로는 저장되지 않습니다. 저장 버튼을 눌러 서버 버전 확인이 완료되어야 합니다."));
+ const commit=button("변경사항 저장 및 반영",async()=>{if(busy||!authorized()||!base)return;const e=epoch;busy=true;refresh();try{const doc=await envelope(draft);if(!active(e))return;const next=JSON.parse(doc.payload_json);if(origin==="new")req(!base.data,"기존 자료 존재 · 신규 전체 작성 저장 차단");if(base.data){const old=base.data;const missing=old.people.filter(p=>!next.people.some(q=>q.person_id===p.person_id)).length+old.seats.filter(p=>!next.seats.some(q=>q.seat_id===p.seat_id)).length;req(!missing,"기존 성원/좌석 ID 누락 · 삭제는 별도 승인 필요");for(const k of ["vehicles","meeting_dates","appointments","source_files"]){
+ const approvedAppointmentReduction=k==="appointments"&&approvedPayload!==null&&approvedPayload===JSON.stringify(next);
+ req(next[k].length>=old[k].length||approvedAppointmentReduction,"기존 "+k+" 행 수 감소 · 삭제는 별도 승인 필요");
+ }}if(!confirm((origin==="restore"?"전체 Excel 원본 복원 · ":"")+"실제 자료를 Firebase의 새 비공개 버전으로 등록합니다. 성원 "+next.people.length+"명, 차량 "+next.vehicles.length+"건, 임명 "+next.appointments.length+"건. 기존 버전은 보존됩니다. 저장 후 현재 미저장 참석 화면 입력은 초기화됩니다. 계속할까요?"))return;const res=await save(doc,base);if(!active(e))return;notice="서버 등록 및 재조회 PASS · 버전 "+res.revision;origin="current";approvedPayload=null;base={revision:res.revision,sha256:doc.sha256,data:next};knownBase={revision:res.revision,sha256:doc.sha256};serverStatus="저장 완료 · 서버 버전 "+res.revision;validation="PASS";afterSave();}catch(err){if(active(e))notice=err?.code==="permission-denied"?"등록 권한 미적용 · 기존 자료 변경 없음":"등록 미확정: "+String(err.message).slice(0,150)+" · 현재 DB를 다시 확인하세요.";base=null;serverStatus="저장 결과 재확인 필요";}finally{if(active(e)){busy=false;refresh();}}});commit.disabled=busy||!base;box.append(commit,msg("파일 선택·검증만으로는 저장되지 않습니다. 저장 버튼을 눌러 서버 버전 확인이 완료되어야 합니다."));
  }
  const result=make("p",notice||"파일을 선택하거나 현재 DB를 불러오세요.","at-intake-status");result.setAttribute("role","status");box.append(result);parent.append(box);}
  return {clear,render,openSection,isBusy:()=>busy};
 }
-root.AtSourceIntake105=Object.freeze({readXlsx,canonical,envelope,create,SPECS,PARTS,partData,digestPart,mergePart,exportPart});
+root.AtSourceIntake105=Object.freeze({readXlsx,canonical,envelope,create,SPECS,PARTS,partData,digestPart,mergePart,mergeAppointmentsByDate,exportPart,exportFull});
 })(globalThis);
