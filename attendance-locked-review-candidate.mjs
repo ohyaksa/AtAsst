@@ -1,3 +1,4 @@
+import {readPinnedAttendanceSource} from './attendance-pinned-source-candidate.mjs';
 /* Improved Plan B: first-stage immutable review candidate. No production imports.
  * LOCKED_REVIEW is deliberately NOT CLOSED and never writes an official summary.
  */
@@ -41,7 +42,7 @@ export function createLockedReviewCandidate({db,sdk,getUid,sessionValid,enabled=
    const meet=verified(await getDocFromServer(doc(db,'attendanceMeetings',m)));guard(uid);
    check(meet?.meeting_id===m&&meet.latest_finalized_revision_id===r,'NOT_LATEST_CLOSED');
   }
-  const raw=verified(await getDocFromServer(doc(db,'sourceImportBatches',v.source_sha256)));guard(uid);
+  const raw=await readPinnedAttendanceSource({db,doc,digest:v.source_sha256,read:async ref=>verified(await getDocFromServer(ref))});guard(uid);
   check(raw?.schema==='atasst-private-source-v1'&&raw.sha256===v.source_sha256&&typeof raw.payload_json==='string','SOURCE_BATCH_MISSING');
   const bytes=new TextEncoder().encode(raw.payload_json);
   const digest=Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');

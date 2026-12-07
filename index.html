@@ -382,7 +382,8 @@ try {
     const rev=await get('attendanceMeetings',day.meeting_id,'attendanceRevisions',day.revision_id);
     if(!rev||rev.meeting_id!==day.meeting_id||rev.revision_id!==day.revision_id||!validSha(day.source_sha256)||day.source_sha256!==rev.source_sha256||!(rev.finalized_summary?.schema_version===2||rev.pinned_source_sha256===day.source_sha256||(lifecycleLab&&rev.lock_contract==='spark-lock-v1'&&rev.state==='OPEN')))throw Error('집회 당시 버전 확인 필요');
     if(expected&&(expected.day!==date||expected.meetingId!==day.meeting_id||expected.revisionId!==day.revision_id||expected.version!==rev.version||expected.sourceSha!==day.source_sha256||rev.state!=='OPEN'||expected.selectedModes.join(',')!==rev.selected_modes.join(',')))throw Error('LIFECYCLE_STALE_SELECTION');
-    const raw=await get('sourceImportBatches',day.source_sha256);
+    let raw=await get('sourceImportBatches',day.source_sha256);
+    if(!raw&&lifecycleLab)raw=await get('attendanceProjectedBatches',day.source_sha256);
     if(raw?.sha256!==day.source_sha256)throw Error('집회 당시 원본 없음');
     await globalThis.AtRealSource103.decode(raw);
     modes=permittedModes(true,rev.selected_modes);next={date,raw};

@@ -1,3 +1,4 @@
+import {readPinnedAttendanceSource} from './attendance-pinned-source-candidate.mjs';
 // Disabled first-closure candidate. Never uses an untrusted cached total as official.
 import {createLockedReviewCandidate} from './attendance-locked-review-candidate.mjs';
 import {verifyPinnedHistoricalManifestCandidate} from './attendance-historical-manifest-candidate.mjs';
@@ -21,8 +22,8 @@ export function createSparkCloseCandidate({db,sdk,getUid,sessionValid,enabled=fa
   const [mr,vr]=refs(m,r),[ms,vs]=await Promise.all([getDocFromServer(mr),getDocFromServer(vr)]);guard(u);
   const meet=read(ms),v=read(vs);binding(m,r,meet,v);
   check(meet.latest_finalized_revision_id===r&&v.state==='CLOSED'&&v.official_contract==='spark-locked-v1'&&v.review_decision===decision&&id(v.close_operation_id)&&id(v.closed_by)&&v.closed_at?.toMillis&&Number.isSafeInteger(v.version)&&v.version>=2,'NOT_OFFICIAL_CLOSED');
-  const [aa,bb,pp]=await Promise.all([readApprovedAnchor({db,doc,day:meet.meeting_date,pinnedSha:v.approved_manifest_sha256,versioned:versionedAnchors,read:async ref=>read(await getDocFromServer(ref))}),getDocFromServer(doc(db,'sourceImportBatches',v.source_sha256)),getDocFromServer(doc(db,'attendanceMeetings',m,'attendanceRevisions',r,'reviewProof',v.lock_operation_id))]);guard(u);
-  const a=aa.anchor,batch=read(bb),p=read(pp);
+  const [aa,bb,pp]=await Promise.all([readApprovedAnchor({db,doc,day:meet.meeting_date,pinnedSha:v.approved_manifest_sha256,versioned:versionedAnchors,read:async ref=>read(await getDocFromServer(ref))}),readPinnedAttendanceSource({db,doc,digest:v.source_sha256,read:async ref=>read(await getDocFromServer(ref))}),getDocFromServer(doc(db,'attendanceMeetings',m,'attendanceRevisions',r,'reviewProof',v.lock_operation_id))]);guard(u);
+  const a=aa.anchor,batch=bb,p=read(pp);
   check(a?.schema==='spark-approved-day-lab-v1'&&a.date===meet.meeting_date&&a.manifest_sha256===v.approved_manifest_sha256,'APPROVED_MANIFEST_MISSING');
   const h=(await verifyPinnedHistoricalManifestCandidate({batch,meetingDate:meet.meeting_date,meetingType:meet.meeting_type,manifest:a.manifest,pinnedSha:a.manifest_sha256})).manifest;guard(u);
   check(same(h.roster_ids,v.roster_ids)&&same(h.seat_ids,v.seat_ids)&&h.source_sha256===v.source_sha256,'APPROVED_MANIFEST_MISMATCH');
