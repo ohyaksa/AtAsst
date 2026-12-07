@@ -13,6 +13,6 @@ export function sparkRulesCandidate(){
  // The existing rules compare SHA fields, but do not verify the payload bytes.
  // Add content-address verification only to new batch creation; do not alter old reads.
  const payload='request.resource.data.payload_json.size() <= 262143 && request.resource.data.created_by';
- text=replaceOnce(text,payload,'request.resource.data.payload_json.size() <= 262143 && hashing.sha256(request.resource.data.payload_json.utf8()).toHexString().lower() == digest && request.resource.data.created_by');
+ text=replaceOnce(text,payload,'request.resource.data.payload_json.size() <= 262143 && hashing.sha256(request.resource.data.payload_json).toHexString() == digest.upper() && request.resource.data.created_by');
  return text;
 }
