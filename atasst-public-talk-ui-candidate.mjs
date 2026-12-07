@@ -75,22 +75,40 @@ export function renderPublicTalkCandidate(parent,{source,talk,section='appointme
  monthInput.onchange=draw;search.oninput=draw;root.append(nav,controls,out);parent.append(root);draw();return root;
 }
 export function createPublicTalkUICandidate({reader,authorized,make,button,today}={}){
- let epoch=0;
- return {clear(){epoch++},render(parent,section){
+ let epoch=0,selectedMonth=null;
+ return {clear(){epoch++;selectedMonth=null},render(parent,section){
   if(!authorized())return;
   if(section==="appointments"&&reader.month){
    const label=make("label","임명 조회 월"),input=make("input"),out=make("div");
-   input.type="month";input.value=today().slice(0,7);label.append(input);
-   async function load(){const e=++epoch;out.textContent="서버 확인 중";
-    try{const x=await reader.month(input.value);if(e!==epoch||!authorized()||!out.isConnected)return;
+   input.type="month";input.value=selectedMonth??today().slice(0,7);label.append(input);
+   async function load(){const e=++epoch;selectedMonth=input.value;out.textContent="서버 확인 중";
+    try{const x=await reader.month(selectedMonth);if(e!==epoch||!authorized()||!out.isConnected)return;
      out.replaceChildren();const names=new Map(x.people.map(p=>[p.person_id,p.display_name]));
      for(const day of x.meeting_dates){out.append(make("h3",day.date+" · "+day.meeting_type));
-      for(const a of x.appointments.filter(a=>a.date===day.date))out.append(make("p",a.assignment_text+" · "+names.get(a.person_id)));
+      for(const [index,a] of x.appointments.entries()){
+       if(a.date!==day.date)continue;
+       out.append(make("p",a.assignment_text+" · "+names.get(a.person_id)));
+       if(!reader.updateAppointment||isLegacyPublicTalkAssignment(a.assignment_text))continue;
+       const editor=make("details"),select=make("select"),field=make("input"),feedback=make("p");
+       editor.append(make("summary","임명 수정"));select.setAttribute("aria-label","담당 성원");field.setAttribute("aria-label","임명 내용");field.value=a.assignment_text;
+       for(const p of x.people){const option=make("option",p.display_name+" · "+p.group_name);option.value=p.person_id;select.append(option)}select.value=a.person_id;
+       const save=button("월별 임명 저장",async()=>{
+        if(save.disabled||!authorized()||!confirm(a.date+" 임명을 수정할까요?"))return;
+        save.disabled=true;
+        try{
+         const res=await reader.updateAppointment({period:x.month,index,revision:x.revision,personId:select.value,assignment:field.value,operationId:crypto.randomUUID(),confirmed:true});
+         const actual=await reader.month(x.month),row=actual.appointments[index];
+         if(actual.revision!==res.sourceRevision||row?.person_id!==select.value||row.assignment_text!==field.value.trim())throw Error("REFERENCE_COMMIT_UNKNOWN");
+         if(e===epoch&&authorized())await load();
+        }catch{feedback.textContent="저장 결과 확인 필요 · 월별 임명 조회 후 다시 확인하세요.";}
+       });
+       editor.append(select,field,save,feedback);out.append(editor);
+      }
       const talk=x.talks.find(t=>t.date===day.date);if(talk)out.append(make("p",heading(talk)+" · "+talk.speaker_name));}
      if(!x.meeting_dates.length)out.textContent="조회 결과 없음";
     }catch{if(e===epoch)out.textContent="월별 자료 조회 실패";}
    }
-   input.onchange=load;parent.append(label,button("월별 임명 조회",load),out);return;
+   input.onchange=()=>load();parent.append(label,button("월별 임명 조회",()=>load()),out);void load();return;
   }
   const current=++epoch,wrap=make('section'),status=make('p','공개 강연 자료 서버 확인 필요','hint'),out=make('div');
   const load=button('공개 강연 자료 조회',async()=>{const request=++epoch;load.disabled=true;out.replaceChildren();status.textContent='서버 확인 중';

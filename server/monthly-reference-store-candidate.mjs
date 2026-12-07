@@ -45,7 +45,7 @@ export function createMonthlyReferenceStore({db,enabled=false}={}){
    ...talkDocs];
   check(rows.length<=450,'REFERENCE_INITIAL_BATCH_TOO_LARGE');
   const batch=db.batch();
-  batch.create(db.doc(head),{version:1,months,talk_version:1,source_manifest_sha256:layout.manifest_sha256});
+  batch.create(db.doc(head),{version:1,months,talk_version:1,assignment_count:talk.assignments.length,history_count:talk.history.length,source_manifest_sha256:layout.manifest_sha256});
   for(const row of rows)batch.create(db.doc(row.path),row.data);
   await batch.commit();return {version:1,months,talkRows:talkDocs.length};
  }
@@ -104,8 +104,15 @@ export function createMonthlyReferenceStore({db,enabled=false}={}){
     check(row.speaker_kind==='LOCAL'&&versions.fixed.people.some(p=>p.person_id===row.speaker_id&&p.display_name===row.speaker_name),'TALK_SPEAKER_MISSING');
    }
    check(row.revision===expectedRevision+1&&row.operation_id===operationId,'TALK_REVISION_INVALID');
-   const data={schema:'atasst-public-talk-row-v1',sequence:0,row:clone(row)};
-   tx.create(history,data);if(a.exists)tx.update(assignment,data);else tx.create(assignment,data);
+   const state=head.data(),scope=db.collectionGroup('versions');
+   const previous=await tx.get(scope.where('row.operation_id','==',operationId));
+   check(!previous.docs.some(d=>d.ref.path.startsWith('publicTalkHistory/')),'DUPLICATE_OPERATION');
+   const assignments=state.assignment_count??(await tx.get(db.collection('publicTalkAssignments'))).size;
+   const revisions=state.history_count??(await tx.get(scope.where('schema','==','atasst-public-talk-row-v1'))).docs.filter(d=>d.ref.path.startsWith('publicTalkHistory/')).length;
+   const data={schema:'atasst-public-talk-row-v1',row:clone(row)};
+   tx.create(history,{...data,sequence:revisions});
+   tx.set(assignment,{...data,sequence:a.exists?a.data().sequence:assignments});
+   tx.update(head.ref,{assignment_count:assignments+Number(!a.exists),history_count:revisions+1,talk_version:state.talk_version+1});
    return {revision:row.revision};
   });
  }

@@ -43,12 +43,30 @@ try{
   await page.locator('[data-part="program_weekend"] input:enabled').waitFor();
   await upload('program_weekend',files[1]);await button('주말 임명·공개 강연 통합 저장').click();
   await page.getByText(/통합 저장 및 재조회 PASS/).waitFor();
-  await button('임명관리').click();await page.locator('input[type="month"]').last().fill('2035-01');
+  await button('임명관리').click();await page.getByLabel('임명 조회 월').fill('2035-01');await button('월별 임명 조회').click();
   await page.getByText('제2번. 시험 제목 2 · 시험 연사',{exact:true}).waitFor();
+  await page.getByText('임명 수정',{exact:true}).click();
+  await page.getByLabel('임명 내용',{exact:true}).fill('사회자 변경');
+  await button('월별 임명 저장').click();await page.getByText('사회자 변경 · 시험 성원',{exact:true}).waitFor();
   await page.route('**/reference/month',route=>route.abort('internetdisconnected'));
   await button('월별 임명 조회').click();await page.getByText('월별 자료 조회 실패',{exact:true}).waitFor();
   await page.unroute('**/reference/month');await button('월별 임명 조회').click();
   await page.getByText('제2번. 시험 제목 2 · 시험 연사',{exact:true}).waitFor();
+  await button('설정').click();
+  for(const part of ['roster','program_weekday','program_weekend','guides','sound','other','full']){
+   const action=part==='full'?button('전체자료 백업하기'):page.locator('[data-part="'+part+'"]').getByRole('button',{name:'Excel 백업',exact:true});
+   const [download]=await Promise.all([page.waitForEvent('download'),action.click()]);
+   const bytes=Array.from(await readFile(await download.path()));
+   await page.evaluate(async({part,bytes})=>{
+    const data=await AtSourceIntake105.readXlsx(Uint8Array.from(bytes).buffer,part==='full'?undefined:part);
+    if(part==='full'){
+     if(!data.verified||data.talk.history.length!==1)throw Error('FULL_BACKUP_HISTORY');
+    }else{
+     if(data.import_schema!=='atasst-excel-design-v2'||data.part!==part)throw Error('BACKUP_SCHEMA');
+     if(part==='program_weekend'&&!data.public_talk_rows.some(t=>t.topic_number===2))throw Error('WEEKEND_BACKUP_MISSING_TALK');
+    }
+   },{part,bytes});
+  }
   console.log('REFERENCE EXCEL BROWSER initialization, upload, joint commit and month read PASS');
  }else{
  await button('1 숫자').click();await button('오늘 집회 생성').click();await page.getByText('CREATED',{exact:true}).waitFor();

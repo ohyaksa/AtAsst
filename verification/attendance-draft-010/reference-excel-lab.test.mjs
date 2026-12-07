@@ -43,6 +43,8 @@ test('Excel weekend commit, stale concurrent import, replay, monthly read and em
   const decoded=await readReferenceBackup({meta,sheetNames:[...tables.keys()],table:async n=>tables.get(n).map((row,i)=>({n:i+1,values:row.map(String)})),SPECS:AtSourceIntake105.SPECS,canonical:AtSourceIntake105.canonical});
   await assert.rejects(api.restore({token,backup:decoded,confirmed:true}),/EMPTY_RECOVERY_REQUIRED/);
   await db.recursiveDelete(db.doc('excelReferenceLab/current'));
+  const orphan=db.doc('excelReferenceLab/current/receipts/orphan');await orphan.create({fixture:true});
+  await assert.rejects(api.restore({token,backup:decoded,confirmed:true}),/EMPTY_RECOVERY_REQUIRED/);await orphan.delete();
   await api.restore({token,backup:decoded,confirmed:true});
   const restored=await api.load({token});
   assert.deepEqual(restored.talk,current.talk);assert.deepEqual(restored.source,current.source);
@@ -55,5 +57,13 @@ test('Excel weekend commit, stale concurrent import, replay, monthly read and em
   await api.commit({token,plan:enlarged,confirmed:true});
   assert.deepEqual((await api.month({token,period:'2027-02'})).appointments,large.appointments);
   assert.deepEqual((await api.load({token})).sourceState.raw,enlarged.raw);
+  const m=await api.month({token,period:'2027-02'});
+  const change={token,confirmed:true,period:m.month,revision:m.revision,index:0,personId:'p'};
+  const updates=['first','second'].map(assignment=>({...change,assignment,operationId:assignment}));
+  const replies=await Promise.allSettled(updates.map(q=>api.updateAppointment(q)));
+  const success=replies.findIndex(r=>r.status==='fulfilled');assert(success>=0);
+  assert.match(replies[1-success].reason.message,/STALE_REFERENCE_BASE/);
+  assert.deepEqual(await api.updateAppointment(updates[success]),replies[success].value);
+  assert.equal((await api.month({token,period:m.month})).appointments[0].assignment_text,updates[success].assignment);
  }finally{await db.terminate();await deleteApp(app)}
 });

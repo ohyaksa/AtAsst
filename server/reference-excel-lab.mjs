@@ -8,7 +8,7 @@ import {layoutSourcePartition,reconstructSourcePartition} from '../source-partit
 import {layoutTalkState,reconstructTalkState} from '../public-talk-physical-migration-candidate.mjs';
 import {planIsolatedReferenceRecovery} from '../atasst-reference-backup-candidate.mjs';
 import {emptyTalkState} from '../public-talk-db-candidate.mjs';
-import {planCatalogImport} from '../atasst-final-excel-candidate.mjs';
+import {isLegacyPublicTalkAssignment,planCatalogImport} from '../atasst-final-excel-candidate.mjs';
 import {decodeTalk,preserveReferenceSource,preserveTalk,preserveSource} from '../atasst-spark-weekend-commit-candidate.mjs';
 const check=(x,c)=>{if(!x)throw Error(c)};
 const hash=x=>createHash('sha256').update(x).digest('hex');
@@ -45,6 +45,11 @@ export function createReferenceExcelLab({db,auth}){
    return fn(tx,(await tx.get(root)).data(),claims.uid);
   });
  }
+ async function requireEmptyTarget(tx){
+  for(const name of ['versions','receipts','manifests','chunks','inventories','originals','sourceSegments','publicTalkTopics','externalSpeakers','publicTalkAssignments','publicTalkHistory']){
+   check((await tx.get(root.collection(name).limit(1))).empty,'ISOLATED_EMPTY_RECOVERY_REQUIRED');
+  }
+ }
  async function decode(tx,h,period){
   check(h,'REFERENCE_NOT_INITIALIZED');
   const read=async(bucket,key)=>{const body=(await tx.get(obj(bucket,key))).data()?.body;check(typeof body==='string'&&hash(body)===key,'REFERENCE_OBJECT_INVALID');return JSON.parse(body)};
@@ -55,7 +60,7 @@ export function createReferenceExcelLab({db,auth}){
   const docs=await Promise.all(talkRefs.map(async e=>({path:e.path,data:await read(e.path.split('/')[0],e.object)})));
   if(period){
    const rows=key=>chunks.map(c=>JSON.parse(c.payload_json)).filter(x=>x.key===key).flatMap(x=>x.rows).sort((a,b)=>a.position-b.position).map(x=>x.row);
-   return {month:period,people:rows('people'),appointments:rows('appointments'),meeting_dates:rows('meeting_dates'),talks:docs.map(d=>d.data.row)};
+   return {month:period,revision:h.sourceRevision,people:rows('people'),appointments:rows('appointments'),meeting_dates:rows('meeting_dates'),talks:docs.map(d=>d.data.row)};
   }
   const clean={...manifest,index:entries.map(({object,...entry})=>entry)};
   const rebuilt=await reconstructSourcePartition({manifest:clean,manifest_sha256:h.layout,chunks});
@@ -116,10 +121,32 @@ export function createReferenceExcelLab({db,auth}){
  }
  return {
   commit,
+  updateAppointment:({token,period,index,revision,personId,assignment,operationId,confirmed})=>{
+   check(confirmed===true&&id(operationId)&&id(personId)&&typeof assignment==='string'&&assignment.trim()&&assignment.length<=2000&&Number.isSafeInteger(index)&&index>=0&&/^\d{4}-(0[1-9]|1[0-2])$/.test(period),'INVALID_MONTH_SAVE');
+   return transact(token,async(tx,h,uid)=>{
+    const receipt=obj('receipts',operationId),prior=(await tx.get(receipt)).data();
+    const fingerprint=hash(json(['appointment',period,index,revision,personId,assignment]));
+    if(prior){check(prior.uid===uid&&prior.fingerprint===fingerprint,'REFERENCE_REPLAY_CONFLICT');return prior.result}
+    check(h&&h.sourceRevision===revision,'STALE_REFERENCE_BASE');
+    const {source,talk}=await decode(tx,h);
+    const row=source.appointments.filter(x=>x.date.startsWith(period+'-'))[index];
+    check(row&&source.people.some(p=>p.person_id===personId),'REFERENCE_LINK_INVALID');
+    check(!isLegacyPublicTalkAssignment(row.assignment_text)&&!isLegacyPublicTalkAssignment(assignment),'LEGACY_PUBLIC_TALK_MIGRATION_REQUIRED');
+    check(!source.appointments.some(x=>x!==row&&x.date===row.date&&x.meeting_type===row.meeting_type&&x.person_id===personId&&x.assignment_text===assignment.trim()),'DUPLICATE_APPOINTMENT');
+    if(row.person_id===personId&&row.assignment_text===assignment.trim()){
+     const {sourceSha,talkSha,sourceRevision,talkRevision}=h,result={sourceSha,talkSha,sourceRevision,talkRevision};
+     tx.create(receipt,{uid,fingerprint,result});return result;
+    }
+    row.person_id=personId;row.assignment_text=assignment.trim();
+    const payload_json=json(source);
+    const result=await publish(tx,h,{schema:source.schema,sha256:hash(payload_json),payload_json},talk);
+    tx.create(receipt,{uid,fingerprint,result});return result;
+   });
+  },
   load:({token})=>transact(token,(tx,h)=>decode(tx,h)),
   month:({token,period})=>{check(/^\d{4}-(0[1-9]|1[0-2])$/.test(period),'INVALID_MONTH');return transact(token,(tx,h)=>decode(tx,h,period))},
   initialize:({token,candidate,confirmed})=>transact(token,async(tx,h)=>{
-   check(!h,'REFERENCE_ALREADY_INITIALIZED');
+   check(!h,'REFERENCE_ALREADY_INITIALIZED');await requireEmptyTarget(tx);
    const p=(await tx.get(db.doc('sourceImportState/current'))).data();
    check(/^[a-f0-9]{64}$/.test(p?.sha256),'SOURCE_MISSING');
    const b=(await tx.get(db.doc('sourceImportBatches/'+p.sha256))).data();
@@ -144,7 +171,7 @@ export function createReferenceExcelLab({db,auth}){
    return publish(tx,null,raw,emptyTalkState(catalog.topics));
   }),
   restore:({token,backup,confirmed})=>transact(token,async(tx,h)=>{
-   check(!h,'ISOLATED_EMPTY_RECOVERY_REQUIRED');
+   check(!h,'ISOLATED_EMPTY_RECOVERY_REQUIRED');await requireEmptyTarget(tx);
    const plan=await planIsolatedReferenceRecovery(backup,{projectId:project,inventory:[],confirmed,sourceLimit:2097152});
    return publish(tx,null,plan.sourceRaw,plan.talk);
   })

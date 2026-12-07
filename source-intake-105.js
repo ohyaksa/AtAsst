@@ -224,7 +224,7 @@ function exportAppointmentImport(id,rows=[]){
  const cols=SPECS.find(x=>x[1]==="appointments")[2];
  return workbook([["안내",[["schema","atasst-appointment-import-v1"],["part",id],["주의","날짜는 YYYY-MM-DD · 성원 ID 사용 · 임명별 원본 행/열 양의 정수 · 동일 날짜는 확인 후 해당 종류만 수정"]]],["임명표",[cols,...rows.map(x=>cols.map(k=>text(x[k])))]]]);
 }
-async function exportHorizontalDuty(input,id){
+async function exportHorizontalDuty(input,id,finalDesign=false){
  req(["guides","sound"].includes(id),"가로형 임명표 종류 오류");
  const {DUTIES}=await import("./public-talk-db-candidate.mjs"),roles=DUTIES[id],rows=[];
  if(input){
@@ -241,7 +241,29 @@ async function exportHorizontalDuty(input,id){
   }
   for(const [date,g] of [...groups].sort(([a],[b])=>a.localeCompare(b)))rows.push([date,g.type,...roles.map(r=>(g.byRole.get(r)??[]).join("\n"))]);
  }
- return workbook([["안내",[["schema","atasst-horizontal-duty-v1"],["part",id],["주의","날짜 YYYY-MM-DD · 성원 이름 · 동일 담당 여러 명은 줄바꿈 · 동명은 이름 [성원 ID] · 빈 날짜 삭제 금지"]]],["임명표",[["집회일","집회 종류",...roles],...rows]]]);
+ return workbook([["안내",[["schema",finalDesign?"atasst-excel-design-v2":"atasst-horizontal-duty-v1"],...(finalDesign?[["spec_version","1.0"]]:[]),["part",id],["주의","날짜 YYYY-MM-DD · 성원 이름 · 동일 담당 여러 명은 줄바꿈 · 동명은 이름 [성원 ID] · 빈 날짜 삭제 금지"]]],["임명표",[["집회일","집회 종류",...roles],...rows]]]);
+}
+async function exportReferencePart({source,talk},id){
+ if(["guides","sound"].includes(id))return exportHorizontalDuty(source,id,true);
+ const sheets=[["안내",[["schema","atasst-excel-design-v2"],["spec_version","1.0"],["part",id]]]];
+ if(["roster","other"].includes(id)){
+  for(const [name,key,cols] of SPECS.filter(([,key])=>partSpec(id).keys.includes(key)))sheets.push([name,[cols,...source[key].map(row=>cols.map(k=>text(row[k])))]]);
+  if(id==="other"){
+   const {topicExcelRows}=await import("./public-talk-db-candidate.mjs"),{slots,rows}=topicExcelRows(talk);
+   req(slots<=509,"강연 날짜 열 제한");sheets.push(["공개 강연 제목",[["번호","공개 강연 제목","사용 여부",...Array.from({length:slots},(_,i)=>"연설일 "+(i+1))],...rows]]);
+  }
+ }else{
+  const {isLegacyPublicTalkAssignment,TALK_INPUT_COLUMNS}=await import("./atasst-final-excel-candidate.mjs");
+  const members=new Map(source.people.map(p=>[p.person_id,p.display_name]));
+  const rows=partData(source,id).appointments.map(row=>{
+   req(id!=="program_weekend"||!isLegacyPublicTalkAssignment(row.assignment_text),"기존 공개 강연 행 확인 필요 · 전체자료 백업을 사용하세요");
+   req(members.has(row.person_id),"성원 참조 오류");
+   return [row.date,members.get(row.person_id)+" ["+row.person_id+"]",row.assignment_text];
+  });
+  sheets.push([id==="program_weekday"?"임명표":"주말 프로",[["집회일","이름","임명 내용"],...rows]]);
+  if(id==="program_weekend")sheets.push(["공개 강연",[TALK_INPUT_COLUMNS,...talk.assignments.filter(a=>a.status!=="CANCELLED").map(a=>[a.date,a.congregation,a.speaker_name,a.topic_number])]]);
+ }
+ return workbook(sheets);
 }
 async function exportFull(input){
  const data=canonical(input);await envelope(data);
@@ -283,7 +305,7 @@ function create({make,button,authorized,refresh,readState,save,afterSave,restore
  function clear(){unifiedWorkflow()?.clear();pendingUnified=null;epoch++;draft=null;base=null;notice="";busy=false;tab=0;fileName="";validation="대기";serverStatus="서버 확인 대기";knownBase=null;origin="";approvedPayload=null;}
  const msg=s=>make("p",s,"hint");const active=e=>authorized()&&epoch===e;
  async function readBase(recheck=false){const e=epoch;try{const r=await readState();if(!active(e))return;if(recheck&&knownBase&&(knownBase.revision!==r.revision||knownBase.sha256!==r.sha256)){base=null;serverStatus="서버 자료가 변경됨 · 현재 DB 불러오기 후 다시 편집하세요.";return;}base=r;knownBase={revision:r.revision,sha256:r.sha256};serverStatus=r.data?"서버 연결 완료 · 현재 버전 "+r.revision:"서버 연결 완료 · 최초 등록 가능";}catch(err){if(!active(e))return;base=null;serverStatus=err?.code==="permission-denied"?"Firebase 등록/조회 권한 미적용 · 저장 잠금":"서버 기준 조회 실패 · 저장 잠금";}}
- async function backupPart(id){if(!authorized()||busy)return;const e=epoch;busy=true;refresh();try{const server=await readState();if(!active(e))return;req(server?.data,"현재 서버 자료 없음");const blob=["guides","sound"].includes(id)?await exportHorizontalDuty(server.data,id):await exportPart(server.data,id);if(!active(e))return;const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=partSpec(id).filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);notice="현재 서버 버전 "+server.revision+" 백업 요청 완료 · 기기 다운로드 확인";}catch(err){if(active(e))notice="백업 실패: "+String(err.message).slice(0,150);}finally{if(active(e)){busy=false;refresh();}}}
+ async function backupPart(id){if(!authorized()||busy)return;const e=epoch;busy=true;refresh();try{const snapshot=referenceLab&&PARTS.some(p=>p.id===id)?await referenceLab("load",{}):null;const server=snapshot?snapshot.sourceState:await readState();if(!active(e))return;req(server?.data,"현재 서버 자료 없음");const blob=snapshot?await exportReferencePart(snapshot,id):["guides","sound"].includes(id)?await exportHorizontalDuty(server.data,id):await exportPart(server.data,id);if(!active(e))return;const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=partSpec(id).filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);notice="현재 서버 버전 "+server.revision+" 백업 요청 완료 · 기기 다운로드 확인";}catch(err){if(active(e))notice="백업 실패: "+String(err.message).slice(0,150);}finally{if(active(e)){busy=false;refresh();}}}
  async function choosePart(file,id){if(!authorized()||busy||!file)return;if((draft||pendingUnified)&&!confirm("현재 편집표를 서버 자료와 선택한 파일로 교체할까요? 미저장 변경은 사라집니다."))return;unifiedWorkflow()?.clear();pendingUnified=null;const e=epoch;busy=true;notice="분리 Excel 검증 중";refresh();try{req(/\.xlsx$/i.test(file.name)&&file.size<=8*1024*1024,".xlsx 파일만 허용");const server=await readState();if(!active(e))return;req(server?.data,"현재 서버 자료 필요 · 최초 등록은 고급 메뉴 이용");const candidate=await readXlsx(await file.arrayBuffer(),id);let next,summary="";
  if(referenceLab&&id==="other"&&candidate.public_talk_topics){
   try{await referenceLab("load",{});}catch(error){if(error.message!=="REFERENCE_NOT_INITIALIZED")throw error;

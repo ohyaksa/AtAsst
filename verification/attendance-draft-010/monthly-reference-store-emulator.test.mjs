@@ -30,6 +30,11 @@ test('monthly source and physical talk collections survive concurrent edits and 
   await assert.rejects(store.saveTalk(row.date,row,{expectedRevision:0,operationId:'talk-one'}),/STALE_TALK_ASSIGNMENT/);
   assert.equal((await db.doc('publicTalkHistory/2026-12-01/versions/1').get()).data().row.title,'Synthetic title');
   await assert.rejects(store.saveMonth('2026-12',{expectedVersion:2,meeting_dates:[],appointments:next.appointments}),/REFERENCE_LINK_INVALID/);
+  await assert.rejects(store.saveTalk(row.date,{...row,revision:2},{expectedRevision:1,operationId:row.operation_id}),/DUPLICATE_OPERATION/);
+  const changed={...row,status:'HELD',revision:2,operation_id:'talk-two'};
+  await store.saveTalk(row.date,changed,{expectedRevision:1,operationId:'talk-two'});
+  assert.deepEqual((await store.readTalkMonth('2026-12')).history,[row,changed]);
+  assert.equal((await db.doc('publicTalkHistory/2026-12-01/versions/2').get()).data().sequence,1);
   assert.equal((await store.readMonth('2026-12')).version,2);
  }finally{await db.terminate();await deleteApp(app)}
 });
