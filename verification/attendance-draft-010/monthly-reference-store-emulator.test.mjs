@@ -21,6 +21,7 @@ test('monthly source and physical talk collections survive concurrent edits and 
   assert.deepEqual((await db.doc('monthlyReferenceGroups/2026-12_1').get()).data().appointments,[]);
   assert.deepEqual((await db.doc('monthlyReferenceVersions/1').get()).data().fixed.extra,{untouched:true});
   assert.deepEqual((await store.readTalkMonth('2026-12')).assignments,[]);
+  await assert.rejects(store.saveMonth('2026-12',{expectedVersion:2,meeting_dates:before.meeting_dates,appointments:[{...next.appointments[0],unknown:undefined}]}),/REFERENCE_UNKNOWN_FIELD_REMOVED/);
   const row={date:'2026-12-01',topic_number:12,title:'Synthetic title',speaker_kind:'LOCAL',speaker_id:'p',speaker_name:'Synthetic',congregation:'Sample',status:'SCHEDULED',revision:1,operation_id:'talk-one'};
   await store.saveTalk(row.date,row,{expectedRevision:0,operationId:'talk-one'});
   assert.equal((await store.readTalkMonth('2026-12')).assignments[0].topic_number,12);

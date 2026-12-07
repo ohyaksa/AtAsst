@@ -8,6 +8,16 @@ const clone=x=>structuredClone(x);
 const month=x=>typeof x==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(x);
 const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
 const equal=(a,b)=>JSON.stringify(stable(a))===JSON.stringify(stable(b));
+function preserveExtra(oldRows,newRows,known){
+ for(const old of oldRows){
+  const next=newRows.find(x=>x.date===old.date&&(old.person_id===undefined||x.person_id===old.person_id)&&
+   (old.source_row===undefined||x.source_row===old.source_row)&&
+   (old.source_column===undefined||x.source_column===old.source_column));
+  if(!next)continue;
+  for(const [key,value] of Object.entries(old))if(!known.includes(key))check(equal(next[key],value),'REFERENCE_UNKNOWN_FIELD_REMOVED');
+ }
+}
+
 const project='demo-atasst-draft-010';
 function guard(db){check(process.env.FIRESTORE_EMULATOR_HOST==='127.0.0.1:8080'&&process.env.ATASST_DRAFT_CONFIRM===project&&db?.projectId===project,'MONTHLY_STORE_EMULATOR_ONLY')}
 const head='monthlyReferenceState/current';
@@ -59,6 +69,10 @@ export function createMonthlyReferenceStore({db,enabled=false}={}){
    const oldVersion=base.monthVersions[period];
    const old=oldVersion?(await tx.get(db.doc(group(period,oldVersion)))).data():null;
    check(!oldVersion||old?.version===oldVersion,'REFERENCE_MONTH_MISSING');
+   if(old){
+    preserveExtra(old.meeting_dates,copy.meeting_dates,['date','meeting_type']);
+    preserveExtra(old.appointments,copy.appointments,['date','meeting_type','person_id','assignment_text','source_row','source_column']);
+   }
    if(equal(old&&{meeting_dates:old.meeting_dates,appointments:old.appointments},copy))return {version:h.version,unchanged:true};
    const ids=new Set(base.fixed.people.map(x=>x.person_id));
    const days=new Map(copy.meeting_dates.map(x=>[x.date,x.meeting_type]));
