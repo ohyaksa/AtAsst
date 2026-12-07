@@ -6,7 +6,7 @@ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const decision='ACKNOWLEDGE_ALL_LOCKED_EVIDENCE';
 const limit=v=>v.selected_modes.reduce((n,mode)=>n+(mode===1?1:3),0)+(v.selected_modes.some(n=>n!==1)?v.roster_ids.length:0);
-export function createSparkCloseCandidate({db,sdk,getUid,sessionValid,enabled=false}={}){
+export function createSparkCloseCandidate({db,sdk,getUid,sessionValid,enabled=false,activityGate=false}={}){
  const {doc,runTransaction,getDocFromServer,serverTimestamp}=sdk??{};
  const review=createLockedReviewCandidate({db,sdk,getUid,sessionValid,enabled});
  const guard=u=>check(enabled===true&&id(u)&&getUid()===u&&sessionValid(u),'CLOSE_NOT_AUTHORIZED');
@@ -59,6 +59,7 @@ export function createSparkCloseCandidate({db,sdk,getUid,sessionValid,enabled=fa
     check(meet.latest_finalized_revision_id===r&&v.version===version+1&&v.lock_operation_id===lockOperationId&&v.close_operation_id===closeOperationId&&v.closed_by===u,'STALE_CLOSE');return;
    }
    check(v.state==='LOCKED_REVIEW'&&v.version===version&&v.lock_operation_id===lockOperationId&&meet.active_revision_id===r&&meet.latest_finalized_revision_id===null&&meet.pending_revision_id===null,'STALE_CLOSE');
+   if(activityGate){const gr=doc(db,'sparkSourceActivity','current'),gs=await tx.get(gr),g=gs.exists()?gs.data():null;check(g?.schema==='spark-source-activity-v1'&&g.active_meeting_id===m&&g.active_revision_id===r&&Number.isSafeInteger(g.version),'SOURCE_ACTIVITY_MISMATCH');guard(u);tx.update(gr,{active_meeting_id:null,active_revision_id:null,version:g.version+1});}
    guard(u);tx.update(vr,{state:'CLOSED',version:version+1,official_contract:'spark-locked-v1',closed_at:serverTimestamp(),closed_by:u,close_operation_id:closeOperationId,review_decision:decision});
    tx.update(mr,{latest_finalized_revision_id:r});
   });
