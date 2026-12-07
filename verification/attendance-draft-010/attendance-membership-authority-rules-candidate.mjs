@@ -39,7 +39,7 @@ export function attendanceMembershipAuthorityRulesCandidate(){
   match /attendanceProjectedBatches/{h}{allow get: if master() && sha(h);allow list,create,update,delete: if false;}
 `;
  attendance=once(attendance,'  function approvedDay(day){',projectedHelper+'  function approvedDay(day){');
- attendance=once(attendance,'get(statePath()).data.sha256==v.source_sha256 || pinnedCorrection(meet,v)','get(statePath()).data.sha256==v.source_sha256 || pinnedCorrection(meet,v) || projectedInitial(meet,v)');
+ attendance=once(attendance,'get(statePath()).data.sha256==v.source_sha256 || pinnedCorrection(meet,v)','(v.get('projected_source_receipt_id','')!='' ? projectedInitial(meet,v) : (get(statePath()).data.sha256==v.source_sha256 || pinnedCorrection(meet,v)))');
  const projectedFence='get(statePath()).data.sha256==v.source_sha256 || correctionContext(meet,v,m,r)';
  if(attendance.split(projectedFence).length!==3)throw Error('PROJECTED_FENCE_COUNT');
  attendance=attendance.split(projectedFence).join(projectedFence+' || projectedInitial(meet,v)');
@@ -132,6 +132,19 @@ export function attendanceMembershipAuthorityRulesCandidate(){
   }
 `;
  attendance=once(attendance,'  function approvedDay(day){',directRead+'  function approvedDay(day){');
+ // Same aggregate bounds and sums with locally bound list values.
+ // Avoid repeated index access and function evaluation on projected OPEN.
+ const guestOld="  function guestShape(x,n){let g=x.get('guest_counts',null);return g==null ? n!='mode3' : (n in ['mode2','mode3'] && g is list && g.size()==12 && countOK(g[0]) && countOK(g[1]) && countOK(g[2]) && countOK(g[3]) && countOK(g[4]) && countOK(g[5]) && countOK(g[6]) && countOK(g[7]) && countOK(g[8]) && countOK(g[9]) && countOK(g[10]) && countOK(g[11]) && x.counts[0]==g[0]+g[2]+g[4]+g[6]+g[8]+g[10] && x.counts[1]==g[1]+g[3]+g[5]+g[7]+g[9]+g[11]);}";
+ const guestNew=`  function guestHalf(g,k,total){
+   let a=g[k];let b=g[k+2];let c=g[k+4];let d=g[k+6];let e=g[k+8];let f=g[k+10];
+   return countOK(a) && countOK(b) && countOK(c) && countOK(d) && countOK(e) && countOK(f) && a+b+c+d+e+f==total;
+  }
+  function guestShape(x,n){
+   let g=x.get('guest_counts',null);
+   return g==null ? n!='mode3' : (n in ['mode2','mode3'] && g is list && g.size()==12 &&
+    guestHalf(g,0,x.counts[0]) && guestHalf(g,1,x.counts[1]));
+  }`;
+ attendance=once(attendance,guestOld,guestNew);
  let member=readFileSync(new URL('./firestore.membership-admin-lab.rules',import.meta.url),'utf8');
  const predicate="a.get('must_change_password', a.role == 'ADMIN') == false && ((a.role != 'ADMIN' && a.get('auth_not_before', null) == null) || (a.auth_not_before is int && a.auth_not_before > 0 && request.auth.token.get('auth_time',0) is int && request.auth.token.get('auth_time',0) > a.auth_not_before))";
  member=once(member,'return safe(a.person_id)','return safe(a.person_id) && '+predicate);
