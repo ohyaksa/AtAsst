@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {initializeTestEnvironment,assertFails} from '@firebase/rules-unit-testing';
 import * as sdk from 'firebase/firestore';
-import {sparkHistoricalCopyRulesCandidate} from './spark-historical-copy-rules-candidate.mjs';
+import {sparkHistoricalRecloseRulesCandidate} from './spark-historical-reclose-rules-candidate.mjs';
+import {createLockRecoveryCandidate} from '../../attendance-lock-recovery-candidate.mjs';
+import {bindingFromSource,createObservationStore} from '../../attendance-mode-store.mjs';
 import {createSparkHistoricalCopyCandidate} from '../../attendance-spark-historical-copy-candidate.mjs';
 import {createSparkCloseCandidate} from '../../attendance-spark-close-candidate.mjs';
 import {createLockedReviewCandidate} from '../../attendance-locked-review-candidate.mjs';
@@ -15,7 +17,7 @@ const project='demo-atasst-draft-010',day='2026-12-07',m='meeting-'+day,r='rev-1
 let env;
 const db=(uid='master',auth_time=1001,provider='google.com')=>env.authenticatedContext(uid,{auth_time,firebase:{sign_in_provider:provider}}).firestore();
 const args=(u='master',d=db(u),enabled=true)=>({db:d,sdk,getUid:()=>u,sessionValid:x=>x===u,enabled});
-const api=(u='master',enabled=true)=>createSparkCloseCandidate({...args(u,db(u),enabled),activityGate:true});
+const api=(u='master',enabled=true)=>createSparkCloseCandidate({...args(u,db(u),enabled),activityGate:true,historicalCorrection:true});
 const req=(u='close-first')=>({meetingId:m,revisionId:r,version:1,lockOperationId:op,closeOperationId:u,acknowledgeAll:true});
 const proofReq={meetingId:m,revisionId:r,version:1,operationId:op};
 const get=async(d,p)=>(await sdk.getDocFromServer(sdk.doc(d,p))).data();
@@ -51,7 +53,7 @@ async function seed({n=3,modes=[1,2,3],missing=false,anchor=true,disagree=false,
  });
  return {sha,a};
 }
-before(async()=>{if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:sparkHistoricalCopyRulesCandidate()}});});
+before(async()=>{if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:sparkHistoricalRecloseRulesCandidate()}});});
 after(async()=>env?.cleanup());
 async function finish(){const p=createLockProofCandidate({...args(),attemptScoped:true});let x=await p.inspect(proofReq);while(!x.observationProofComplete)x=await p.advance({...proofReq,expectedIndex:x.nextIndex});return x;}
 async function direct(d,change=patch(),pointer={latest_finalized_revision_id:r}){const b=sdk.writeBatch(d);b.update(sdk.doc(d,rp),change);b.update(sdk.doc(d,mp),pointer);return b.commit();}
@@ -81,4 +83,33 @@ test('cursor skipping, altered or partial copy, unauthorized begin and conflicti
  await assertFails(sdk.setDoc(sdk.doc(d,mode),src));const b=sdk.writeBatch(d);b.set(sdk.doc(d,mode),{...src,counts:[0,999,0,0,0,0]});b.update(sdk.doc(d,jobPath),{next_index:1,updated_by:'master',updated_at:sdk.serverTimestamp()});await assertFails(b.commit());
  assert.equal((await copier().inspect(copyReq)).nextIndex,0);assert((await copier().advance({...copyReq,expectedIndex:0})).copyComplete);
  await assert.rejects(copier().advance({...copyReq,expectedIndex:0}),/STALE_REOPEN_CURSOR/);
+});
+
+test('complete copy activates atomically, old official stays visible, correction locks/aborts/relocks/recloses with original membership and source',async()=>{
+ const f=await closed(),d=db(),old=await get(d,rp),raw=await get(d,'sourceImportBatches/'+f.sha),original=JSON.parse(raw.payload_json),changed=JSON.parse(raw.payload_json);changed.people[0].display_name='Current name';
+ const payload_json=JSON.stringify(changed),sha256=createHash('sha256').update(payload_json).digest('hex'),b=sdk.writeBatch(d);
+ b.set(sdk.doc(d,'sourceImportBatches/'+sha256),{schema:raw.schema,sha256,payload_json,created_by:'master',created_at:sdk.serverTimestamp()});b.update(sdk.doc(d,'sourceImportState/current'),{sha256,revision:2,updated_by:'master',updated_at:sdk.serverTimestamp()});await b.commit();
+ let x=await copier().begin(request);const activate={...copyReq,activationId:'activate-one',confirmed:true};
+ await assert.rejects(copier().activate(activate),/REOPEN_COPY_INCOMPLETE/);
+ while(!x.copyComplete)x=await copier().advance({...copyReq,expectedIndex:x.nextIndex});
+ await assertFails(sdk.updateDoc(sdk.doc(d,targetPath),{state:'OPEN',version:1,activation_operation_id:'fake',activated_by:'master',activated_at:sdk.serverTimestamp()}));
+ assert.equal((await copier().activate(activate)).state,'OPEN');assert((await copier().activate(activate)).replayed);
+ assert.equal((await get(d,mp)).latest_finalized_revision_id,r);assert.equal((await api().readClosed(req())).totals.total,5);
+ assert.equal((await get(d,'attendanceMeetingDays/'+day)).revision_id,target);
+ const store=createObservationStore(args('master',d)),ctx=await store.connect(m,target,bindingFromSource(original,f.sha,[1,2,3]));
+ await store.save(ctx,3,{personId:'p0',value:'ABSENT',expectedRevision:1,operationId:'correction-1'});
+ const lock=createLockedReviewCandidate(args('master',d));await lock.lock({meetingId:m,revisionId:target,operationId:'review-cancel',expectedVersion:1});
+ const recovery=createLockRecoveryCandidate(args('master',d));await recovery.abort({meetingId:m,revisionId:target,operationId:'review-cancel',version:2,reason:'REVIEW_CANCELLED'});
+ await lock.lock({meetingId:m,revisionId:target,operationId:'review-correct',expectedVersion:3});
+ const p=createLockProofCandidate({...args('master',d),attemptScoped:true}),q={meetingId:m,revisionId:target,version:4,operationId:'review-correct'};let z=await p.inspect(q);while(!z.observationProofComplete)z=await p.advance({...q,expectedIndex:z.nextIndex});
+ const out=await api().close({meetingId:m,revisionId:target,version:4,lockOperationId:'review-correct',closeOperationId:'reclose',acknowledgeAll:true});
+ assert.equal(out.official,true);assert.equal(out.totals.total,4);assert.equal(out.rows[0].status,'ABSENT');assert.equal(out.rows[0].display_name,'Synthetic 0');assert.equal(out.rows[0].group_id_at_meeting,'g-old');
+ assert.deepEqual(await get(d,rp),old);assert.equal((await get(d,mp)).latest_finalized_revision_id,target);assert.equal((await get(d,'sparkSourceActivity/current')).active_meeting_id,null);assert.equal((await get(d,'sourceImportState/current')).sha256,sha256);
+ await env.withSecurityRulesDisabled(async c=>assert.equal((await get(c.firestore(),rp+'/modeObservations/mode3/items/p0')).status,'IN_PERSON'));
+ const stats=createClosedStatsReader({db:d,sdk,authorized:()=>true,sparkReader:api()});const report=await stats.period({from:'2026-12-01',to:'2026-12-31'});assert.equal(report.total,4);assert.equal(report.meetingCount,1);
+});
+test('competing activation attempts elect one exact operation and prior official stays intact',async()=>{
+ await closed([1]);let x=await copier().begin(request);x=await copier().advance({...copyReq,expectedIndex:x.nextIndex});assert(x.copyComplete);
+ const a={...copyReq,confirmed:true,activationId:'a'},b={...copyReq,confirmed:true,activationId:'b'};
+ const result=await Promise.allSettled([copier().activate(a),copier('other').activate(b)]);assert.equal(result.filter(x=>x.status==='fulfilled').length,1);assert.equal((await get(db(),mp)).latest_finalized_revision_id,r);
 });
