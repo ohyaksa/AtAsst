@@ -10,6 +10,8 @@ import '../../source-intake-105.js';
 import {attendanceMembershipAuthorityRulesCandidate} from './attendance-membership-authority-rules-candidate.mjs';
 import {createReferenceExcelLab} from '../../server/reference-excel-lab.mjs';
 import {assertCurrentReferenceLinkLab} from '../../server/reference-attendance-link-lab.mjs';
+import {stageAttendanceSourceProjectionLab} from '../../server/attendance-source-projection-lab.mjs';
+import {projectAttendanceSourceCandidate} from '../../attendance-source-projection-candidate.mjs';
 import {publishManifestLab} from '../../server/manifest-publisher-lab.mjs';
 import {createAttendanceLifecycleWorkflow} from '../../attendance-lifecycle-workflow-candidate.mjs';
 import {createObservationStore,bindingFromSource} from '../../attendance-mode-store.mjs';
@@ -48,7 +50,7 @@ async function seed(label){
  let n=0;const flow=createAttendanceLifecycleWorkflow({db:d,sdk,enabled:true,session:()=>({uid,same:()=>true}),canMutate:()=>true,operationId:()=> 'link-'+(++n)});
  const provision=()=>flow.provision({meetingDate:day,meetingType:type,selectedModes:[1],expectedSourceSha:sha256,expectedSourceRevision:1},{confirmed:true});
  const update=async()=>{const month=await api.month({token,period});await api.updateAppointment({token,period,index:0,revision:month.revision,personId:p,assignment:'변경된 합성 임명',operationId:'reference-update',confirmed:true});assert.notEqual((await api.load({token})).sourceState.sha256,sha256);};
- return {flow,provision,update,inspect,req,d,uid,day,raw,source,pointer};
+ return {flow,provision,update,inspect,req,d,uid,day,raw,source,pointer,api,token};
 }
 test('Work staged change blocks stale trusted manifest and stale protected client provisioning',async()=>{
  const x=await seed('diverged');
@@ -78,4 +80,35 @@ test('matched Work source permits closure; staged reference change cannot rewrit
  s=await x.flow.abandon(s,{confirmed:true});assert.equal(s.state,'CLOSED');
  assert.deepEqual((await db.doc(path).get()).data(),before);
  assert.equal((await x.flow.readOfficial(x.day)).totals.total,1);
+});
+
+test('oversized cumulative reference creates a bounded day-only projection without truncating same-day rows',async()=>{
+ const days=Array.from({length:30},(_,i)=>({date:'2027-01-'+String(i+1).padStart(2,'0'),meeting_type:'WEEKEND'}));
+ const source={schema:'atasst-private-source-v1',people:[{person_id:'p',display_name:'Synthetic',gender:'남자',group_id:'g',group_name:'Synthetic'}],seats:['left','center','right'].map((kind,i)=>({seat_id:'s'+i,kind,label:kind,source_row:1,source_col:i+1,source_col_span:1})),vehicles:[{person_id:'p',plate_last4:'0000'}],meeting_dates:days,appointments:Array.from({length:450},(_,i)=>({date:days[i%30].date,meeting_type:'WEEKEND',person_id:'p',source_row:i+1,assignment_text:'Synthetic '.repeat(120),extension:{index:i}})),source_files:[],custom_root:{keepInFull:true}};
+ const envelope=s=>{const payload_json=JSON.stringify(s);return {schema:s.schema,payload_json,sha256:createHash('sha256').update(payload_json).digest('hex')}};
+ const full=envelope(source);assert(Buffer.byteLength(full.payload_json)>262143);
+ const plan=await projectAttendanceSourceCandidate({fullRaw:full,meetingDate:days[0].date,meetingType:'WEEKEND'});
+ const output=JSON.parse(plan.raw.payload_json);
+ assert(plan.bytes<262143);assert.equal(plan.fullSourceSha,full.sha256);assert.equal(plan.activationAllowed,false);
+ assert.deepEqual(output.people,source.people);assert.deepEqual(output.seats,source.seats);assert.deepEqual(output.appointments,source.appointments.filter(a=>a.date===days[0].date));assert.deepEqual(output.vehicles,[]);
+ assert.equal(JSON.parse(full.payload_json).appointments.length,450);
+ await assert.rejects(projectAttendanceSourceCandidate({fullRaw:envelope({...source,appointments:source.appointments.map(a=>({...a,date:days[0].date}))}),meetingDate:days[0].date,meetingType:'WEEKEND'}),/CAPACITY_EXCEEDED/);
+});
+test('actual staged Work snapshot projection verifies partition, source version and protected activity; never promotes legacy pointer',async()=>{
+ const x=await seed('projection');await x.update();
+ const latest=(await x.api.load({token:x.token})).sourceState;
+ const req={db,projectId:project,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,meetingDate:x.day,meetingType:'WEEKEND',confirmed:true};
+ await assert.rejects(stageAttendanceSourceProjectionLab({...req,expectedSourceSha:x.raw.sha256}),/REFERENCE_STALE/);
+ const result=await stageAttendanceSourceProjectionLab(req);assert.deepEqual(await stageAttendanceSourceProjectionLab(req),result);
+ const record=(await db.doc('attendanceSourceProjectionLab/'+result.receiptId).get()).data();
+ assert.equal(record.provenance.legacySourceSha,x.raw.sha256);assert.equal(record.provenance.fullSourceSha,latest.sha256);
+ assert.deepEqual(JSON.parse(record.raw.payload_json).appointments,latest.data.appointments);
+ assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
+ assert.deepEqual((await db.doc('sourceImportBatches/'+x.raw.sha256).get()).data(),x.raw);
+ assert.equal((await db.doc('attendanceMeetingDays/'+x.day).get()).exists,false);
+ await assertFails(sdk.getDoc(sdk.doc(x.d,'attendanceSourceProjectionLab',result.receiptId)));
+ const gate=db.doc('sparkSourceActivity/current');await gate.update({active_meeting_id:'busy',active_revision_id:'rev-1'});
+ try{await assert.rejects(stageAttendanceSourceProjectionLab(req),/ATTENDANCE_ACTIVE/);}finally{await gate.update({active_meeting_id:null,active_revision_id:null});}
+ const head=(await db.doc('excelReferenceLab/current').get()).data(),original=db.doc('excelReferenceLab/current/originals/'+head.original),old=(await original.get()).data();
+ await original.update({body:'{}'});try{await assert.rejects(stageAttendanceSourceProjectionLab(req),/OBJECT_INVALID/);}finally{await original.set(old);}
 });
