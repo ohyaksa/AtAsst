@@ -14,6 +14,7 @@ on:
       - 'atasst-reference-backup-candidate.mjs'
       - 'atasst-spark-weekend-commit-candidate.mjs'
       - 'atasst-public-talk-ui-candidate.mjs'
+      - 'atasst-unified-reference-workflow-candidate.mjs'
       - 'source-intake-105.js'
       - 'closed-stats-ui.mjs'
       - 'server/**'
