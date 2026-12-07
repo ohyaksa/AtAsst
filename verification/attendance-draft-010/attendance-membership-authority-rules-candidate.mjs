@@ -72,6 +72,57 @@ export function attendanceMembershipAuthorityRulesCandidate(){
  attendance=once(attendance,'  function obsOldReleased(m,r,a,b){',swap+'  function obsOldReleased(m,r,a,b){');
  attendance=once(attendance,'a==null || a==b || !existsAfter(ol(m,r,a));','a==null || a==b || !existsAfter(ol(m,r,a)) || swapOldLock(m,r,a,b);');
  attendance=once(attendance,"allow list: if lockReviewReadable(m,r,n) && n=='mode3'; allow update: if false;","allow list: if lockReviewReadable(m,r,n) && n=='mode3'; allow update: if n=='mode3' && swapLock(m,r,s,resource.data,request.resource.data);");
+ const prepared=`  function projectedDayPath(day){return /databases/$(database)/documents/attendanceProjectedDays/$(day);}
+  function preparedProjectionReady(day,p,a){
+   let legacy=get(statePath()).data;let work=get(stagedReferencePath()).data;let epoch=get(membershipEpochPath()).data;
+   return p.schema=='atasst-projected-meeting-lab-v1' && p.preparedOnly==true && p.day==day &&
+    p.meetingId=='meeting-'+day && p.revisionId=='rev-1' && sha(p.receiptId) && sha(p.projectionSha) && sha(p.manifestSha) &&
+    p.dayStart==a.day_start && p.dayStart is timestamp && p.dayStart.hours()==15 && p.dayStart.minutes()==0 && p.dayStart.seconds()==0 && p.dayStart.nanos()==0 &&
+    request.time>=p.dayStart && request.time<p.dayStart+duration.value(1,'d') &&
+    a.schema=='spark-approved-day-lab-v1' && a.date==day && a.manifest_sha256==p.manifestSha &&
+    a.manifest.schema=='atasst-spark-historical-manifest-v1' && a.manifest.meeting_date==day && a.manifest.meeting_type==p.meetingType && a.manifest.source_sha256==p.projectionSha &&
+    legacy.sha256==p.legacySourceSha && legacy.revision==p.legacySourceRevision &&
+    work.sourceSha==p.fullSourceSha && work.sourceRevision==p.fullSourceRevision &&
+    epoch.schema=='spark-membership-epoch-v1' && epoch.version==p.membershipEpoch;
+  }
+  // The revision is the single authority check. A fresh meeting must be
+  // created with it; meeting creation independently requires fresh day and
+  // acquired activity. That acquisition prevents same-commit source/epoch edits.
+  function preparedRevision(day,m,r,x){
+   let p=get(projectedDayPath(day)).data;let a=get(manifestVersionPath(p.manifestSha)).data;let h=a.manifest;let modes=x.selected_modes;
+   return master() && preparedProjectionReady(day,p,a) && !exists(mt(m)) && existsAfter(mt(m)) &&
+    modes is list && modes.size()>0 && modes.size()<=3 && modes.hasOnly([1,2,3]) && modes.toSet().size()==modes.size() &&
+    h.roster_ids is list && h.roster_ids.size()>0 && h.roster_ids.size()<=150 && h.roster_ids.toSet().size()==h.roster_ids.size() &&
+    h.seat_ids is list && h.seat_ids.size()<=300 && h.seat_ids.toSet().size()==h.seat_ids.size() &&
+    h.memberships is list && h.memberships.size()==h.roster_ids.size() &&
+    x=={'meeting_id':m,'revision_id':r,'revision_no':1,'state':'OPEN','version':0,'item_document_count':0,
+      'source_sha256':p.projectionSha,'roster_ids':h.roster_ids,'seat_ids':h.seat_ids,'selected_modes':modes,
+      'lock_contract':'spark-lock-v1','approved_manifest_sha256':p.manifestSha,'approved_manifest_day':day,
+      'projected_source_receipt_id':p.receiptId,'projected_legacy_source_sha256':p.legacySourceSha,'projected_legacy_source_revision':p.legacySourceRevision};
+  }
+  function preparedNewRevision(day,m,p){
+   let v=getAfter(rv(m,'rev-1')).data;
+   return !exists(rv(m,'rev-1')) && v.meeting_id==m && v.revision_id=='rev-1' && v.state=='OPEN' &&
+    v.projected_source_receipt_id==p.receiptId && v.source_sha256==p.projectionSha && v.approved_manifest_day==day;
+  }
+  function preparedDayShape(day,m,p,x){
+   return x=={'date':day,'meeting_type':p.meetingType,'source_sha256':p.projectionSha,'meeting_id':m,'revision_id':'rev-1'};
+  }
+  function preparedMeeting(day,m,x){
+   let p=get(projectedDayPath(day)).data;
+   return request.auth!=null && p.preparedOnly==true && preparedNewRevision(day,m,p) && !exists(dayPath(day)) &&
+    preparedDayShape(day,m,p,getAfter(dayPath(day)).data) &&
+    x=={'meeting_id':m,'meeting_date':day,'meeting_type':p.meetingType,'active_revision_id':'rev-1','pending_revision_id':null,'latest_finalized_revision_id':null};
+  }
+  function preparedDay(day,x){
+   let p=get(projectedDayPath(day)).data;let m='meeting-'+day;
+   return request.auth!=null && p.preparedOnly==true && preparedNewRevision(day,m,p) && preparedDayShape(day,m,p,x);
+  }
+`;
+ attendance=once(attendance,'  function approvedDay(day){',prepared+'  function approvedDay(day){');
+ attendance=once(attendance,"provisionBundle(request.resource.data.meeting_date,'meeting') && acquireActivity(m,'rev-1')","(exists(projectedDayPath(request.resource.data.meeting_date)) ? preparedMeeting(request.resource.data.meeting_date,m,request.resource.data) : provisionBundle(request.resource.data.meeting_date,'meeting')) && acquireActivity(m,'rev-1')");
+ attendance=once(attendance,"provisionBundle(request.resource.data.approved_manifest_day,'revision')) || startCopyTarget(m,r)","(exists(projectedDayPath(request.resource.data.approved_manifest_day)) ? preparedRevision(request.resource.data.approved_manifest_day,m,r,request.resource.data) : provisionBundle(request.resource.data.approved_manifest_day,'revision'))) || startCopyTarget(m,r)");
+ attendance=once(attendance,"allow create: if provisionBundle(date,'day');","allow create: if exists(projectedDayPath(date)) ? preparedDay(date,request.resource.data) : provisionBundle(date,'day');");
  let member=readFileSync(new URL('./firestore.membership-admin-lab.rules',import.meta.url),'utf8');
  const predicate="a.get('must_change_password', a.role == 'ADMIN') == false && ((a.role != 'ADMIN' && a.get('auth_not_before', null) == null) || (a.auth_not_before is int && a.auth_not_before > 0 && request.auth.token.get('auth_time',0) is int && request.auth.token.get('auth_time',0) > a.auth_not_before))";
  member=once(member,'return safe(a.person_id)','return safe(a.person_id) && '+predicate);

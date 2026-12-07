@@ -1,4 +1,5 @@
 import {readPinnedAttendanceSource} from './attendance-pinned-source-candidate.mjs';
+import {createProjectedDayProvisionCandidate} from './attendance-projected-day-provision-candidate.mjs';
 // Disabled orchestration for smartphone attendance lifecycle. Not a new Rules
 // authority. A UI must supply a live session guard and unsaved-input guard.
 import './real-source-103.js';
@@ -24,7 +25,7 @@ export function createAttendanceLifecycleWorkflow({db,sdk,session,canMutate,enab
  const read=async(g,n,...parts)=>{guard(g,n);const s=await sdk.getDocFromServer(sdk.doc(db,...parts));guard(g,n);check(s.metadata?.fromCache===false&&!s.metadata.hasPendingWrites,'LIFECYCLE_UNVERIFIED_READ');return s.exists()?s.data():null;};
  function apis(g,n,write){
   const o={db,sdk,enabled:true,getUid:()=>g.uid,sessionValid:u=>u===g.uid&&g.same()&&generation===n&&enabled===true&&(!write||canMutate?.()===true)};
-  return {provision:createSparkProvisionCandidate({...o,activityGate:true,versionedAnchors:true,requireMembershipEpoch:true}),review:createLockedReviewCandidate(o),proof:createLockProofCandidate({...o,attemptScoped:true}),close:createSparkCloseCandidate({...o,activityGate:true,historicalCorrection:true,versionedAnchors:true}),recovery:createLockRecoveryCandidate(o),copy:createSparkHistoricalCopyCandidate({...o,attemptTracking:true,versionedAnchors:true})};
+  return {projected:createProjectedDayProvisionCandidate(o),provision:createSparkProvisionCandidate({...o,activityGate:true,versionedAnchors:true,requireMembershipEpoch:true}),review:createLockedReviewCandidate(o),proof:createLockProofCandidate({...o,attemptScoped:true}),close:createSparkCloseCandidate({...o,activityGate:true,historicalCorrection:true,versionedAnchors:true}),recovery:createLockRecoveryCandidate(o),copy:createSparkHistoricalCopyCandidate({...o,attemptTracking:true,versionedAnchors:true})};
  }
  async function run(fn,{write=false,recover=false}={}){
   const g=session?.(),n=generation;guard(g,n);check(!busy,'LIFECYCLE_BUSY');
@@ -63,9 +64,10 @@ export function createAttendanceLifecycleWorkflow({db,sdk,session,canMutate,enab
  const proofReq=s=>({...req(s),version:s.version,operationId:s.lockOperationId});
  const copyReq=s=>({...req(s),operationId:s.reopenOperationId});
  async function inspect(day){return run((g,n)=>snapshot(g,n,day),{recover:true});}
+ async function inspectProjectedApproval(day){return run((g,n,a)=>a.projected.inspect(day));}
  async function provision(input,{confirmed=false}={}){
   check(confirmed===true,'LIFECYCLE_CONFIRMATION_REQUIRED');
-  return run(async(g,n,a,verify)=>{reviewToken=null;const s=await snapshot(g,n,input.meetingDate);check(s.state==='MISSING','LIFECYCLE_MEETING_EXISTS');verify();await a.provision.provision(input);return snapshot(g,n,input.meetingDate);},{write:true});
+  return run(async(g,n,a,verify)=>{reviewToken=null;const s=await snapshot(g,n,input.meetingDate);check(s.state==='MISSING','LIFECYCLE_MEETING_EXISTS');verify();if(input.projectedApproval===true)await a.projected.provision(input);else await a.provision.provision(input);return snapshot(g,n,input.meetingDate);},{write:true});
  }
  async function pinnedInput(selection){
   return run(async(g,n)=>{const s=await snapshot(g,n,selection.day);expected(s,selection,'OPEN');
@@ -132,5 +134,5 @@ export function createAttendanceLifecycleWorkflow({db,sdk,session,canMutate,enab
   check(confirmed===true,'LIFECYCLE_CONFIRMATION_REQUIRED');
   return run(async(g,n,a,verify)=>{reviewToken=null;const s=await snapshot(g,n,selection.day);check(['COPY_IN_PROGRESS','OPEN','LOCKED_REVIEW'].includes(s.state)&&s.revisionNo>=2,'LIFECYCLE_NOT_CORRECTION');expected(s,selection,s.state);verify();await a.copy.abandon({...copyReq(s),abandonId:operationId(),expectedVersion:s.version,reason,confirmed:true});return snapshot(g,n,s.day);},{write:true});
  }
- return Object.freeze({current,clear,inspect,provision,pinnedInput,lock,review,advanceProof,close,readOfficial,abortReview,beginReopen,advanceCopy,activateCopy,abandon});
+ return Object.freeze({current,clear,inspect,inspectProjectedApproval,provision,pinnedInput,lock,review,advanceProof,close,readOfficial,abortReview,beginReopen,advanceCopy,activateCopy,abandon});
 }
