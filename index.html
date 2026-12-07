@@ -14,9 +14,11 @@ async function candidateAlias(name) {
  const digest=await crypto.subtle.digest("SHA-256",bytes);
  return "a"+Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,"0")).join("").slice(0,48)+"@example.invalid";
 }
+const referenceExcelLab=false;
 const localRelease=false; // replaced only in the allowlisted loopback server response
+const lifecycleLab=localRelease&&false; // explicit loopback-only gate, never enabled in production
 const project = localRelease?"demo-atasst-draft-010":"atasst-auth-test-2026";
-let releaseMenu=null,releaseCall=null;
+let releaseMenu=null,releaseCall=null,lifecycleMenu=null;
 const labels=["연단","왼쪽 청중석","가운데 청중석","오른쪽 청중석","나머지 공간","줌 참석"];
 const counts=Array(6).fill(0);
 let verified=false, mode=1, page="attendance", selectedModes=[1], trialOn=false;
@@ -90,13 +92,13 @@ function kstDate(){return new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Seoul"
 let historical=null,historyRequest=0;
 let rosterLab=sampleRoster(),rosterNotice="",settingsEpoch=0,settingsCheck=null,sourceRead=null,sourceStateRead=null,sourceSave=null,draftBridge=null,closedStats=null,publicTalkUI=null,unifiedReferenceWorkflow=null;
 const nav=document.getElementById("nav"), panel=document.getElementById("panel"), state=document.getElementById("session");
-function setVerified(value) {historical=null;historyRequest++;if(verified&&!value)counts.fill(0);pendingModes.clear();if(value&&counts.some(Boolean))pendingModes.add(1);viewPositions.clear();renderedKey=null;draftBridge?.clear();closedStats?.clear();publicTalkUI?.clear();unifiedReferenceWorkflow?.clear();ops?.clear();intake?.clear();settingsMenu?.clear();verified=value;mode=value?2:1;selectedModes=[mode];trialOn=false;trial=newTrial();rosterLab=sampleRoster();rosterNotice="";settingsEpoch++;page="attendance";render();}
+function setVerified(value) {historical=null;historyRequest++;if(verified&&!value)counts.fill(0);pendingModes.clear();if(value&&counts.some(Boolean))pendingModes.add(1);viewPositions.clear();renderedKey=null;draftBridge?.clear();lifecycleMenu?.clear();closedStats?.clear();publicTalkUI?.clear();unifiedReferenceWorkflow?.clear();ops?.clear();intake?.clear();settingsMenu?.clear();verified=value;mode=value?2:1;selectedModes=[mode];trialOn=false;trial=newTrial();rosterLab=sampleRoster();rosterNotice="";settingsEpoch++;page="attendance";render();}
 function vibrate(step){globalThis.AtHaptic?.play(step>0?"plus":"minus");}
 function warnVibration(){globalThis.AtHaptic?.play("warning");}
 function make(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
 function trialButton(text,fn){const b=make("button",text);b.type="button";b.onclick=fn;return b;}
 const ops=globalThis.AtRealSource103?.create({make,button:trialButton,refresh:()=>render(),authorized:()=>verified,read:async path=>{if(!sourceRead)throw Error("SOURCE_UNAVAILABLE");return sourceRead(path);},vibrate,onInput:n=>markInput(n??mode),linked:()=>{const s=draftBridge?.current();return selectedModes.includes(2)&&selectedModes.includes(3)&&(!s?.serverAttempted||(s.projectionReady&&s.mode===mode));},allowLinkedEdit:()=>!draftBridge?.current().serverAttempted});
-const intake=globalThis.AtSourceIntake105?.create({make,button:trialButton,authorized:()=>verified,refresh:()=>render(),readState:()=>{if(!sourceStateRead)throw Error("SOURCE_UNAVAILABLE");return sourceStateRead();},save:(doc,base)=>{if(!sourceSave)throw Error("SOURCE_UNAVAILABLE");return sourceSave(doc,base);},...(localRelease?{restoreSource:async plan=>{if(!releaseCall||unsavedInput()||draftBridge?.current().busy)throw Error("RESTORE_UNAVAILABLE");return releaseCall("/source/restore",{expectedSha:plan.expectedSha,expectedRevision:plan.expectedRevision,sha256:plan.raw.sha256,reason:"검증된 전체 Excel 원본 복원",operationId:crypto.randomUUID()});}}:{}),unifiedWorkflow:()=>unifiedReferenceWorkflow,afterSave:()=>{draftBridge?.clear();closedStats?.clear();publicTalkUI?.clear();ops?.clear();void ops?.load();}});
+const intake=globalThis.AtSourceIntake105?.create({make,button:trialButton,authorized:()=>verified,refresh:()=>render(),readState:()=>{if(!sourceStateRead)throw Error("SOURCE_UNAVAILABLE");if(referenceExcelLab)return releaseCall("/reference/load",{}).then(x=>x.sourceState).catch(error=>{if(error.message==="REFERENCE_NOT_INITIALIZED")return sourceStateRead();throw error;});return sourceStateRead();},referenceLab:referenceExcelLab?(name,body)=>releaseCall("/reference/"+name,body):null,save:(doc,base)=>{if(!sourceSave)throw Error("SOURCE_UNAVAILABLE");return sourceSave(doc,base);},...(localRelease?{restoreSource:async plan=>{if(!releaseCall||unsavedInput()||draftBridge?.current().busy)throw Error("RESTORE_UNAVAILABLE");if(referenceExcelLab)throw Error("격리 Excel 복원은 전체 기초자료 백업 파일을 사용하세요");return releaseCall("/source/restore",{expectedSha:plan.expectedSha,expectedRevision:plan.expectedRevision,sha256:plan.raw.sha256,reason:"검증된 전체 Excel 원본 복원",operationId:crypto.randomUUID()});}}:{}),unifiedWorkflow:()=>unifiedReferenceWorkflow,afterSave:()=>{draftBridge?.clear();closedStats?.clear();publicTalkUI?.clear();ops?.clear();void ops?.load();}});
 function renderTrialStatus(){
  const target=document.getElementById("trial-result");if(!target||!trialOn||!verified)return;
  const result=compareTrial(selectedModes,trial);
@@ -147,7 +149,7 @@ const settingsMenu=globalThis.AtSettings?.create({make,button:trialButton,author
 const viewPositions=new Map(),pendingModes=new Set();let renderedKey=null;
 function markInput(n){pendingModes.add(n);updateSaveStatus();}
 function unsavedInput(){return pendingModes.size>0||!!draftBridge?.dirty();}
-function canLeave(nextPage,nextMode){const s=draftBridge?.current();if(s?.busy||s?.dirty&&(nextPage!=="attendance"||nextMode!==s.mode)){warnVibration();updateSaveStatus("미저장 입력을 먼저 저장하거나 서버 기록을 다시 확인하세요.");return false;}return true;}
+function canLeave(nextPage,nextMode){const s=draftBridge?.current();if(lifecycleMenu?.current().busy||lifecycleLab&&unsavedInput()&&(nextPage!==page||nextMode!==mode)||s?.busy||s?.dirty&&(nextPage!=="attendance"||nextMode!==s.mode)){warnVibration();updateSaveStatus("미저장 입력을 먼저 저장하거나 서버 기록을 다시 확인하세요.");return false;}return true;}
 function updateSaveStatus(message){
  const el=document.getElementById("at-save-status");if(!el)return;const s=draftBridge?.current();
  const text=message||(s?.dayChanged?"집회 날짜 변경 · 저장 차단":s?.blocked?"저장 차단 · 서버 재확인 필요":s?.offline?"연결 미확인 · 입력 유지":s?.busy?"서버 확인 중":s?.remotePending?"다른 기기 변경 · 내 입력 유지":unsavedInput()?"미저장 입력 · "+(s?.connected?"임시 저장 필요":"서버 저장 미연결"):s?.connected&&s.mode===mode?"서버 확인 완료 · 임시 기록":"화면 집계 · 서버 저장 미연결");
@@ -181,20 +183,21 @@ function render(){
 
  if(page!=="attendance"){
   const h=document.createElement("h2");h.textContent=({appointments:"임명관리",vehicles:"차량관리",statistics:"통계",settings:"설정"})[page];panel.append(h);
-  if(page==="settings"&&verified&&settingsMenu){settingsMenu.render(panel);}else if(page==="statistics"&&verified&&closedStats){closedStats.render(panel);}else if(ops)ops.renderPage(panel,page);else panel.append(make("p","실제 자료 연결 모듈을 불러오지 못했습니다.","hint"));if(localRelease&&page==="appointments"&&verified&&releaseMenu)releaseMenu.appointment(panel);if(verified&&publicTalkUI&&["appointments","statistics"].includes(page))publicTalkUI.render(panel,page);return;
+  if(page==="appointments"&&referenceExcelLab&&verified&&publicTalkUI){publicTalkUI.render(panel,page);return;}if(page==="settings"&&verified&&settingsMenu){settingsMenu.render(panel);}else if(page==="statistics"&&verified&&closedStats){closedStats.render(panel);}else if(ops)ops.renderPage(panel,page);else panel.append(make("p","실제 자료 연결 모듈을 불러오지 못했습니다.","hint"));if(localRelease&&page==="appointments"&&verified&&releaseMenu)releaseMenu.appointment(panel);if(verified&&publicTalkUI&&["appointments","statistics"].includes(page))publicTalkUI.render(panel,page);return;
  }
  const selector=make("div",undefined,"modes at-direct-modes");
- for(const n of verified?[1,2,3]:[1]){const b=trialButton(({"1":"1 숫자","2":"2 명단","3":"3 좌석"})[n],()=>{if(!verified&&n!==1||n===mode||!canLeave("attendance",n))return;globalThis.AtHaptic?.play("select");if(!selectedModes.includes(n)){selectedModes=selectedModes.length>1?permittedModes(verified,[...selectedModes,n]):[n];}mode=n;render();});b.setAttribute("aria-pressed",String(mode===n));selector.append(b);}
+ for(const n of verified?[1,2,3]:[1]){const b=trialButton(({"1":"1 숫자","2":"2 명단","3":"3 좌석"})[n],()=>{if(!verified&&n!==1||n===mode||lifecycleMenu?.modeFixed()&&!selectedModes.includes(n)||!canLeave("attendance",n))return;globalThis.AtHaptic?.play("select");if(!selectedModes.includes(n)){selectedModes=selectedModes.length>1?permittedModes(verified,[...selectedModes,n]):[n];}mode=n;render();});b.setAttribute("aria-pressed",String(mode===n));b.disabled=!!lifecycleMenu?.modeFixed()&&!selectedModes.includes(n);selector.append(b);}
  panel.append(selector);
  if(verified){
   const details=make("details",undefined,"at-mode-options"),caption=make("summary","동시 사용 설정 · "+selectedModes.join("+"));details.append(caption);const options=make("div",undefined,"trial-choices");
-  for(const n of [1,2,3]){const l=make("label"),cb=make("input");cb.type="checkbox";cb.checked=selectedModes.includes(n);cb.onchange=()=>{try{const next=cb.checked?[...selectedModes,n]:selectedModes.filter(x=>x!==n);const permitted=permittedModes(verified,next),nextMode=permitted.includes(mode)?mode:permitted[0];if(!canLeave("attendance",nextMode)){cb.checked=!cb.checked;return;}selectedModes=permitted;mode=nextMode;render();const d=panel.querySelector(".at-mode-options");if(d)d.open=true;}catch{cb.checked=!cb.checked;warnVibration();}};l.append(cb,document.createTextNode(" 모드 "+n));options.append(l);}details.append(options);panel.append(details);
+  for(const n of [1,2,3]){const l=make("label"),cb=make("input");cb.type="checkbox";cb.checked=selectedModes.includes(n);cb.disabled=!!lifecycleMenu?.modeFixed();cb.onchange=()=>{try{const next=cb.checked?[...selectedModes,n]:selectedModes.filter(x=>x!==n);const permitted=permittedModes(verified,next),nextMode=permitted.includes(mode)?mode:permitted[0];if(!canLeave("attendance",nextMode)){cb.checked=!cb.checked;return;}selectedModes=permitted;mode=nextMode;render();const d=panel.querySelector(".at-mode-options");if(d)d.open=true;}catch{cb.checked=!cb.checked;warnVibration();}};l.append(cb,document.createTextNode(" 모드 "+n));options.append(l);}details.append(options);panel.append(details);
  }
  const today=verified?ops?.todayMeeting(historical?.date??kstDate()):null;
  if(today&&today.state!=="UNAVAILABLE"){const text=today.state==="ONE"?today.date+" · "+today.types[0]:today.state==="AMBIGUOUS"?today.date+" · 집회 유형 확인 필요":today.date+" · 등록 일정 없음";panel.append(make("p",text,"at-today"));}
  const heading=make("h2",({1:"숫자 집계",2:"성원별 명단 집계",3:"좌석 집계"})[mode]);heading.className="at-mode-heading";panel.append(heading);
+ if(verified&&lifecycleMenu){lifecycleMenu.render(panel);if(!lifecycleMenu.inputReady())return;}
  if(verified&&draftBridge)renderDraftControls(panel,mode);
- if(verified&&releaseMenu)releaseMenu.attendance(panel);
+ if(verified&&releaseMenu&&!lifecycleMenu)releaseMenu.attendance(panel);
  if(mode!==1){if(verified&&ops)ops.renderMode(panel,mode);else panel.append(make("p","실제 자료 연결을 확인하세요.","hint"));return;}
  const activeCounts=counts;
  const grid=document.createElement("div");grid.className="counts at-mode1-grid";const total=document.createElement("div");total.className="total at-mode1-total";total.setAttribute("aria-live","polite");
@@ -347,7 +350,7 @@ try {
  if(CLOSED_STATS_ENABLED||localRelease){const {createClosedStatsReader,createClosedStatsUI}=await import('./closed-stats-ui.mjs');const authorized=()=>verified&&auth.currentUser?.uid===approvedUid;closedStats=createClosedStatsUI({make,button:trialButton,authorized,reader:createClosedStatsReader({db,sdk:dbSdk,authorized}),today:kstDate});}
  if(DRAFT_CANDIDATE_UI_ENABLED||localRelease){
   const [{createObservationStore},{createAttendanceRuntime}]=await Promise.all([import("./attendance-mode-store.mjs"),import("./attendance-runtime.mjs")]);
-  const store=createObservationStore({db,sdk:dbSdk,getUid:()=>approvedUid,rotateSeats:(localRelease||operationalRelease)?req=>releaseCall("/attendance/rotate",req):null,sessionValid:uid=>verified&&uid===approvedUid&&auth.currentUser?.uid===uid});
+  const store=createObservationStore({db,sdk:dbSdk,getUid:()=>approvedUid,rotateSeats:(!lifecycleLab&&(localRelease||operationalRelease))?req=>releaseCall("/attendance/rotate",req):null,sessionValid:uid=>verified&&uid===approvedUid&&auth.currentUser?.uid===uid});
   let lastProjection=false;
   draftBridge=createAttendanceRuntime({store,source:()=>ops.draftSource(),today:()=>ops.todayMeeting(historical?.date??kstDate()),capture:n=>n===1?{mode:1,counts:[...counts]}:ops.captureDraft(n),restore:(n,b)=>{if(n===1){counts.splice(0,6,...b.counts);if(page==="attendance"&&mode===1){for(const [i,input] of [...panel.querySelectorAll(".at-count-value")].entries())input.value=String(counts[i]);const total=panel.querySelector(".at-mode1-total");if(total){const a=counts.slice(0,5).reduce((x,y)=>x+y,0);total.replaceChildren(make("strong","대면 "+a+"명"),make("strong","줌 "+counts[5]+"명"),make("strong","총 참석 "+(a+counts[5])+"명"));}}}else ops.restoreDraft(n,b);},isPending:n=>pendingModes.has(n),clearPending:n=>pendingModes.delete(n),authorized:()=>verified&&auth.currentUser?.uid===approvedUid,linkedModes:()=>selectedModes,notify:s=>{updateSaveStatus();if(!verified)return;const save=document.getElementById("at-draft-save");if(save)save.disabled=s.mode!==mode||s.busy||s.blocked||s.offline||s.dayChanged;const line=document.getElementById("at-draft-sync-status");if(line)line.textContent=draftSyncText(s);const projection=!s.serverAttempted||s.projectionReady&&s.mode===mode;if(projection!==lastProjection){lastProjection=projection;ops.refreshProjection();}}});
  }
@@ -359,7 +362,7 @@ try {
     allowedPaths:['/attendance/provision','/attendance/preview','/attendance/freeze','/attendance/complete','/attendance/inspect','/attendance/recover','/attendance/rotate','/reopen/start','/reopen/copy','/reopen/activate'],
     getSession:()=>{const guard=sessionGuard(),user=auth.currentUser;return {uid:guard.uid,same:()=>guard.same()&&auth.currentUser===user,getToken:()=>user.getIdToken()};}});
    releaseCall=client.call;
-  }else releaseCall=async(path,body)=>{const g=sessionGuard();if(!g.same())throw Error('STALE_SESSION');
+  }else releaseCall=async(path,body)=>{if(lifecycleLab)throw Error('SEPARATE_LIFECYCLE_LAB');const g=sessionGuard();if(!g.same())throw Error('STALE_SESSION');
    const changesSource=path==='/source/appointment'||path==='/source/restore';
    if(changesSource&&unsavedInput())throw Error('미저장 참석 입력 확인 필요');
    const token=await auth.currentUser.getIdToken();if(!g.same())throw Error('STALE_SESSION');
@@ -367,7 +370,7 @@ try {
    const value=await res.json();if(!g.same())throw Error('STALE_SESSION');if(!res.ok)throw Error(value.error||'SERVER_ERROR');
    if(changesSource){draftBridge?.clear();closedStats?.clear();await ops?.load();}
    return value;};
-  async function selectHistory(date){
+  async function selectHistory(date,expected=null){
    if(unsavedInput()||draftBridge?.current().busy)throw Error('미저장 입력 또는 처리 중인 작업 확인 필요');
    const request=++historyRequest,guard=sessionGuard();
    let next=null,modes=[2];
@@ -377,7 +380,8 @@ try {
     const day=await get('attendanceMeetingDays',date);
     if(day?.date!==date)throw Error('등록된 집회 없음');
     const rev=await get('attendanceMeetings',day.meeting_id,'attendanceRevisions',day.revision_id);
-    if(!rev||rev.meeting_id!==day.meeting_id||rev.revision_id!==day.revision_id||!validSha(day.source_sha256)||day.source_sha256!==rev.source_sha256||!(rev.finalized_summary?.schema_version===2||rev.pinned_source_sha256===day.source_sha256))throw Error('집회 당시 버전 확인 필요');
+    if(!rev||rev.meeting_id!==day.meeting_id||rev.revision_id!==day.revision_id||!validSha(day.source_sha256)||day.source_sha256!==rev.source_sha256||!(rev.finalized_summary?.schema_version===2||rev.pinned_source_sha256===day.source_sha256||(lifecycleLab&&rev.lock_contract==='spark-lock-v1'&&rev.state==='OPEN')))throw Error('집회 당시 버전 확인 필요');
+    if(expected&&(expected.day!==date||expected.meetingId!==day.meeting_id||expected.revisionId!==day.revision_id||expected.version!==rev.version||expected.sourceSha!==day.source_sha256||rev.state!=='OPEN'||expected.selectedModes.join(',')!==rev.selected_modes.join(',')))throw Error('LIFECYCLE_STALE_SELECTION');
     const raw=await get('sourceImportBatches',day.source_sha256);
     if(raw?.sha256!==day.source_sha256)throw Error('집회 당시 원본 없음');
     await globalThis.AtRealSource103.decode(raw);
@@ -386,6 +390,13 @@ try {
    if(!guard.same()||request!==historyRequest||page!=='attendance'||unsavedInput()||draftBridge?.current().busy)throw Error('화면 상태가 변경되었습니다');
    draftBridge.clear();ops.clear();counts.fill(0);pendingModes.clear();historical=next;
    selectedModes=modes;mode=modes[0];await ops.load();render();
+  }
+  if(lifecycleLab){
+   if(!localRelease||project!=='demo-atasst-draft-010'||location.hostname!=='127.0.0.1'||referenceExcelLab)throw Error('LIFECYCLE_LAB_ONLY');
+   const [{createAttendanceLifecycleWorkflow},{createAttendanceLifecycleMenu}]=await Promise.all([import('./attendance-lifecycle-workflow-candidate.mjs'),import('./attendance-lifecycle-menu-candidate.mjs')]);
+   const canMutate=()=>verified&&auth.currentUser?.uid===approvedUid&&!unsavedInput()&&!draftBridge?.current().busy&&!draftBridge?.current().offline&&!draftBridge?.current().blocked&&!draftBridge?.current().remotePending;
+   const flow=createAttendanceLifecycleWorkflow({db,sdk:dbSdk,session:sessionGuard,canMutate,enabled:true});
+   lifecycleMenu=createAttendanceLifecycleMenu({flow,enabled:true,session:sessionGuard,canMutate,dirty:unsavedInput,today:()=>({date:kstDate(),...ops.todayMeeting(kstDate())}),modes:()=>[...selectedModes],source:()=>sourceStateRead(),connectInput:async selection=>{await selectHistory(selection.day,selection);if(selectedModes.join(',')!==selection.selectedModes.join(','))throw Error('LIFECYCLE_MODE_BINDING');},leaveInput:()=>selectHistory(null),clearDraft:()=>{draftBridge.clear();pendingModes.clear();},refresh:render,setBusy:value=>{panel.inert=value;nav.inert=value;},make,button:trialButton});
   }
   releaseMenu=createReleaseMenu({selectHistory,historyDate:()=>historical?.date,call:releaseCall,session:()=>sessionGuard().same,dirty:unsavedInput,source:()=>sourceStateRead(),today:()=>ops.todayMeeting(historical?.date??kstDate()),modes:()=>[...selectedModes],read:async(...parts)=>(await checkedServer(dbSdk.doc(db,...parts))).data()});
  }
@@ -399,18 +410,18 @@ try {
   const again=await checkedServer(stateRef);if(again.exists()!==ptr.exists()||(again.exists()&&(again.data().revision!==revision||again.data().sha256!==sha256)))throw Error("SOURCE_CHANGED");
   await settingsCheck();if(!g.same())throw Error("STALE_SESSION");return {revision,sha256,data,raw};
  };
- if(PUBLIC_TALK_UI_ENABLED){const {createPublicTalkReaderCandidate,createPublicTalkUICandidate}=await import('./atasst-public-talk-ui-candidate.mjs');const authorized=()=>verified&&auth.currentUser?.uid===approvedUid;const reader=createPublicTalkReaderCandidate({db,sdk:dbSdk,getUid:()=>auth.currentUser?.uid,sessionValid:u=>authorized()&&u===approvedUid,readSource:()=>sourceStateRead(),enabled:true});publicTalkUI=createPublicTalkUICandidate({reader,authorized,make,button:trialButton,today:kstDate});
-  if(UNIFIED_REFERENCE_WRITE_ENABLED&&!localRelease){
+ if(PUBLIC_TALK_UI_ENABLED||referenceExcelLab){const {createPublicTalkReaderCandidate,createPublicTalkUICandidate}=await import('./atasst-public-talk-ui-candidate.mjs');const authorized=()=>verified&&auth.currentUser?.uid===approvedUid;const reader=referenceExcelLab?{load:()=>releaseCall("/reference/load",{}),month:period=>releaseCall("/reference/month",{period}),updateAppointment:args=>releaseCall("/reference/updateAppointment",args)}:createPublicTalkReaderCandidate({db,sdk:dbSdk,getUid:()=>auth.currentUser?.uid,sessionValid:u=>authorized()&&u===approvedUid,readSource:()=>sourceStateRead(),enabled:true});publicTalkUI=createPublicTalkUICandidate({reader,authorized,make,button:trialButton,today:kstDate});
+  if(referenceExcelLab||UNIFIED_REFERENCE_WRITE_ENABLED&&!localRelease){
    const [{createUnifiedReferenceWorkflow},{createSparkWeekendCommitCandidate}]=await Promise.all([import('./atasst-unified-reference-workflow-candidate.mjs'),import('./atasst-spark-weekend-commit-candidate.mjs')]);
-   const writer=createSparkWeekendCommitCandidate({db,sdk:dbSdk,getUid:()=>auth.currentUser?.uid,sessionValid:u=>authorized()&&u===approvedUid,enabled:true});
-   unifiedReferenceWorkflow=createUnifiedReferenceWorkflow({reader,writer,readActivity:async()=>{const g=await checkedServer(dbSdk.doc(db,'sparkSourceActivity','current'));return g.exists()?g.data():null;},session:sessionGuard,canWrite:()=>authorized()&&!unsavedInput()&&!draftBridge?.current().connected,enabled:true});
+   const writer=referenceExcelLab?{commit:(plan,options)=>releaseCall("/reference/commit",{plan,...options})}:createSparkWeekendCommitCandidate({db,sdk:dbSdk,getUid:()=>auth.currentUser?.uid,sessionValid:u=>authorized()&&u===approvedUid,enabled:true});
+   unifiedReferenceWorkflow=createUnifiedReferenceWorkflow({reader,writer,readActivity:async()=>{if(referenceExcelLab)return {schema:"spark-source-activity-v1",active_meeting_id:null,active_revision_id:null,version:0};const g=await checkedServer(dbSdk.doc(db,'sparkSourceActivity','current'));return g.exists()?g.data():null;},session:sessionGuard,canWrite:()=>authorized()&&!unsavedInput()&&!draftBridge?.current().connected,enabled:true});
   }
  }
  sourceRead=async()=>{if(historical)return historical.raw;const state=await sourceStateRead();if(!state.raw)throw Error("SOURCE_MISSING");return state.raw;};
  sourceSave=async(doc,base)=>{
   if(unsavedInput()||draftBridge?.current().connected){warnVibration();throw Error("ATTENDANCE_INPUT_ACTIVE");}
   const g=sessionGuard();if(!g.same())throw Error("STALE_SESSION");await globalThis.AtRealSource103.decode(doc);await settingsCheck();if(!g.same())throw Error("STALE_SESSION");
-  if(UNIFIED_REFERENCE_WRITE_ENABLED){if(!unifiedReferenceWorkflow)throw Error("UNIFIED_REFERENCE_REQUIRED");return unifiedReferenceWorkflow.saveReference(doc,base);}
+  if(referenceExcelLab||UNIFIED_REFERENCE_WRITE_ENABLED){if(!unifiedReferenceWorkflow)throw Error("UNIFIED_REFERENCE_REQUIRED");return unifiedReferenceWorkflow.saveReference(doc,base);}
   const result=await dbSdk.runTransaction(db,async tx=>{
    if(!g.same())throw Error("STALE_SESSION");
    const p=await tx.get(stateRef);let revision=0,sha=null;
@@ -528,7 +539,7 @@ try {
   finally{old="";next="";approvedUid=null;setVerified(false);busy=false;controls();}
  });
  logout.addEventListener("click",async()=>{
-  if(busy||draftBridge?.current().busy)return;if(unsavedInput()){warnVibration();if(!confirm("저장하지 않은 참석 입력이 있습니다. 로그아웃할까요?"))return;}busy=true;approvedUid=null;setVerified(false);controls();
+  if(busy||draftBridge?.current().busy||lifecycleMenu?.current().busy)return;if(unsavedInput()){warnVibration();if(!confirm("저장하지 않은 참석 입력이 있습니다. 로그아웃할까요?"))return;}busy=true;approvedUid=null;setVerified(false);controls();
   try{await authSdk.signOut(auth);show("로그아웃: PASS\nGoogle 로그인 대기");}
   catch(e){show("로그아웃 실패: "+errorCode(e)+"\n페이지를 닫으세요.");}
   finally{busy=false;controls();}

@@ -5,14 +5,16 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {combinedRules} from './combined-rules.mjs';
+import {attendanceMembershipAuthorityRulesCandidate} from './attendance-membership-authority-rules-candidate.mjs';
+const spark=process.argv[2]==='--spark-check';
 const dir=await mkdtemp(join(tmpdir(),'atasst-release-'));
 try{
- await writeFile(join(dir,'firestore.rules'),combinedRules());
+ await writeFile(join(dir,'firestore.rules'),spark?attendanceMembershipAuthorityRulesCandidate():combinedRules());
  const config=JSON.parse(await (await import('node:fs/promises')).readFile(new URL('./firebase.json',import.meta.url),'utf8'));
  config.firestore.rules='firestore.rules';
  await writeFile(join(dir,'firebase.json'),JSON.stringify(config));
  const bin=fileURLToPath(new URL('./node_modules/firebase-tools/lib/bin/firebase.js',import.meta.url));
- const result=spawnSync(process.execPath,[bin,'emulators:exec','--config',join(dir,'firebase.json'),'--only','firestore,auth','--project','demo-atasst-draft-010',process.argv[2]==='--check'?'node seed-release-lab.mjs && node ../browser-102/release-check.mjs':'node seed-release-lab.mjs && node local-server.mjs'],{
-  cwd:fileURLToPath(new URL('.',import.meta.url)),stdio:'inherit',env:{...process.env,ATASST_DRAFT_CONFIRM:'demo-atasst-draft-010'}});
+ const result=spawnSync(process.execPath,[bin,'emulators:exec','--config',join(dir,'firebase.json'),'--only','firestore,auth','--project','demo-atasst-draft-010',spark?'node seed-release-lab.mjs && node ../browser-102/lifecycle-check.mjs':process.argv[2]==='--check'?'node seed-release-lab.mjs && node ../browser-102/release-check.mjs && ATASST_REFERENCE_EXCEL_LAB=1 node ../browser-102/release-check.mjs':'node seed-release-lab.mjs && node local-server.mjs'],{
+  cwd:fileURLToPath(new URL('.',import.meta.url)),stdio:'inherit',env:{...process.env,ATASST_DRAFT_CONFIRM:'demo-atasst-draft-010',ATASST_LIFECYCLE_LAB:spark?'1':'0'}});
  process.exitCode=result.status??1;
 }finally{await rm(dir,{recursive:true,force:true});}

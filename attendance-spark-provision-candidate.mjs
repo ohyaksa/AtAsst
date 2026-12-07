@@ -7,7 +7,7 @@ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const exact=(a,b)=>a&&Object.keys(a).length===Object.keys(b).length&&Object.entries(b).every(([k,v])=>same(a[k],v));
-export function createSparkProvisionCandidate({db,sdk,getUid,sessionValid,enabled=false,activityGate=false,versionedAnchors=false}={}){
+export function createSparkProvisionCandidate({db,sdk,getUid,sessionValid,enabled=false,activityGate=false,versionedAnchors=false,requireMembershipEpoch=false}={}){
  const {doc,getDocFromServer,runTransaction}=sdk??{};
  const guard=u=>check(enabled===true&&id(u)&&getUid()===u&&sessionValid(u),'PROVISION_NOT_AUTHORIZED');
  const read=s=>{check(s.metadata?.fromCache===false&&s.metadata.hasPendingWrites===false,'UNVERIFIED_READ');return s.exists()?s.data():null;};
@@ -18,7 +18,15 @@ export function createSparkProvisionCandidate({db,sdk,getUid,sessionValid,enable
   check(sha(expectedSourceSha)&&Number.isSafeInteger(expectedSourceRevision)&&expectedSourceRevision>=1,'EXPECTED_SOURCE_REQUIRED');
   const m='meeting-'+day,r='rev-1',modes=[...selectedModes].sort((a,b)=>a-b);
   const sr=doc(db,'sourceImportState','current'),br=doc(db,'sourceImportBatches',expectedSourceSha),mr=doc(db,'attendanceMeetings',m),vr=doc(db,'attendanceMeetings',m,'attendanceRevisions',r),dr=doc(db,'attendanceMeetingDays',day);
-  const anchorRead=reader=>readApprovedAnchor({db,doc,day,read:reader,versioned:versionedAnchors});
+  const epochRef=doc(db,'sparkMembershipEpoch','current');
+  const anchorRead=async reader=>{
+   const a=await readApprovedAnchor({db,doc,day,read:reader,versioned:versionedAnchors});
+   if(requireMembershipEpoch){
+    const e=await reader(epochRef);
+    check(versionedAnchors===true&&e?.schema==='spark-membership-epoch-v1'&&Number.isSafeInteger(e.version)&&e.version>=0&&a.pointer?.membership_epoch===e.version,'MEMBERSHIP_MANIFEST_STALE');
+   }
+   return a;
+  };
   const [selection,ss,bs]=await Promise.all([anchorRead(async ref=>read(await getDocFromServer(ref))),getDocFromServer(sr),getDocFromServer(br)]);guard(u);
   const a=selection.anchor,p=read(ss),batch=read(bs);
   check(a?.schema==='spark-approved-day-lab-v1'&&a.date===day&&a.source_revision===expectedSourceRevision&&a.day_start?.toMillis?.()===Date.parse(day+'T00:00:00+09:00')&&a.manifest?.source_sha256===expectedSourceSha,'APPROVED_DAY_REQUIRED');

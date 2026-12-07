@@ -21,6 +21,6 @@ export async function readApprovedAnchor({db,doc,read,day,pinnedSha=null,version
  return {anchor:{...a,source_revision:pointer.source_revision},pointer,anchorRef,pointerRef};
 }
 export function sameApprovedSelection(a,b){
- const normalize=x=>x?JSON.stringify([x.anchor?.schema,x.anchor?.date,x.anchor?.source_revision,x.anchor?.manifest_sha256,x.anchor?.day_start?.toMillis?.(),x.pointer?.schema??null,x.pointer?.date??null,x.pointer?.source_sha256??null,x.pointer?.source_revision??null,x.pointer?.manifest_sha256??null]):null;
+ const normalize=x=>x?JSON.stringify([x.anchor?.schema,x.anchor?.date,x.anchor?.source_revision,x.anchor?.manifest_sha256,x.anchor?.day_start?.toMillis?.(),x.pointer?.schema??null,x.pointer?.date??null,x.pointer?.source_sha256??null,x.pointer?.source_revision??null,x.pointer?.manifest_sha256??null,x.pointer?.membership_epoch??null]):null;
  return normalize(a)===normalize(b);
 }
