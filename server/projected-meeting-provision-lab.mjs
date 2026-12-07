@@ -1,5 +1,6 @@
 // Trusted isolated Admin SDK candidate. No production endpoint or live writer.
 import {isDeepStrictEqual} from 'node:util';
+import {requireCurrentSession} from './account-session.mjs';
 import {readProjectionPlanLab} from './attendance-source-projection-lab.mjs';
 import {verifyProjectionInventory} from './manifest-publisher-lab.mjs';
 import {buildHistoricalManifestCandidate,verifyPinnedHistoricalManifestCandidate} from '../attendance-historical-manifest-candidate.mjs';
@@ -16,10 +17,10 @@ export async function provisionProjectedMeetingLab({db,types,auth,token,receiptI
  const modes=[...selectedModes].sort((a,b)=>a-b),m='meeting-'+day,r='rev-1',ref=p=>db.doc(p);
  return db.runTransaction(async tx=>{
   const account=(await tx.get(ref('userAccounts/'+actor.uid))).data();
-  check(account?.role==='MASTER_ADMIN'&&account.account_status==='ACTIVE'&&id(account.person_id)&&account.must_change_password!==true&&(account.auth_not_before==null||Number.isSafeInteger(account.auth_not_before)&&account.auth_not_before>0&&actor.auth_time>account.auth_not_before),'PROJECTED_MASTER_REQUIRED');
+  check(account?.role==='MASTER_ADMIN'&&account.account_status==='ACTIVE'&&id(account.person_id),'PROJECTED_MASTER_REQUIRED');requireCurrentSession(account,actor.auth_time);
   const person=(await tx.get(ref('people/'+account.person_id))).data();
   check(person?.is_active===true&&person.user_account_uid===actor.uid,'PROJECTED_MASTER_LINK');
-  const plan=await readProjectionPlanLab({db,tx,...req});
+  const plan=await readProjectionPlanLab({...req,db,tx});
   check(plan.receiptId===receiptId,'PROJECTED_STAGED_PLAN_STALE');
   const prior=(await tx.get(ref('attendanceSourceProjectionLab/'+receiptId))).data();
   check(isDeepStrictEqual(prior,plan),'PROJECTED_STAGED_PLAN_MISSING_OR_CHANGED');

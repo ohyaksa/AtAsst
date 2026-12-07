@@ -15,6 +15,8 @@ import {projectAttendanceSourceCandidate} from '../../attendance-source-projecti
 import {provisionProjectedMeetingLab} from '../../server/projected-meeting-provision-lab.mjs';
 import {createSparkSeatCycleLab} from '../../server/spark-seat-cycle-lab.mjs';
 import {createCandidateHandler} from '../../server/candidate-handler.mjs';
+import {exportOperationalArchiveLab,verifyOperationalArchiveLab,recoverOperationalArchiveLab} from '../../server/operational-archive-candidate.mjs';
+import {projectSparkClosed} from '../../attendance-spark-statistics-candidate.mjs';
 import {publishManifestLab} from '../../server/manifest-publisher-lab.mjs';
 import {createAttendanceLifecycleWorkflow} from '../../attendance-lifecycle-workflow-candidate.mjs';
 import {createObservationStore,bindingFromSource} from '../../attendance-mode-store.mjs';
@@ -152,6 +154,24 @@ test('trusted projected-day provisioning, protected mode observations, closure a
  assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
  assert.deepEqual((await db.doc('sourceImportBatches/'+x.raw.sha256).get()).data(),x.raw);
  assert.equal((await x.api.load({token:x.token})).sourceState.sha256,latest.sha256);
+ // Full integrated Firestore archive, separate blank recovery target. Auth credentials excluded.
+ const destination='demo-atasst-integrated-recovery',targetApp=initializeApp({projectId:destination},'integrated-recovery'),target=types.getFirestore(targetApp);
+ let targetEnv;
+ try{
+  const opts={db,types,projectId:project,quiescent:true},archive=await exportOperationalArchiveLab(opts),body=verifyOperationalArchiveLab(archive,opts);
+  const paths=new Set(body.documents.map(d=>d.path));
+  for(const path of ['excelReferenceLab/current','sourceImportState/current','sourceImportBatches/'+x.raw.sha256,'attendanceSourceProjectionLab/'+created.receiptId,'attendanceProjectedBatches/'+created.sourceSha,'attendanceProjectedDays/'+x.day,'sparkManifestVersions/'+created.manifestSha,'attendanceMeetings/'+s.meetingId+'/attendanceRevisions/rev-1','attendanceMeetings/'+s.meetingId+'/attendanceRevisions/rev-2'])assert(paths.has(path),path);
+  const restored=await recoverOperationalArchiveLab(archive,{db:target,types,projectId:destination,quiescent:true,confirmed:true});
+  assert.equal(restored.verified,true);assert.equal(restored.documentCount,body.documents.length);assert.equal(restored.authCredentialsIncluded,false);
+  const path='attendanceMeetings/'+s.meetingId,old=(await target.doc(path+'/attendanceRevisions/rev-1').get()).data(),meet=(await target.doc(path).get()).data(),rev=(await target.doc(path+'/attendanceRevisions/rev-2').get()).data();
+  assert.deepEqual(old,original);assert.equal(meet.latest_finalized_revision_id,'rev-2');assert.equal(rev.state,'CLOSED');
+  targetEnv=await initializeTestEnvironment({projectId:destination,firestore:{host:'127.0.0.1',port:8080,rules:attendanceMembershipAuthorityRulesCandidate()}});
+  const d=targetEnv.authenticatedContext(x.uid,{auth_time:Math.floor(Date.now()/1000),firebase:{sign_in_provider:'google.com'}}).firestore();
+  const f=createAttendanceLifecycleWorkflow({db:d,sdk,enabled:true,session:()=>({uid:x.uid,same:()=>true}),canMutate:()=>false});
+  const official=await f.readOfficial(x.day);assert.equal(official.totals.total,2);assert.equal(official.revisionId,'rev-2');assert.equal(projectSparkClosed(meet,rev,official).revision.finalized_summary.schema_version,2);
+  await assertFails(sdk.updateDoc(sdk.doc(d,path+'/attendanceRevisions/rev-1'),{state:'OPEN'}));
+  assert.deepEqual((await db.doc(path+'/attendanceRevisions/rev-1').get()).data(),original);
+ }finally{await targetEnv?.cleanup();await target.terminate();await deleteApp(targetApp);}
 });
 
 test('trusted Spark seat cycle is atomic, checks stale CAS, rejects legacy endpoints, and reopens with preserved locks',async()=>{
