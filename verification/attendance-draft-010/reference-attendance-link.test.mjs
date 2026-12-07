@@ -35,6 +35,7 @@ async function seed(label,multiple=false){
  const day=new Date(Date.now()+9*3600000).toISOString().slice(0,10),period=day.slice(0,7),type='WEEKEND',p='p1',g='g1';
  const source={schema:'atasst-private-source-v1',people:[{person_id:p,display_name:'Synthetic member',gender:'남자',group_id:g,group_name:'Synthetic group'}],vehicles:[],meeting_dates:[{date:day,meeting_type:type}],appointments:[{date:day,meeting_type:type,person_id:p,assignment_text:'사회',source_row:1,source_column:1}],seats:['left','center','right'].map((kind,i)=>({seat_id:'s'+i,kind,label:'S'+i,source_row:1,source_col:i+1,source_col_span:1})),source_files:[]};
  if(multiple)source.people.push({person_id:'p2',display_name:'Synthetic second',gender:'여자',group_id:g,group_name:'Synthetic group'});
+ if(multiple===3)source.people.push({person_id:'p3',display_name:'Synthetic third',gender:'남자',group_id:g,group_name:'Synthetic group'});
  const payload_json=JSON.stringify(source),sha256=createHash('sha256').update(payload_json).digest('hex'),raw={schema:source.schema,sha256,payload_json};
  const pointer={sha256,revision:1},t=types.Timestamp.fromMillis(Date.parse('2020-01-01T00:00:00+09:00')),membership={person_id:p,group_id:g,valid_from:t,valid_to:null};
  const b=db.batch(),put=(path,data)=>b.create(db.doc(path),data);
@@ -46,6 +47,7 @@ async function seed(label,multiple=false){
  put('personGroupMemberships/h1',{...membership,membership_id:'h1',revision:1});
  put('attendanceParticipants/'+p,{display_name:source.people[0].display_name,is_active:true});put('attendanceParticipants/'+p+'/groupMemberships/h1',membership);
  if(multiple){const row={...membership,person_id:'p2'};put('people/p2',{person_id:'p2',display_name:'Synthetic second',is_active:true});put('personMembershipControls/p2',{person_id:'p2',membership_revision:0});put('personGroupMemberships/h2',{...row,membership_id:'h2',revision:1});put('attendanceParticipants/p2',{display_name:'Synthetic second',is_active:true});put('attendanceParticipants/p2/groupMemberships/h2',row);}
+ if(multiple===3){const row={...membership,person_id:'p3'};put('people/p3',{person_id:'p3',display_name:'Synthetic third',is_active:true});put('personMembershipControls/p3',{person_id:'p3',membership_revision:0});put('personGroupMemberships/h3',{...row,membership_id:'h3',revision:1});put('attendanceParticipants/p3',{display_name:'Synthetic third',is_active:true});put('attendanceParticipants/p3/groupMemberships/h3',row);}
  await b.commit();
  const api=createReferenceExcelLab({db,auth:getAuth(app)});
  const topics=Array.from({length:194},(_,i)=>({number:i+1,title:i<162?'Synthetic title '+i:'사용하지 않음',active:i<162}));
@@ -256,4 +258,34 @@ test('prepublish approved source; direct smartphone provisioning rejects stale W
  assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
  assert.equal((await db.doc('attendanceSourceProjectionLab/'+old.receiptId).get()).exists,true);
  await assert.rejects(publish(),/PROJECTION_EXISTING_MEETING/);
+});
+
+test('direct three-seat permutation is atomic on legacy and projected source, rejects partial writes and preserves CLOSED',async()=>{
+ for(const projected of [false,true]){
+  const x=await seed('three-cycle-'+projected,3),f=x.flow;
+  let s;
+  if(projected){
+   await x.update();const latest=(await x.api.load({token:x.token})).sourceState,q={db,types,projectId:project,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,meetingDate:x.day,meetingType:'WEEKEND',confirmed:true};
+   const staged=await stageAttendanceSourceProjectionLab(q);
+   const prepared=await publishProjectedDayLab({...q,auth:getAuth(app),token:x.token,receiptId:staged.receiptId,enabled:true});
+   s=await f.provision({projectedApproval:true,meetingDate:x.day,meetingType:'WEEKEND',selectedModes:[3],expectedReceiptId:prepared.receiptId,expectedFullSourceSha:prepared.fullSourceSha,expectedFullSourceRevision:prepared.fullSourceRevision},{confirmed:true});
+  }else s=await f.provision({meetingDate:x.day,meetingType:'WEEKEND',selectedModes:[3],expectedSourceSha:x.raw.sha256,expectedSourceRevision:1},{confirmed:true});
+  const pinned=await f.pinnedInput(s),store=createObservationStore({db:x.d,sdk,getUid:()=>x.uid,sessionValid:u=>u===x.uid,directSeatSwap:true}),c=await store.connect(s.meetingId,s.revisionId,bindingFromSource(pinned.source,pinned.sourceSha,s.selectedModes));
+  await store.save(c,3,{counts:[0,0],guestCounts:Array(12).fill(0),expectedRevision:0,operationId:'guest-zero'});
+  const moves=Array.from({length:3},(_,i)=>({personId:'p'+(i+1),fromSeat:'s'+i,toSeat:'s'+((i+1)%3),revision:1}));
+  for(const x of moves)await store.save(c,3,{personId:x.personId,value:x.fromSeat,expectedRevision:0,operationId:'seed-'+x.personId});
+  const path='attendanceMeetings/'+s.meetingId+'/attendanceRevisions/'+s.revisionId+'/modeObservations/mode3',ref=(kind,k)=>sdk.doc(x.d,path,kind,k);
+  const partial=sdk.writeBatch(x.d);
+  for(const m of moves.slice(0,2)){
+   partial.update(ref('items',m.personId),{position_id:m.toSeat,revision:2,operation_id:'partial',updated_by:x.uid,updated_at:sdk.serverTimestamp()});
+   partial.update(ref('seatLocks',m.toSeat),{person_id:m.personId,updated_by:x.uid,updated_at:sdk.serverTimestamp()});
+  }
+  await assertFails(partial.commit());
+  await assert.rejects(store.saveSeatCycle(c,[...moves.slice(0,2),{...moves[2],revision:99}],'stale'),/STALE_SEAT_MOVE/);
+  assert.equal(await store.saveSeatCycle(c,moves,'three-cycle'),3);
+  const loaded=await store.load(c,3);for(const m of moves)assert.equal(loaded.values.get(m.personId),m.toSeat);
+  s=await f.lock(s,{confirmed:true});const v=await f.review(s);let proof;do{proof=await f.advanceProof(s,{steps:4});}while(!proof.observationProofComplete);
+  const official=await f.close(s,{token:v.token,confirmed:true});assert.equal(official.totals.total,3);
+  for(const m of moves)assert.equal(official.rows.find(x=>x.person_id===m.personId).seat_id,m.toSeat);
+ }
 });

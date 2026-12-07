@@ -176,20 +176,20 @@ export function createObservationStore({db,sdk,getUid,sessionValid,rotateSeats=n
  }
  async function saveSeatCycle(c,moves,operationId){
   guard(c.uid);
-  if(directSeatSwap===true&&moves.length===2)return saveDirectSwap(c,moves,operationId);
+  if(directSeatSwap===true&&moves.length>=2&&moves.length<=3)return saveDirectSwap(c,moves,operationId);
   check(typeof rotateSeats==='function','SEAT_CYCLE_SERVER_UNAVAILABLE');const r=await rotateSeats({meetingId:c.meetingId,revisionId:c.revisionId,expectedVersion:c.version,moves,operationId});guard(c.uid);
   check(r?.saved===moves.length,'COMMIT_UNKNOWN');return r.saved;
  }
- // Direct two-person exchange: exactly four writes in one transaction.
+ // Direct bounded occupied-seat permutation: two or three participants.
  async function saveDirectSwap(c,moves,operationId){
-  guard(c.uid);check(directSeatSwap===true&&id(operationId)&&Array.isArray(moves)&&moves.length===2,'INVALID_DIRECT_SWAP');
-  const [a,b]=moves;
-  check(a.personId!==b.personId&&a.fromSeat!==b.fromSeat&&a.toSeat===b.fromSeat&&b.toSeat===a.fromSeat&&moves.every(x=>c.binding.personIds.includes(x.personId)&&c.binding.seatIds.includes(x.fromSeat)&&Number.isSafeInteger(x.revision)&&x.revision>=1),'INVALID_DIRECT_SWAP');
+  guard(c.uid);check(directSeatSwap===true&&id(operationId)&&Array.isArray(moves)&&moves.length>=2&&moves.length<=3,'INVALID_DIRECT_SWAP');
+  const people=new Set(moves.map(x=>x.personId)),from=new Set(moves.map(x=>x.fromSeat)),to=new Set(moves.map(x=>x.toSeat));
+  check(people.size===moves.length&&from.size===moves.length&&to.size===moves.length&&[...from].every(x=>to.has(x))&&moves.every(x=>x.fromSeat!==x.toSeat&&c.binding.personIds.includes(x.personId)&&c.binding.seatIds.includes(x.fromSeat)&&Number.isSafeInteger(x.revision)&&x.revision>=1),'INVALID_DIRECT_SWAP');
   async function readPair(tx,after){
    const [m,v,p,...rows]=await Promise.all([tx.get(meeting(c)),tx.get(root(c)),tx.get(sourcePointer()),...moves.map(x=>tx.get(itemRef(c,3,x.personId))),...moves.map(x=>tx.get(lockRef(c,after?x.toSeat:x.fromSeat)))]);
    validate(c,m.data(),v.data(),p.data());guard(c.uid);
    check(v.data().selected_modes?.includes(3),'MODE3_NOT_SELECTED');
-   return moves.every((x,i)=>{const o=rows[i].data(),l=rows[i+2].data(),seat=after?x.toSeat:x.fromSeat;
+   return moves.every((x,i)=>{const o=rows[i].data(),l=rows[i+moves.length].data(),seat=after?x.toSeat:x.fromSeat;
     return o?.person_id===x.personId&&o.status==='IN_PERSON'&&o.position_id===seat&&o.source_sha256===c.binding.sourceSha&&o.revision===x.revision+(after?1:0)&&(after?o.operation_id===operationId&&o.updated_by===c.uid:o.operation_id!==operationId)&&l?.person_id===x.personId&&l.position_id===seat&&l.source_sha256===c.binding.sourceSha;
    });
   }
@@ -201,7 +201,7 @@ export function createObservationStore({db,sdk,getUid,sessionValid,rotateSeats=n
     tx.update(lockRef(c,x.toSeat),{person_id:x.personId,position_id:x.toSeat,source_sha256:c.binding.sourceSha,updated_by:c.uid,updated_at:stamp});
    }
   });
-  try{check(await runTransaction(db,tx=>readPair(tx,true)),'COMMIT_UNKNOWN');guard(c.uid);return 2;}catch(e){throw Object.assign(Error('COMMIT_UNKNOWN'),{code:'COMMIT_UNKNOWN',cause:e});}
+  try{check(await runTransaction(db,tx=>readPair(tx,true)),'COMMIT_UNKNOWN');guard(c.uid);return moves.length;}catch(e){throw Object.assign(Error('COMMIT_UNKNOWN'),{code:'COMMIT_UNKNOWN',cause:e});}
  }
  return Object.freeze({connect,connectToday,load,save,saveMode2Chunk,watch,resolveToday,...(typeof rotateSeats==='function'||directSeatSwap===true?{saveSeatCycle}:{})});
 }
