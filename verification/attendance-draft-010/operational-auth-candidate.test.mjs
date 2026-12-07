@@ -70,7 +70,7 @@ function composition(patch={}){
  const {auth,calls}=fixture(patch);const dbCalls=[];
  const db={projectId,databaseId:'(default)',doc:path=>path,runTransaction:async cb=>{
   dbCalls.push('transaction');
-  return cb({get:async path=>{dbCalls.push(path);return {exists:false};},
+  return cb({get:async path=>{dbCalls.push(path);return {exists:false};},getAll:async(...paths)=>{dbCalls.push(...paths);return paths.map(()=>({exists:false}));},
    create:()=>{throw Error('WRITE_NOT_EXPECTED');},update:()=>{throw Error('WRITE_NOT_EXPECTED');},delete:()=>{throw Error('WRITE_NOT_EXPECTED');}});
  }};
  const config={enabled:true,projectId,db,auth,clientOrigin,endpointOrigin,allowedPaths:['/attendance/preview'],mappingVerified:true,policyApproved:true,clock};
@@ -88,7 +88,7 @@ test('attendance route uses verified token and rejects unlinked Google user with
  const handler=createOperationalAttendanceCandidate(config);
  const r=await handler(request());assert.equal(r.status,403);assert.equal((await r.json()).error,'MASTER_REQUIRED');
  assert.deepEqual(calls,[[token,true],[token,true]]);
- assert.deepEqual(dbCalls,['transaction','userAccounts/user_1']);
+ assert.deepEqual(dbCalls,['transaction','userAccounts/user_1','attendanceMeetings/m','attendanceMeetings/m/attendanceRevisions/r','sourceImportState/current']);
 });
 test('password user cannot enter master attendance path or admin route',async t=>{
  withoutEmulator(t);const {config,calls,dbCalls}=composition({firebase:{sign_in_provider:'password'}});
