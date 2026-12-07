@@ -8,6 +8,8 @@ import {createSparkCloseCandidate} from '../../attendance-spark-close-candidate.
 import {createLockedReviewCandidate} from '../../attendance-locked-review-candidate.mjs';
 import {createLockProofCandidate} from '../../attendance-lock-proof-candidate.mjs';
 import {buildHistoricalManifestCandidate} from '../../attendance-historical-manifest-candidate.mjs';
+import {createClosedStatsReader} from '../../closed-stats-ui.mjs';
+import {projectSparkClosed} from '../../attendance-spark-statistics-candidate.mjs';
 const project='demo-atasst-draft-010',day='2026-12-07',m='meeting-'+day,r='rev-1',mp='attendanceMeetings/'+m,rp=mp+'/attendanceRevisions/'+r,op='lock-first';
 let env;
 const db=(uid='master',auth_time=1001,provider='google.com')=>env.authenticatedContext(uid,{auth_time,firebase:{sign_in_provider:provider}}).firestore();
@@ -101,4 +103,39 @@ test('competing closures elect one winner; legacy CLOSED not writable',async()=>
  const d=db(),v=await get(d,rp);assert.equal(v.state,'CLOSED');
  await env.withSecurityRulesDisabled(async c=>{const x=c.firestore();await sdk.setDoc(sdk.doc(x,'attendanceMeetings/legacy'),{meeting_id:'legacy',active_revision_id:'rev-1',latest_finalized_revision_id:'rev-1'});await sdk.setDoc(sdk.doc(x,'attendanceMeetings/legacy/attendanceRevisions/rev-1'),{state:'CLOSED',meeting_id:'legacy',revision_id:'rev-1',revision_no:1,finalized_summary:{schema_version:1}});});
  await assertFails(sdk.updateDoc(sdk.doc(d,'attendanceMeetings/legacy/attendanceRevisions/rev-1'),{state:'OPEN'}));await assertFails(sdk.updateDoc(sdk.doc(d,'attendanceMeetings/legacy'),{latest_finalized_revision_id:null}));
+});
+
+async function seedLegacy(){
+ await env.withSecurityRulesDisabled(async c=>{
+  const d=c.firestore(),m='legacy-report',r='rev-old',p='attendanceMeetings/'+m;
+  const all={item_count:3,in_person_count:1,zoom_count:1,absent_count:1,unconfirmed_count:0,audience_count:1,platform_count:0,other_space_count:0,audience_seat_assigned_count:1,audience_seat_unassigned_count:0};
+  const regular={...all,item_count:2,zoom_count:0};
+  const b=sdk.writeBatch(d);b.set(sdk.doc(d,p),{meeting_id:m,meeting_date:'2026-12-06',meeting_type:'WEEKEND',active_revision_id:'new-open',latest_finalized_revision_id:r});
+  b.set(sdk.doc(d,p+'/attendanceRevisions/'+r),{meeting_id:m,revision_id:r,revision_no:1,state:'CLOSED',finalized_summary:{schema_version:1,all,regular}});
+  for(const row of [{participant_key:'person_old1',participant_type:'PERSON',person_id:'old1',display_name:'Synthetic legacy 1',attendance_status:'IN_PERSON',snapshot_state:'RESOLVED',group_id_at_meeting:'g-old'},{participant_key:'person_old2',participant_type:'PERSON',person_id:'old2',display_name:'Synthetic legacy 2',attendance_status:'ABSENT',snapshot_state:'RESOLVED',group_id_at_meeting:'g-old'},{participant_key:'guest_old',participant_type:'GUEST',attendance_status:'ZOOM'}])b.set(sdk.doc(d,p+'/attendanceRevisions/'+r+'/items/'+row.participant_key),row);
+  await b.commit();
+ });
+}
+const range={from:'2026-12-01',to:'2026-12-31'};
+const stats=(enabled=true)=>createClosedStatsReader({db:db(),sdk,authorized:()=>true,sparkReader:enabled?api():null});
+test('mixed legacy and locked CLOSED monthly reports retain all/regular counts and historical names',async()=>{
+ await seed({modes:[1,2,3],guest:2});await finish();await api().close(req());await seedLegacy();
+ const reader=stats(),a=await reader.period(range),b=await reader.period({...range,view:'regular'});
+ assert.equal(a.meetingCount,2);assert.equal(a.total,7);assert.equal(b.total,4);assert.equal(a.weekend,2);
+ const g=await reader.group({meetingId:m,revisionId:r,groupId:'g-old'});assert.equal(g.inPerson.length,3);assert(g.inPerson.some(x=>x.name==='Synthetic 0'));
+ const old=await reader.group({meetingId:'legacy-report',revisionId:'rev-old',groupId:'g-old'});assert.equal(old.absent.length,1);assert.equal(old.inPerson.length,1);
+ assert.equal((await get(db(),rp)).finalized_summary,undefined);
+ await assert.rejects(stats(false).period(range),/SPARK_STATS_NOT_ENABLED/);
+});
+test('mode1 locked report preserves uncollected regular totals; group report unavailable',async()=>{
+ await seed({modes:[1],guest:2});await finish();await api().close(req());await seedLegacy();
+ const reader=stats();assert.equal((await reader.period(range)).total,7);assert.equal((await reader.period({...range,view:'regular'})).total,null);
+ await assert.rejects(reader.group({meetingId:m,revisionId:r,groupId:'g-old'}),/GROUP_MEMBERSHIP_NOT_COLLECTED/);
+});
+test('statistics projection rejects a changed pointer, unverified evidence or missing member',async()=>{
+ await seed({modes:[3]});await finish();const e=await api().close(req()),d=db(),meet=await get(d,mp),v=await get(d,rp);
+ assert.throws(()=>projectSparkClosed({...meet,latest_finalized_revision_id:'other'},v,e),/SPARK_CLOSED_REQUIRED/);
+ assert.throws(()=>projectSparkClosed(meet,v,{...e,official:false}),/SPARK_READBACK_MISMATCH/);
+ assert.throws(()=>projectSparkClosed(meet,v,{...e,rows:e.rows.slice(1)}),/SPARK_PERSON_ROWS_REQUIRED/);
+ assert.throws(()=>projectSparkClosed(meet,v,{...e,regular:{...e.regular,inPerson:99}}),/SPARK_REGULAR_COUNT_MISMATCH/);
 });
