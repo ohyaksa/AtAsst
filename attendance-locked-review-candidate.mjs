@@ -33,10 +33,14 @@ export function createLockedReviewCandidate({db,sdk,getUid,sessionValid,enabled=
   }catch{throw Object.assign(Error('LOCK_COMMIT_UNKNOWN'),{code:'LOCK_COMMIT_UNKNOWN'});}
   return {state:'LOCKED_REVIEW',version:result,operationId,official:false};
  }
- async function readLocked({meetingId:m,revisionId:r}){
+ async function readEvidence({meetingId:m,revisionId:r},closed=false){
   const uid=getUid?.();guard(uid);check(id(m)&&id(r),'INVALID_LOCK_REQUEST');
   const ref=revision(m,r),v=verified(await getDocFromServer(ref));guard(uid);
-  check(v?.state==='LOCKED_REVIEW'&&v.lock_contract==='spark-lock-v1'&&v.meeting_id===m&&v.revision_id===r&&int(v.version)&&id(v.lock_operation_id),'LOCK_REQUIRED');
+  check(v?.state===(closed?'CLOSED':'LOCKED_REVIEW')&&(!closed||v.official_contract==='spark-locked-v1')&&v.lock_contract==='spark-lock-v1'&&v.meeting_id===m&&v.revision_id===r&&int(v.version)&&id(v.lock_operation_id),'LOCK_REQUIRED');
+  if(closed){
+   const meet=verified(await getDocFromServer(doc(db,'attendanceMeetings',m)));guard(uid);
+   check(meet?.meeting_id===m&&meet.latest_finalized_revision_id===r,'NOT_LATEST_CLOSED');
+  }
   const raw=verified(await getDocFromServer(doc(db,'sourceImportBatches',v.source_sha256)));guard(uid);
   check(raw?.schema==='atasst-private-source-v1'&&raw.sha256===v.source_sha256&&typeof raw.payload_json==='string','SOURCE_BATCH_MISSING');
   const bytes=new TextEncoder().encode(raw.payload_json);
@@ -71,7 +75,7 @@ export function createLockedReviewCandidate({db,sdk,getUid,sessionValid,enabled=
    records[n]={mode:n,values,revisions,counts:a?.counts??Array(n===1?6:2).fill(0),countRevision:a?.revision??0,guestCounts:a?.guest_counts??null};
   }
   const after=verified(await getDocFromServer(ref));guard(uid);
-  check(after?.state==='LOCKED_REVIEW'&&after.version===v.version&&after.lock_operation_id===v.lock_operation_id&&same(after.roster_ids,v.roster_ids)&&same(after.seat_ids,v.seat_ids)&&same(after.selected_modes,modes)&&after.source_sha256===digest,'LOCK_CHANGED');
+  check(after?.state===(closed?'CLOSED':'LOCKED_REVIEW')&&after.version===v.version&&after.lock_operation_id===v.lock_operation_id&&same(after.roster_ids,v.roster_ids)&&same(after.seat_ids,v.seat_ids)&&same(after.selected_modes,modes)&&after.source_sha256===digest,'LOCK_CHANGED');
   const comparison=compareSavedModes(modes,records,source),preview=resolvePriorityPreview(modes,records,source),blockers=[];
   for(const n of modes){if(!comparison.summaries[n].ready)blockers.push('MODE_'+n+'_INCOMPLETE');if(n!==1&&records[n].guestCounts==null)blockers.push('MODE_'+n+'_GUEST_CATEGORIES_MISSING');}
   if(!preview.totals)blockers.push('TOTALS_UNCONFIRMED');
@@ -79,8 +83,12 @@ export function createLockedReviewCandidate({db,sdk,getUid,sessionValid,enabled=
   if(preview.unselected.length)blockers.push('UNSELECTED_PERSONS');
   // Independent calculation is reproducible, but this experiment has no trusted
   // completeness certification, membership snapshot, or promotion to CLOSED.
-  return {state:'LOCKED_REVIEW',official:false,operationId:v.lock_operation_id,version:v.version,
-   observationReady:blockers.length===0,blockers,discrepancies:comparison.checks.filter(x=>x.state!=='MATCH'),preferredMode:preview.preferredMode,totals:preview.totals,regular:preview.regular,guest:preview.guest,zones:preview.zones};
+  if(closed){
+   const meet=verified(await getDocFromServer(doc(db,'attendanceMeetings',m)));guard(uid);
+   check(meet?.meeting_id===m&&meet.latest_finalized_revision_id===r,'NOT_LATEST_CLOSED');
+  }
+  return {state:closed?'CLOSED':'LOCKED_REVIEW',official:false,operationId:v.lock_operation_id,version:v.version,
+   observationReady:blockers.length===0,blockers,discrepancies:comparison.checks.filter(x=>x.state!=='MATCH'),preferredMode:preview.preferredMode,totals:preview.totals,regular:preview.regular,guest:preview.guest,zones:preview.zones,...(closed?{people:preview.people}: {})};
  }
- return Object.freeze({lock,readLocked});
+ return Object.freeze({lock,readLocked:req=>readEvidence(req),readClosedEvidence:req=>readEvidence(req,true)});
 }
