@@ -59,7 +59,7 @@ async function finish(){const p=createLockProofCandidate({...args(),attemptScope
 async function direct(d,change=patch(),pointer={latest_finalized_revision_id:r}){const b=sdk.writeBatch(d);b.update(sdk.doc(d,rp),change);b.update(sdk.doc(d,mp),pointer);return b.commit();}
 
 const target='rev-2',jobPath=mp+'/attendanceRevisions/'+target+'/reopenCopy/current',targetPath=mp+'/attendanceRevisions/'+target,request={meetingId:m,sourceRevisionId:r,targetRevisionId:target,operationId:'reopen-first',confirmed:true},copyReq={meetingId:m,revisionId:target,operationId:'reopen-first'};
-const copier=(u='master',enabled=true)=>createSparkHistoricalCopyCandidate(args(u,db(u),enabled));
+const copier=(u='master',enabled=true)=>createSparkHistoricalCopyCandidate({...args(u,db(u),enabled),attemptTracking:true});
 async function closed(modes=[1,2,3]){
  const f=await seed({modes,n:3,guest:2});await finish();const e=await api().close(req());assert.equal(e.totals.total,5);return f;
 }

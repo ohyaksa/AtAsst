@@ -9,7 +9,7 @@ function steps(v){
  const modes=v.selected_modes,ids=v.roster_ids;
  return [...modes.map(n=>({kind:'aggregate',mode:'mode'+n})),...[2,3].filter(n=>modes.includes(n)).flatMap(n=>ids.map(person=>({kind:'person',mode:'mode'+n,person})))];
 }
-export function createSparkHistoricalCopyCandidate({db,sdk,getUid,sessionValid,enabled=false}={}){
+export function createSparkHistoricalCopyCandidate({db,sdk,getUid,sessionValid,enabled=false,attemptTracking=false}={}){
  const {doc,runTransaction,getDocFromServer,serverTimestamp}=sdk??{};
  const guard=u=>check(enabled===true&&id(u)&&getUid()===u&&sessionValid(u),'REOPEN_NOT_AUTHORIZED');
  const verified=s=>{check(s.metadata?.fromCache===false&&s.metadata.hasPendingWrites===false,'REOPEN_UNVERIFIED_READ');return s.exists()?s.data():null};
@@ -39,7 +39,7 @@ export function createSparkHistoricalCopyCandidate({db,sdk,getUid,sessionValid,e
    check(closed?.revision_id===old&&closed.state==='CLOSED','OFFICIAL_CLOSED_REQUIRED');
    const [as,bs,ps]=await Promise.all([doc(db,'sparkDayManifests',meet.meeting_date),doc(db,'sourceImportBatches',closed.source_sha256),doc(db,...root(m,old),'reviewProof',closed.lock_operation_id)].map(ref=>tx.get(ref)));
    const previousId=meet.latest_attempt_revision_id??old,previousAttempt=previousId===old?null:(await tx.get(doc(db,...root(m,previousId)))).data();
-   const plan=await planSparkHistoricalReopen({meeting:meet,closed,anchor:as.data(),batch:bs.data(),proof:ps.data(),activity:gate,targetRevisionId:r,operationId:op,previousAttempt,confirmed:true});
+   const plan=await planSparkHistoricalReopen({meeting:meet,closed,anchor:as.data(),batch:bs.data(),proof:ps.data(),activity:gate,targetRevisionId:r,operationId:op,previousAttempt,attemptTracking,confirmed:true});
    guard(u);tx.update(x.meeting,plan.meetingPatch);tx.update(x.gate,plan.activityPatch);tx.set(x.target,plan.target);
    tx.set(x.job,{schema:'spark-reopen-copy-v1',operation_id:op,source_revision_id:old,total:steps(plan.target).length,next_index:0,updated_by:u,updated_at:serverTimestamp()});
   });
@@ -87,7 +87,7 @@ export function createSparkHistoricalCopyCandidate({db,sdk,getUid,sessionValid,e
  // Cancel a nonofficial correction without deleting any copied or edited
  // evidence. The next attempt has a new revision ID; never reuse a draft.
  async function abandon({meetingId:m,revisionId:r,operationId:op,abandonId,expectedVersion,reason,confirmed=false}){
-  const u=getUid?.();guard(u);check(confirmed===true&&id(m)&&id(r)&&id(op)&&id(abandonId)&&integer(expectedVersion)&&['USER_CANCELLED','RECOVERY_REQUIRED'].includes(reason),'ABANDON_CONFIRMATION_REQUIRED');
+  const u=getUid?.();guard(u);check(attemptTracking===true&&confirmed===true&&id(m)&&id(r)&&id(op)&&id(abandonId)&&integer(expectedVersion)&&['USER_CANCELLED','RECOVERY_REQUIRED'].includes(reason),'ABANDON_CONFIRMATION_REQUIRED');
   const x=refs(m,r);
   const exact=(v,meet,g,day)=>v?.state==='ABANDONED'&&v.version===expectedVersion+1&&v.reopen_operation_id===op&&v.abandon_operation_id===abandonId&&v.abandoned_by===u&&v.abandon_reason===reason&&meet.active_revision_id===v.source_revision_id&&meet.latest_finalized_revision_id===v.source_revision_id&&meet.latest_attempt_revision_id===r&&meet.pending_revision_id===null&&g.active_meeting_id===null&&g.active_revision_id===null&&day.revision_id===v.source_revision_id;
   const result=await runTransaction(db,async tx=>{
