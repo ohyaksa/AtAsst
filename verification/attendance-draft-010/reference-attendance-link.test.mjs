@@ -9,6 +9,7 @@ import * as sdk from 'firebase/firestore';
 import '../../source-intake-105.js';
 import {attendanceMembershipAuthorityRulesCandidate} from './attendance-membership-authority-rules-candidate.mjs';
 import {createReferenceExcelLab} from '../../server/reference-excel-lab.mjs';
+import {createDirectReferenceReaderCandidate} from '../../atasst-reference-direct-reader-candidate.mjs';
 import {assertCurrentReferenceLinkLab} from '../../server/reference-attendance-link-lab.mjs';
 import {stageAttendanceSourceProjectionLab} from '../../server/attendance-source-projection-lab.mjs';
 import {projectAttendanceSourceCandidate} from '../../attendance-source-projection-candidate.mjs';
@@ -288,4 +289,23 @@ test('direct three-seat permutation is atomic on legacy and projected source, re
   const official=await f.close(s,{token:v.token,confirmed:true});assert.equal(official.totals.total,3);
   for(const m of moves)assert.equal(official.rows.find(x=>x.person_id===m.personId).seat_id,m.toSeat);
  }
+});
+
+test('direct protected monthly and complete reference reads without server endpoint; denies unauthorized, write, corrupt and stale sessions',async()=>{
+ const x=await seed('direct-reference',3),period=x.day.slice(0,7);
+ let same=true;const reader=createDirectReferenceReaderCandidate({db:x.d,sdk,session:()=>({uid:x.uid,same:()=>same}),enabled:true});
+ const before=await x.api.month({token:x.token,period});
+ assert.deepEqual(await reader.month(period),before);
+ await x.update();const after=await x.api.month({token:x.token,period});
+ assert.deepEqual(await reader.month(period),after);assert.notEqual(before.revision,after.revision);
+ const full=await reader.load(),trusted=await x.api.load({token:x.token});
+ assert.deepEqual(full.sourceState,trusted.sourceState);assert.deepEqual(full.talk,trusted.talk);
+ const anon=env.unauthenticatedContext().firestore(),denied=createDirectReferenceReaderCandidate({db:anon,sdk,session:()=>({uid:'fake',same:()=>true}),enabled:true});
+ await assert.rejects(denied.month(period));
+ const headRef=db.doc('excelReferenceLab/current'),head=(await headRef.get()).data(),manifestRef=headRef.collection('manifests').doc(head.manifest),old=(await manifestRef.get()).data();
+ await assertFails(sdk.updateDoc(sdk.doc(x.d,'excelReferenceLab','current'),{sourceRevision:999}));
+ await assertFails(sdk.updateDoc(sdk.doc(x.d,'excelReferenceLab','current','manifests',head.manifest),{body:'{}'}));
+ await manifestRef.update({body:'{}'});try{await assert.rejects(reader.month(period),/OBJECT_HASH/);}finally{await manifestRef.set(old);}
+ same=false;await assert.rejects(reader.load(),/NOT_AUTHORIZED/);
+ assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
 });

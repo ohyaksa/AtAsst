@@ -123,6 +123,15 @@ export function attendanceMembershipAuthorityRulesCandidate(){
  attendance=once(attendance,"provisionBundle(request.resource.data.meeting_date,'meeting') && acquireActivity(m,'rev-1')","(exists(projectedDayPath(request.resource.data.meeting_date)) ? preparedMeeting(request.resource.data.meeting_date,m,request.resource.data) : provisionBundle(request.resource.data.meeting_date,'meeting')) && acquireActivity(m,'rev-1')");
  attendance=once(attendance,"provisionBundle(request.resource.data.approved_manifest_day,'revision')) || startCopyTarget(m,r)","(exists(projectedDayPath(request.resource.data.approved_manifest_day)) ? preparedRevision(request.resource.data.approved_manifest_day,m,r,request.resource.data) : provisionBundle(request.resource.data.approved_manifest_day,'revision'))) || startCopyTarget(m,r)");
  attendance=once(attendance,"allow create: if provisionBundle(date,'day');","allow create: if exists(projectedDayPath(date)) ? preparedDay(date,request.resource.data) : provisionBundle(date,'day');");
+ const directRead=`  // MASTER-only exact reads. Immutable object writes remain trusted-only.
+  match /excelReferenceLab/current {allow get: if master();allow list,create,update,delete: if false;
+   match /{bucket}/{key}{
+    allow get: if master() && sha(key) && bucket in ['manifests','chunks','inventories','originals','sourceSegments','publicTalkTopics','externalSpeakers','publicTalkAssignments','publicTalkHistory'];
+    allow list,create,update,delete: if false;
+   }
+  }
+`;
+ attendance=once(attendance,'  function approvedDay(day){',directRead+'  function approvedDay(day){');
  let member=readFileSync(new URL('./firestore.membership-admin-lab.rules',import.meta.url),'utf8');
  const predicate="a.get('must_change_password', a.role == 'ADMIN') == false && ((a.role != 'ADMIN' && a.get('auth_not_before', null) == null) || (a.auth_not_before is int && a.auth_not_before > 0 && request.auth.token.get('auth_time',0) is int && request.auth.token.get('auth_time',0) > a.auth_not_before))";
  member=once(member,'return safe(a.person_id)','return safe(a.person_id) && '+predicate);
