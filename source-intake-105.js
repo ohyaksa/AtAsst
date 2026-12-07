@@ -12,13 +12,14 @@ const PARTS=Object.freeze([
  {id:"roster",label:"01 회중명단·차량 배정",filename:"01_회중명단_차량배정.xlsx",keys:["people","vehicles"]},
  {id:"program_weekday",label:"02-1 평일 집회 프로 임명표",filename:"02-1_평일_집회_프로_임명표.xlsx",keys:["appointments"]},
  {id:"program_weekend",label:"02-2 주말 집회 프로 임명표",filename:"02-2_주말_집회_프로_임명표.xlsx",keys:["appointments"]},
- {id:"guides",label:"03 안내인 임명표",filename:"03_안내인_임명표.xlsx",keys:["appointments"]},
+ {id:"guides",label:"03-1 안내인 임명표",filename:"03_안내인_임명표.xlsx",keys:["appointments"]},
+ {id:"sound",label:"03-2 확성부 임명표",filename:"03-2_확성부_임명표.xlsx",keys:["appointments"]},
  {id:"other",label:"04 기타 자료",filename:"04_기타_자료.xlsx",keys:["meeting_dates","seats","source_files"]}
 ].map(Object.freeze));
-// Legacy 02 workbooks remain available in the advanced menu, not the five normal scopes.
+// Legacy 02 workbooks remain available in the advanced menu, not the six normal scopes.
 const LEGACY_PROGRAM=Object.freeze({id:"program",label:"기존 통합 프로 임명표",filename:"02_프로_임명표.xlsx",keys:["appointments"]});
 const partSpec=id=>id==="program"?LEGACY_PROGRAM:PARTS.find(p=>p.id===id);
-const dateMergeScope=id=>["program_weekday","program_weekend","guides"].includes(id);
+const dateMergeScope=id=>["program_weekday","program_weekend","guides","sound"].includes(id);
 const LIMIT=262143, SCHEMA="atasst-private-source-v1", numberFields=new Set(["source_row","source_column","source_col","source_col_span"]);
 const req=(v,msg)=>{if(!v)throw Error(msg);};
 const utf=new TextDecoder("utf-8",{fatal:true});
@@ -87,9 +88,11 @@ function canonical(input){
 async function envelope(input){const data=canonical(input),payload_json=JSON.stringify(data),bytes=new TextEncoder().encode(payload_json);req(bytes.length<=LIMIT,"원본 크기 제한 256KiB");const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");const doc={schema:SCHEMA,sha256,payload_json};await root.AtRealSource103.decode(doc);return doc;}
 
 function appointmentClass(x){
- const lines=String(x.assignment_text??"").split(/\r?\n/).filter(v=>v.trim());const matched=lines.filter(v=>root.AtRealSource103.appointmentRole(v));
- req(!matched.length||matched.length===lines.length&&lines.length===1,"안내·프로 복합 임명 셀은 분리 편집 필요");
- if(matched.length)return "guides";
+ const lines=String(x.assignment_text??"").split(/\r?\n/).filter(v=>v.trim());
+ const guides=lines.filter(v=>root.AtRealSource103.appointmentRole(v)),sound=lines.filter(v=>root.AtRealSource103.soundRole(v));
+ req(!(guides.length||sound.length)||lines.length===1,"안내·확성부·프로 복합 임명 셀은 분리 편집 필요");
+ if(guides.length)return "guides";
+ if(sound.length)return "sound";
  const t=String(x.meeting_type??"").trim();
  if(["평일 집회","평일","WEEKDAY","MIDWEEK"].includes(t))return "program_weekday";
  if(["공개 강연","주말 집회","주말","공개 강연 및 파수대 연구","WEEKEND","순회 방문 공개 강연","특별 강연"].includes(t))return "program_weekend";
@@ -97,7 +100,7 @@ function appointmentClass(x){
  // from the day of week. Advanced combined program import/export retains them.
  return "program_unclassified";
 }
-function belongs(x,id){const k=appointmentClass(x);return id==="program"?k!=="guides":k===id;}
+function belongs(x,id){const k=appointmentClass(x);return id==="program"?k!=="guides"&&k!=="sound":k===id;}
 function partData(input,id){
  const part=partSpec(id);req(part,"알 수 없는 파일 종류");
  const out={};if(id==="other")out.source_note=text(input.source_note);
@@ -111,7 +114,7 @@ async function mergePart(base,imported,id){
  const old=partData(base,id),next=JSON.parse(JSON.stringify(base));
  for(const k of p.keys){req(Array.isArray(imported[k]),"필수 시트 누락");req(imported[k].length>=old[k].length,"기존 "+k+" 행 감소 · 삭제는 별도 승인 필요");
   if(k==="appointments"){
-   req(imported[k].every(x=>belongs(x,id)),"평일·주말·안내 임명 파일 종류 오류");let at=0;
+   req(imported[k].every(x=>belongs(x,id)),"평일·주말·안내·확성부 임명 파일 종류 오류");let at=0;
    next[k]=base[k].map(x=>belongs(x,id)?imported[k][at++]:x);next[k].push(...imported[k].slice(at));
   }else next[k]=imported[k];
  }
@@ -129,7 +132,7 @@ async function mergeAppointmentsByDate(base,imported,id,decide=()=>false){
  for(const a of imported.appointments){
   const date=String(a.date),type=String(a.meeting_type),ms=Date.parse(date+"T00:00:00Z");
   req(/^\d{4}-\d{2}-\d{2}$/.test(date)&&Number.isFinite(ms)&&new Date(ms).toISOString().slice(0,10)===date&&type.trim()===type&&type,"집회일 오류");
-  req(belongs(a,id),"평일·주말·안내 임명 파일 종류 오류");
+  req(belongs(a,id),"평일·주말·안내·확성부 임명 파일 종류 오류");
   req(!dates.has(date)||dates.get(date).meeting_type===type,"동일 날짜 집회 종류 불일치: "+date);
   if(!dates.has(date))dates.set(date,{date,meeting_type:type,weekday:weekdays[new Date(ms).getUTCDay()],source_row:a.source_row});
   const k=appointmentKey(a);if(keys.has(k))continue;keys.add(k);
@@ -261,13 +264,13 @@ function create({make,button,authorized,refresh,readState,save,afterSave,restore
  }
  function render(parent,scope="excel"){if(!authorized())return;const scoped=scope!=="excel",target=SPECS.findIndex(x=>x[1]===scope);if(scoped&&target<0)return;if(scoped)tab=target;
  const box=make("section",undefined,"at-import");box.append(make("h3",scoped?"기존 자료 조회·수정":"1. 작업 방법 선택"));
- box.append(msg(scoped?"성원 ID 등 기존 식별자는 변경하지 마세요. 편집한 내용은 저장하기 전까지 서버에 반영되지 않습니다.":"5종 Excel 파일은 현재 서버 자료를 기준으로 각각 백업·편집할 수 있습니다. 선택한 자료만 반영하며 다른 범위는 보존합니다."));
+ box.append(msg(scoped?"성원 ID 등 기존 식별자는 변경하지 마세요. 편집한 내용은 저장하기 전까지 서버에 반영되지 않습니다.":"6종 Excel 파일은 현재 서버 자료를 기준으로 각각 백업·편집할 수 있습니다. 선택한 자료만 반영하며 다른 범위는 보존합니다."));
  const actions=make("div",undefined,"modes");const read=button("기존 자료 조회·수정",()=>loadCurrent(scoped?scope:null));read.disabled=busy;actions.append(read);box.append(actions);
  if(!scoped){
- for(const part of PARTS){const section=make("section",undefined,"at-split-excel");section.dataset.part=part.id;section.append(make("h4",part.label));const backup=button("Excel 백업",()=>backupPart(part.id));backup.disabled=busy;const file=make("input");file.type="file";file.accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";file.disabled=busy;file.setAttribute("aria-label",part.label+" 불러오기");file.onchange=()=>choosePart(file.files?.[0],part.id);section.append(backup,file);box.append(section);}
- const full=make("section",undefined,"at-full-excel");full.append(make("h4","전체 자료 백업·복원 (Excel 원본)"),msg("성원·차량·집회일·프로·안내 임명·좌석·출처 포함. 참석 확정 기록, 인증 계정 및 권한은 별도 보존 대상입니다."));
+ for(const part of PARTS){const section=make("section",undefined,"at-split-excel");section.dataset.part=part.id;section.append(make("h4",part.label));const backup=button("Excel 백업",()=>backupPart(part.id));backup.disabled=busy;const file=make("input");file.type="file";file.accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";file.disabled=busy;file.setAttribute("aria-label",part.label+" 불러오기");file.onchange=()=>choosePart(file.files?.[0],part.id);if(part.id==="sound")section.append(msg("PC · 앰프 · 노트 · 주마이크 · 청중마이크 1 · 청중마이크 2 · 날짜별 추가 및 수정"));section.append(backup,file);box.append(section);}
+ const full=make("section",undefined,"at-full-excel");full.append(make("h4","전체 자료 백업·복원 (Excel 원본)"),msg("성원·차량·집회일·프로·안내·확성부 임명·좌석·출처 포함. 참석 확정 기록, 인증 계정 및 권한은 별도 보존 대상입니다."));
  const allBackup=button("전체자료 백업하기",backupFull);allBackup.disabled=busy;const allRestore=make("input");allRestore.type="file";allRestore.accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";allRestore.disabled=busy;allRestore.setAttribute("aria-label","전체자료 복원하기");allRestore.onchange=()=>choose(allRestore.files?.[0],true);full.append(allBackup,make("label","전체자료 복원하기"),allRestore);box.append(full);
- const advanced=make("details");advanced.append(make("summary","고급 · 최초 전체 자료 등록"));const file=make("input");file.type="file";file.accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";file.disabled=busy;file.setAttribute("aria-label","기존 통합 Excel 호환 불러오기");file.onchange=()=>choose(file.files?.[0]);advanced.append(msg("기존 통합 Excel 파일 호환용 · 일상 작업은 위 5종 사용"),file);
+ const advanced=make("details");advanced.append(make("summary","고급 · 최초 전체 자료 등록"));const file=make("input");file.type="file";file.accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";file.disabled=busy;file.setAttribute("aria-label","기존 통합 Excel 호환 불러오기");file.onchange=()=>choose(file.files?.[0]);advanced.append(msg("기존 통합 Excel 파일 호환용 · 일상 작업은 위 6종 사용"),file);
   const legacyBackup=button("기존 통합 프로 임명표 백업",()=>backupPart("program"));legacyBackup.disabled=busy;
   const legacyFile=make("input");legacyFile.type="file";legacyFile.accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";legacyFile.disabled=busy;legacyFile.setAttribute("aria-label","기존 통합 프로 임명표 불러오기");legacyFile.onchange=()=>choosePart(legacyFile.files?.[0],"program");
   advanced.append(msg("기존 02 통합 프로 파일 및 미분류 특별 모임 호환용"),legacyBackup,legacyFile);const start=button("신규 전체 자료 작성",startNew);start.disabled=busy;advanced.append(msg("기존 서버 자료가 있는 경우 빈 표 작성은 차단됩니다."),start);box.append(advanced);}

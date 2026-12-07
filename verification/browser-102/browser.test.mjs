@@ -65,7 +65,7 @@ try{
    const people=['남자','여자','남자','여자','여자','남자','여자'].map((gender,i)=>({person_id:'p'+i,display_name:['가나다','라마바','사아자차카타','파하가','나다라','마바사','아자차'][i],gender,group_id:i<5?'g1':'g2',group_name:i<5?'G1':'G2'}));
    for(let i=0;i<45;i++)people.push({person_id:'extra'+i,display_name:'테스트'+String(i).padStart(2,'0'),gender:i%2?'여자':'남자',group_id:'g3',group_name:'G3'});
    const seats=[['left',1,1],['left',1,2],['left',2,1],['center',1,1],['right',1,1],['sound',17,1],['mic',19,2],['attendant',21,3],['eldersOther',25,1],['eldersOther',26,2],...Array.from({length:20},(_,i)=>['left',i+3,1])].map(([kind,source_row,source_col],i)=>({seat_id:'s'+i,kind,source_row,source_col,source_col_span:1,label:'S'+i}));
-   const schema='atasst-private-source-v1',payload_json=JSON.stringify({schema,people,seats,vehicles:[{person_id:'p0',plate_last4:'1234',manufacturer:'시험',model:'차량'}],appointments:[{person_id:'p0',date:'2026-12-06',meeting_type:'주말',assignment_text:'시험 임명'},{person_id:'p1',date:'2026-12-06',meeting_type:'주말',assignment_text:'실내안내'},{person_id:'p2',date:'2026-12-06',meeting_type:'주말',assignment_text:'출입안내'}],meeting_dates:[{date:'2026-12-06',meeting_type:'주말'}]});
+   const schema='atasst-private-source-v1',payload_json=JSON.stringify({schema,people,seats,vehicles:[{person_id:'p0',plate_last4:'1234',manufacturer:'시험',model:'차량'}],appointments:[{person_id:'p0',date:'2026-12-06',meeting_type:'주말',assignment_text:'시험 임명'},{person_id:'p1',date:'2026-12-06',meeting_type:'주말',assignment_text:'실내안내'},{person_id:'p2',date:'2026-12-06',meeting_type:'주말',assignment_text:'출입안내'},...['PC','앰프','노트','주마이크','청중마이크 1','청중마이크 2'].map((assignment_text,i)=>({person_id:'p'+i,date:'2026-12-06',meeting_type:'주말',assignment_text}))],meeting_dates:[{date:'2026-12-06',meeting_type:'주말'}]});
    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload_json))),b=>b.toString(16).padStart(2,'0')).join('');
    const ops=AtRealSource103.create({make,button,refresh:()=>{},authorized:()=>true,read:async()=>({schema,payload_json,sha256}),vibrate:step=>navigator.vibrate(step>0?[40]:[40,60,40])});
    await ops.load();globalThis.atTestOps=ops;globalThis.atTestRender=n=>{ops.rememberView();panel.replaceChildren();ops.renderMode(panel,n);};globalThis.atTestRender(2);
@@ -174,6 +174,10 @@ try{
   await page.evaluate(()=>{const panel=document.querySelector('#panel');panel.replaceChildren();atTestOps.renderPage(panel,'appointments');});
   const ap=await page.evaluate(()=>{const {appointmentPlan,monthEnd,appointmentRole}=AtRealSource103;const rows=[['2026-12-05','공개 강연'],['2026-12-06','공개 강연'],['2026-12-10','평일 집회'],['2026-12-13','공개 강연'],['2027-01-06','평일 집회'],['2027-01-07','평일 집회']].map(([date,meeting_type])=>({date,meeting_type}));return {open:appointmentPlan({meeting_dates:rows,appointments:[]},'2026-12-06').filter(x=>x.open).map(x=>x.date),length:appointmentPlan({meeting_dates:rows,appointments:[]},'2026-12-06').length,end:monthEnd('2028-01-31'),role:appointmentRole('출입안내')};});assert.deepEqual(ap,{open:['2026-12-06','2026-12-10'],length:4,end:'2028-02-29',role:'entrance'});pass('appointment rolling month, next weekday/weekend, leap month clamp');
   await page.getByLabel('임명 조회 월').fill('2026-12');await page.getByLabel('임명 검색').fill('시험 임명');assert.equal(await page.getByText('가나다 — 시험 임명',{exact:true}).count(),1);pass('appointment month and assignment search');assert.equal(await page.locator('.real-guide-strip').count(),1);assert.equal(await page.locator('.real-guide-strip .real-guide-cell').count(),2);assert((await page.locator('.real-guide-strip').innerText()).includes('라마바'));assert((await page.locator('.real-guide-strip').innerText()).includes('사아자차카타'));pass('appointment first row highlights both guides while searching program');
+  assert.equal(await page.locator('.real-sound-cell').count(),6);
+  assert.deepEqual(await page.locator('.real-sound-cell strong').allTextContents(),['PC','앰프','노트','주마이크','청중마이크 1','청중마이크 2']);
+  assert.equal(await page.locator('[data-sound-role="PC"] span').innerText(),'가나다');assert.equal(await page.locator('[data-sound-role="청중마이크 2"] span').innerText(),'마바사');
+  await page.getByLabel('임명 검색').fill('앰프');assert.equal(await page.locator('.real-sound-cell').count(),6);pass('six sound slots preserve guide strip and searchable role assignment');
   await page.evaluate(()=>{const panel=document.querySelector('#panel');panel.replaceChildren();atTestOps.renderPage(panel,'vehicles');});
   await page.getByLabel('차량번호 끝 4자리').fill('1234');await page.getByLabel('차량 안내 메시지').fill('시험 안내 문장');assert.equal(await page.getByRole('button',{name:'안내 메시지 복사'}).count(),1);assert.equal(await page.getByLabel('차량 안내 메시지').inputValue(),'시험 안내 문장');pass('vehicle editable guidance copy-only');
   const split=await page.evaluate(async()=>{
@@ -194,7 +198,7 @@ try{
    try{await a.readXlsx(await (await a.exportPart(base,'guides')).arrayBuffer(),'program_weekend');}catch{result.wrongTypeBlocked=true;}
    try{const x={...old,part_sha256:await a.digestPart(changed,'program_weekend'),appointments:[]};await a.mergePart(changed,x,'program_weekend');}catch{result.deleteBlocked=true;}
    return result;
-  });assert.deepEqual(split,{roster:true,program_weekday:true,program_weekend:true,guides:true,other:true,weekdayPreserved:true,specialPreserved:true,legacyCombined:true,legacyRoundtrip:true,crossFileBlocked:true,crossRowBlocked:true,guidePreserved:true,programChanged:true,zero:true,note:true,staleBlocked:true,wrongTypeBlocked:true,deleteBlocked:true});pass('five real XLSX roundtrips, independent scope, stale/wrong file and deletion guards');
+  });assert.deepEqual(split,{roster:true,program_weekday:true,program_weekend:true,guides:true,sound:true,other:true,weekdayPreserved:true,specialPreserved:true,legacyCombined:true,legacyRoundtrip:true,crossFileBlocked:true,crossRowBlocked:true,guidePreserved:true,programChanged:true,zero:true,note:true,staleBlocked:true,wrongTypeBlocked:true,deleteBlocked:true});pass('six real XLSX roundtrips, independent scope, stale/wrong file and deletion guards');
 
   const dateMerge=await page.evaluate(async()=>{
    const a=AtSourceIntake105,raw=atTestOps.draftSource().source;
@@ -217,6 +221,27 @@ try{
    return result;
   });assert.deepEqual(dateMerge,{keep:true,replace:true,guides:true,replay:true,typeBlocked:true,unknownBlocked:true,fullRoundtrip:true});pass('date append/replace/keep, guide isolation, duplicate replay, full source workbook roundtrip');
 
+
+  const soundMerge=await page.evaluate(async()=>{
+   const a=AtSourceIntake105,raw=atTestOps.draftSource().source;
+   const base=a.canonical({...raw,source_note:'sound',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});
+   const roles=AtRealSource103.SOUND_ROLES,rows=a.partData(base,'sound').appointments,blob=await a.exportPart(base,'sound'),parsed=await a.readXlsx(await blob.arrayBuffer(),'sound');
+   const result={scope:rows.length===6&&parsed.appointments.length===6&&a.partData(base,'program_weekend').appointments.length===1&&a.partData(base,'guides').appointments.length===2};
+   const changed=rows.map((x,i)=>i===0?{...x,person_id:'p6'}:x),added=rows.map(x=>({...x,date:'2027-01-03'}));
+   const input={part:'sound',appointments:[...changed,...added]};let prompts=0;
+   const kept=await a.mergeAppointmentsByDate(base,input,'sound',()=>{prompts++;return false});
+   result.keep=prompts===1&&kept.report.kept===1&&kept.report.added===1&&kept.data.appointments.some(x=>x.date===rows[0].date&&x.assignment_text==='PC'&&x.person_id===rows[0].person_id);
+   const next=await a.mergeAppointmentsByDate(base,input,'sound',()=>true);
+   result.replace=next.report.replaced===1&&next.report.added===1&&next.data.appointments.some(x=>x.date===rows[0].date&&x.assignment_text==='PC'&&x.person_id==='p6');
+   result.isolated=['guides','program_weekend','program_weekday'].every(k=>JSON.stringify(a.partData(base,k))===JSON.stringify(a.partData(next.data,k)));
+   const replay=await a.mergeAppointmentsByDate(next.data,input,'sound',()=>{throw Error('duplicate prompt')});result.replay=replay.report.unchanged===2;
+   try{await a.mergeAppointmentsByDate(base,{part:'sound',appointments:[{...rows[0],assignment_text:'실내안내'}]},'sound',()=>true);}catch{result.wrongRole=true;}
+   try{await a.mergeAppointmentsByDate(base,{part:'sound',appointments:[{...rows[0],assignment_text:'PC\n실내안내'}]},'sound',()=>true);}catch{result.mixedBlocked=true;}
+   try{await a.readXlsx(await blob.arrayBuffer(),'guides');}catch{result.wrongFile=true;}
+   result.roleLabels=roles.length===6&&AtRealSource103.soundRole('확성부 PC')==='PC'&&AtRealSource103.soundRole('청중마이크2')==='청중마이크 2'&&AtRealSource103.soundRole('PC 사용법')===null;
+   const full=await a.exportFull(next.data);result.full=JSON.stringify(a.canonical(await a.readXlsx(await full.arrayBuffer())))===JSON.stringify(next.data);
+   return result;
+  });assert.deepEqual(soundMerge,{scope:true,keep:true,replace:true,isolated:true,replay:true,wrongRole:true,mixedBlocked:true,wrongFile:true,roleLabels:true,full:true});pass('sound date merge, role isolation, duplicates, wrong scopes and full backup');
   const fullBackup=await page.evaluate(async()=>{
    const a=AtSourceIntake105,raw=atTestOps.draftSource().source;
    const source=a.canonical({...raw,source_note:'한글 & <보존>',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});
@@ -265,7 +290,7 @@ try{
   });
   assert.equal(await page.locator('[data-settings-section]').count(),9);pass('settings nine section menu including appointments');
   await page.locator('[data-settings-section="people"]').tap();await page.getByText('서버 원본 확인',{exact:false}).first().waitFor();assert.equal(await page.locator('.at-import input[type=file]').count(),0);assert.equal(await page.locator('.at-import-scroll input').first().inputValue(),'p1');pass('settings scoped existing data edit');
-  await page.getByRole('button',{name:'‹ 설정 목록'}).tap();await page.locator('[data-settings-section="excel"]').tap();assert.equal(await page.locator('.at-split-excel').count(),5);pass('five separate Excel backup/import controls');assert.equal(await page.getByRole('button',{name:'전체자료 백업하기',exact:true}).count(),1);assert.equal(await page.getByLabel('전체자료 복원하기',{exact:true}).count(),1);pass('separate full source backup and restore controls');await page.getByText('고급 · 최초 전체 자료 등록',{exact:true}).tap();await page.getByRole('button',{name:'신규 전체 자료 작성'}).tap();await page.getByText('신규 전체 작성은 차단됩니다.',{exact:false}).waitFor();assert.equal(await page.locator('.at-import-scroll input').first().inputValue(),'p1');pass('settings existing source cannot start blank full replacement');
+  await page.getByRole('button',{name:'‹ 설정 목록'}).tap();await page.locator('[data-settings-section="excel"]').tap();assert.equal(await page.locator('.at-split-excel').count(),6);pass('six separate Excel backup/import controls');assert.equal(await page.getByRole('button',{name:'전체자료 백업하기',exact:true}).count(),1);assert.equal(await page.getByLabel('전체자료 복원하기',{exact:true}).count(),1);pass('separate full source backup and restore controls');await page.getByText('고급 · 최초 전체 자료 등록',{exact:true}).tap();await page.getByRole('button',{name:'신규 전체 자료 작성'}).tap();await page.getByText('신규 전체 작성은 차단됩니다.',{exact:false}).waitFor();assert.equal(await page.locator('.at-import-scroll input').first().inputValue(),'p1');pass('settings existing source cannot start blank full replacement');
   await page.getByRole('button',{name:'‹ 설정 목록'}).tap();await page.locator('[data-settings-section="versions"]').tap();await page.getByText('현재 버전: 2',{exact:true}).waitFor();pass('settings current version server read');
   assert(await page.locator('.at-version-restore').evaluate(e=>e.scrollWidth<=e.clientWidth&&e.getBoundingClientRect().right<=innerWidth));
   await page.getByRole('button',{name:'선택한 버전 복원'}).tap();await page.getByText('복원 사유를 입력하세요.').waitFor();
