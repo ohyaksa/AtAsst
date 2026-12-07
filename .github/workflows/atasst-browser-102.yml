@@ -57,3 +57,6 @@ jobs:
       - name: Exercise protected Spark lifecycle in a separate isolated database
         working-directory: verification/attendance-draft-010
         run: node release-lab.mjs --spark-check
+      - name: Verify all seven attendance UI mode combinations
+        working-directory: verification/attendance-draft-010
+        run: node release-lab.mjs --spark-combinations
