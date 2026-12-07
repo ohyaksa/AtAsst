@@ -88,9 +88,9 @@ function sampleRoster(n=6){
 function kstDate(){return new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());}
 
 let historical=null,historyRequest=0;
-let rosterLab=sampleRoster(),rosterNotice="",settingsEpoch=0,settingsCheck=null,sourceRead=null,sourceStateRead=null,sourceSave=null,draftBridge=null,closedStats=null;
+let rosterLab=sampleRoster(),rosterNotice="",settingsEpoch=0,settingsCheck=null,sourceRead=null,sourceStateRead=null,sourceSave=null,draftBridge=null,closedStats=null,publicTalkUI=null;
 const nav=document.getElementById("nav"), panel=document.getElementById("panel"), state=document.getElementById("session");
-function setVerified(value) {historical=null;historyRequest++;if(verified&&!value)counts.fill(0);pendingModes.clear();if(value&&counts.some(Boolean))pendingModes.add(1);viewPositions.clear();renderedKey=null;draftBridge?.clear();closedStats?.clear();ops?.clear();intake?.clear();settingsMenu?.clear();verified=value;mode=value?2:1;selectedModes=[mode];trialOn=false;trial=newTrial();rosterLab=sampleRoster();rosterNotice="";settingsEpoch++;page="attendance";render();}
+function setVerified(value) {historical=null;historyRequest++;if(verified&&!value)counts.fill(0);pendingModes.clear();if(value&&counts.some(Boolean))pendingModes.add(1);viewPositions.clear();renderedKey=null;draftBridge?.clear();closedStats?.clear();publicTalkUI?.clear();ops?.clear();intake?.clear();settingsMenu?.clear();verified=value;mode=value?2:1;selectedModes=[mode];trialOn=false;trial=newTrial();rosterLab=sampleRoster();rosterNotice="";settingsEpoch++;page="attendance";render();}
 function vibrate(step){globalThis.AtHaptic?.play(step>0?"plus":"minus");}
 function warnVibration(){globalThis.AtHaptic?.play("warning");}
 function make(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
@@ -181,7 +181,7 @@ function render(){
 
  if(page!=="attendance"){
   const h=document.createElement("h2");h.textContent=({appointments:"임명관리",vehicles:"차량관리",statistics:"통계",settings:"설정"})[page];panel.append(h);
-  if(page==="settings"&&verified&&settingsMenu){settingsMenu.render(panel);}else if(page==="statistics"&&verified&&closedStats){closedStats.render(panel);}else if(ops)ops.renderPage(panel,page);else panel.append(make("p","실제 자료 연결 모듈을 불러오지 못했습니다.","hint"));if(localRelease&&page==="appointments"&&verified&&releaseMenu)releaseMenu.appointment(panel);return;
+  if(page==="settings"&&verified&&settingsMenu){settingsMenu.render(panel);}else if(page==="statistics"&&verified&&closedStats){closedStats.render(panel);}else if(ops)ops.renderPage(panel,page);else panel.append(make("p","실제 자료 연결 모듈을 불러오지 못했습니다.","hint"));if(localRelease&&page==="appointments"&&verified&&releaseMenu)releaseMenu.appointment(panel);if(verified&&publicTalkUI&&["appointments","statistics"].includes(page))publicTalkUI.render(panel,page);return;
  }
  const selector=make("div",undefined,"modes at-direct-modes");
  for(const n of verified?[1,2,3]:[1]){const b=trialButton(({"1":"1 숫자","2":"2 명단","3":"3 좌석"})[n],()=>{if(!verified&&n!==1||n===mode||!canLeave("attendance",n))return;globalThis.AtHaptic?.play("select");if(!selectedModes.includes(n)){selectedModes=selectedModes.length>1?permittedModes(verified,[...selectedModes,n]):[n];}mode=n;render();});b.setAttribute("aria-pressed",String(mode===n));selector.append(b);}
@@ -338,6 +338,7 @@ try {
  // Hard release gate: production Rules and manifest are not yet verified.
  const DRAFT_CANDIDATE_UI_ENABLED=false;
  const CLOSED_STATS_ENABLED=false; // Only after published Rules and official data mapping verified.
+ const PUBLIC_TALK_UI_ENABLED=false; // separate production authorization, physical DB not finalized
  const OPERATIONAL_ATTENDANCE_ENABLED=false; // Separate approval; do not infer an endpoint.
  const OPERATIONAL_ATTENDANCE_ENDPOINT=null;
  const operationalRelease=!localRelease&&OPERATIONAL_ATTENDANCE_ENABLED===true&&DRAFT_CANDIDATE_UI_ENABLED&&CLOSED_STATS_ENABLED;
@@ -397,6 +398,7 @@ try {
   const again=await checkedServer(stateRef);if(again.exists()!==ptr.exists()||(again.exists()&&(again.data().revision!==revision||again.data().sha256!==sha256)))throw Error("SOURCE_CHANGED");
   await settingsCheck();if(!g.same())throw Error("STALE_SESSION");return {revision,sha256,data,raw};
  };
+ if(PUBLIC_TALK_UI_ENABLED){const {createPublicTalkReaderCandidate,createPublicTalkUICandidate}=await import('./atasst-public-talk-ui-candidate.mjs');const authorized=()=>verified&&auth.currentUser?.uid===approvedUid;const reader=createPublicTalkReaderCandidate({db,sdk:dbSdk,getUid:()=>auth.currentUser?.uid,sessionValid:u=>authorized()&&u===approvedUid,readSource:()=>sourceStateRead(),enabled:true});publicTalkUI=createPublicTalkUICandidate({reader,authorized,make,button:trialButton,today:kstDate});}
  sourceRead=async()=>{if(historical)return historical.raw;const state=await sourceStateRead();if(!state.raw)throw Error("SOURCE_MISSING");return state.raw;};
  sourceSave=async(doc,base)=>{
   if(unsavedInput()||draftBridge?.current().connected){warnVibration();throw Error("ATTENDANCE_INPUT_ACTIVE");}

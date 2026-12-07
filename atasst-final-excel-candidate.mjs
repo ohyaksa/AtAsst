@@ -7,7 +7,8 @@ const validDate=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.is
 const weekend=x=>['주말','주말 집회','공개 강연','공개 강연 및 파수대 연구','WEEKEND','특별 강연','순회 방문 공개 강연'].includes(x);
 const weekday=x=>['평일','평일 집회','WEEKDAY','MIDWEEK'].includes(x);
 const HEADER=['집회일','이름','임명 내용'];
-const TALK=['연설일','회중명','연사 이름','강연 번호','강연 제목'];
+export const TALK_INPUT_COLUMNS=Object.freeze(['연설일','회중명','연사 이름','강연 번호']);
+const TALK_LEGACY=[...TALK_INPUT_COLUMNS,'강연 제목'];
 const clone=x=>JSON.parse(JSON.stringify(x));
 const digest=async x=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(x)))),b=>b.toString(16).padStart(2,'0')).join('');
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -61,7 +62,9 @@ export async function readFinalDesign({meta,partId,sheetNames,table,SPECS}){
  const name=partId==='program_weekday'?'임명표':'주말 프로';expect(partId==='program_weekday'?[name]:[name,'공개 강연']);
  out.program_rows=await objects(name,HEADER,['date','name','assignment_text']);
  if(partId==='program_weekend'){
-  out.public_talk_rows=(await objects('공개 강연',TALK,['date','congregation','speaker_name','topic_number','title'])).map(r=>{check(validDate(r.date)&&/^\d+$/.test(r.topic_number)&&norm(r.speaker_name)&&norm(r.congregation),'INVALID_PUBLIC_TALK_ROW');return {...r,topic_number:Number(r.topic_number)}});
+  const head=(await table('공개 강연')).find(r=>r.n===1)?.values??[],legacy=head[4]==='강연 제목';
+  const cols=legacy?TALK_LEGACY:TALK_INPUT_COLUMNS,keys=['date','congregation','speaker_name','topic_number',...(legacy?['legacy_title']:[])];
+  out.public_talk_rows=(await objects('공개 강연',cols,keys)).map(r=>{check(validDate(r.date)&&/^\d+$/.test(r.topic_number)&&Number.isSafeInteger(Number(r.topic_number))&&norm(r.speaker_name)&&norm(r.congregation),'INVALID_PUBLIC_TALK_ROW');return {...r,topic_number:Number(r.topic_number)}});
   check(new Set(out.public_talk_rows.map(r=>r.date)).size===out.public_talk_rows.length,'DUPLICATE_PUBLIC_TALK_DATE');
  }
  return out;
@@ -103,7 +106,7 @@ export async function planUnifiedWeekend({sourceState,talkState,talkRevision,act
  const program=expandProgramRows(candidate.program_rows,'program_weekend',{people:source.people,meetingDates:source.meeting_dates,resolveName}),talks=candidate.public_talk_rows??[];
  check(program.length+talks.length>0,'EMPTY_WEEKEND_IMPORT');
  const dates=[...new Set([...program.map(x=>x.date),...talks.map(x=>x.date)])].sort();
- const decisions=[],nextSource=clone(source);let nextTalk=clone(talkState);
+ const decisions=[],warnings=[],nextSource=clone(source);let nextTalk=clone(talkState);
  for(const [i,date] of dates.entries()){
   const p=program.filter(x=>x.date===date),talk=talks.find(x=>x.date===date),oldTalk=nextTalk.assignments.find(x=>x.date===date);
   const oldRows=intake.partData(nextSource,'program_weekend').appointments.filter(x=>x.date===date);
@@ -114,7 +117,11 @@ export async function planUnifiedWeekend({sourceState,talkState,talkRevision,act
   const regular=oldRows.filter(r=>!isLegacyPublicTalkAssignment(r.assignment_text));
   const programChanged=p.length>0&&!same(keys(p),keys(regular));
   const topic=talk&&nextTalk.topics.find(t=>t.number===talk.topic_number);
-  if(talk)check(topic?.active&&(!talk.title||titleMatches(talk.title,topic.title)),'INACTIVE_OR_MISMATCHED_TOPIC');
+  if(talk){
+   check(topic?.active,'INACTIVE_OR_UNKNOWN_TOPIC: '+date);
+   const supplied=talk.legacy_title??talk.title;
+   if(supplied&&!titleMatches(supplied,topic.title))warnings.push({date,topic_number:topic.number,code:'LEGACY_TITLE_IGNORED',canonical_title:topic.title});
+  }
   const matching=!!(talk&&oldTalk&&oldTalk.topic_number===talk.topic_number&&norm(oldTalk.speaker_name)===norm(talk.speaker_name)&&norm(oldTalk.congregation)===norm(talk.congregation)&&oldTalk.status!=='CANCELLED');
   // An exact replay preserves HELD status; changed past dates need explicit review.
   const changedTalk=!!talk&&!matching;
@@ -129,16 +136,20 @@ export async function planUnifiedWeekend({sourceState,talkState,talkRevision,act
   if(changedTalk){
    if(!nextSource.meeting_dates.some(d=>d.date===date))nextSource.meeting_dates.push({date,meeting_type:'주말 집회',weekday:['일요일','월요일','화요일','수요일','목요일','금요일','토요일'][new Date(date+'T00:00:00Z').getUTCDay()],source_row:i+2});
    const selection=await selectSpeaker?.({date,row:clone(talk),candidates:speakerCandidates(nextTalk.speakers,{name:talk.speaker_name,congregation:talk.congregation}),people:clone(source.people)});
-   const result=planTalkChange(nextTalk,talk,{meetingDates:nextSource.meeting_dates,people:source.people,expectedRevision:oldTalk?.revision??0,operationId:operationId+'-'+i,confirmed:true,speakerSelection:selection});
+   const result=planTalkChange(nextTalk,{date:talk.date,topic_number:talk.topic_number,speaker_name:talk.speaker_name,congregation:talk.congregation},{meetingDates:nextSource.meeting_dates,people:source.people,expectedRevision:oldTalk?.revision??0,operationId:operationId+'-'+i,confirmed:true,speakerSelection:selection});
    nextTalk=result.state;
   }
   decisions.push({date,result:oldRows.length||oldTalk?'REPLACED':'ADDED'});
  }
  nextSource.meeting_dates.sort((a,b)=>a.date.localeCompare(b.date));const raw=await intake.envelope(nextSource);
- return {schema:'atasst-unified-weekend-plan-v1',operationId,expected:{source_sha256:sourceState.sha256,source_revision:sourceState.revision,talk_revision:talkRevision,talk_sha256:await digest(talkState),activity_version:activity.version},raw,sourceChanged:raw.sha256!==sourceState.sha256,talkState:nextTalk,talkChanged:!same(nextTalk,talkState),decisions,requiresAtomicCommit:true,activationAllowed:false};
+ return {schema:'atasst-unified-weekend-plan-v1',operationId,expected:{source_sha256:sourceState.sha256,source_revision:sourceState.revision,talk_revision:talkRevision,talk_sha256:await digest(talkState),activity_version:activity.version},raw,sourceChanged:raw.sha256!==sourceState.sha256,talkState:nextTalk,talkChanged:!same(nextTalk,talkState),decisions,warnings,requiresAtomicCommit:true,activationAllowed:false};
 }
 // Shared view of the single canonical public talk; legacy source rows retained
 // until reviewed migration. Never manufacture a second stored assignment.
+export function exportWeekendNumberTemplate(workbook=globalThis.AtSourceIntake105?.workbook){
+ check(typeof workbook==='function','WORKBOOK_REQUIRED');
+ return workbook([['안내',[['schema','atasst-excel-design-v2'],['part','program_weekend'],['spec_version','1.0'],['주의','공개 강연 번호만 입력 · 제목은 등록된 목록에서 자동 표시 · 날짜 YYYY-MM-DD · 기존 제목 열 호환 · 통합 저장 승인 전 운영 반영 금지']]],['주말 프로',[HEADER]],['공개 강연',[TALK_INPUT_COLUMNS]]]);
+}
 export function publicTalkViews(source,state){
  validateTalkState(state);
  const rows=state.assignments.filter(x=>x.status!=='CANCELLED').map(clone);

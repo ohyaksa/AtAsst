@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const {chromium}=await import(pathToFileURL(join(process.env.RUNNER_TEMP,'atasst-browser-102/node_modules/playwright/index.mjs')).href);
-const allowed=new Set(['attendance-release-menu.mjs','index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','public-talk-db-candidate.mjs','atasst-final-excel-candidate.mjs','atasst-reference-backup-candidate.mjs','atasst-haptic.js','atasst-settings.js','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-mode-store.mjs','attendance-comparison.mjs','closed-stats-ui.mjs','attendance-spark-statistics-candidate.mjs','server/closed-statistics.mjs','server/canonical-close.mjs','server/mode-summary.mjs']);
+const allowed=new Set(['attendance-release-menu.mjs','index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','public-talk-db-candidate.mjs','atasst-final-excel-candidate.mjs','atasst-reference-backup-candidate.mjs','atasst-spark-weekend-commit-candidate.mjs','atasst-public-talk-ui-candidate.mjs','atasst-haptic.js','atasst-settings.js','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-mode-store.mjs','attendance-comparison.mjs','closed-stats-ui.mjs','attendance-spark-statistics-candidate.mjs','server/closed-statistics.mjs','server/canonical-close.mjs','server/mode-summary.mjs']);
 const server=createServer(async(req,res)=>{const p=new URL(req.url,'http://localhost').pathname.slice(1)||'index.html';if(!allowed.has(p)){res.writeHead(404);res.end();return;}try{const file=await readFile(p);res.writeHead(200,{'Content-Type':p.endsWith('.css')?'text/css':/\.m?js$/.test(p)?'application/javascript':'text/html; charset=utf-8'});res.end(file);}catch{res.writeHead(500);res.end();}});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin='http://127.0.0.1:'+server.address().port;
@@ -311,6 +311,36 @@ try{
    try{await planUnifiedWeekend({...opts,candidate:{...candidate,public_talk_rows:[{date,congregation:'Synthetic congregation',speaker_name:'Synthetic speaker',topic_number:1,title:'Synthetic title'}]}})}catch(e){result.migrationBlocked=String(e.message).includes('LEGACY_PUBLIC_TALK_REVIEW_REQUIRED')}
    return result;
   });assert.deepEqual(realScheduleCompat,{quotes:true,legacy:true,preserved:true,compoundBlocked:true,migrationBlocked:true});pass('real schedule compatibility: title typography and compound legacy talk preservation');
+
+  const numberInput=await page.evaluate(async()=>{
+   const a=AtSourceIntake105,{emptyTalkState}=await import('/public-talk-db-candidate.mjs'),{exportWeekendNumberTemplate,planUnifiedWeekend}=await import('/atasst-final-excel-candidate.mjs'),{renderPublicTalkCandidate,createPublicTalkReaderCandidate}=await import('/atasst-public-talk-ui-candidate.mjs'),{talkBatchCandidate}=await import('/atasst-spark-weekend-commit-candidate.mjs');
+   const raw=atTestOps.draftSource().source,source=a.canonical({...raw,source_note:'number only',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});
+   const topics=Array.from({length:194},(_,i)=>({number:i+1,title:i>=162?'(사용하지 않음)':'Synthetic title '+(i+1),active:i<162})),doc=await a.envelope(source),talkState=emptyTalkState(topics),date='2027-01-10';
+   const parsed=await a.readXlsx(await exportWeekendNumberTemplate(a.workbook).arrayBuffer(),'program_weekend');
+   const workbook=(legacy,number,title)=>a.workbook([['안내',[['schema','atasst-excel-design-v2'],['part','program_weekend'],['spec_version','1.0']]],['주말 프로',[['집회일','이름','임명 내용'],[date,source.people[0].display_name,'사회자']]],['공개 강연',[['연설일','회중명','연사 이름','강연 번호',...(legacy?['강연 제목']:[])],[date,'Synthetic congregation','Synthetic speaker',number,...(legacy?[title]:[])]]]]);
+   const candidate=await a.readXlsx(await workbook(false,'5').arrayBuffer(),'program_weekend'),old=await a.readXlsx(await workbook(true,'5','wrong legacy title').arrayBuffer(),'program_weekend');
+   const opts={sourceState:{data:source,sha256:doc.sha256,revision:1},talkState,talkRevision:0,activity:{schema:'spark-source-activity-v1',version:0,active_meeting_id:null,active_revision_id:null},operationId:'number',decide:()=>true,selectSpeaker:()=>({kind:'NEW',id:'s1',confirmNew:true})};
+   const planned=await planUnifiedWeekend({...opts,candidate}),legacy=await planUnifiedWeekend({...opts,candidate:old}),data=JSON.parse(planned.raw.payload_json);
+   const res={blank:parsed.public_talk_rows.length===0,number:candidate.public_talk_rows[0].topic_number===5&&!('title' in candidate.public_talk_rows[0]),legacy:legacy.talkState.assignments[0].title==='Synthetic title 5'&&legacy.warnings.length===1,canonical:planned.talkState.assignments[0].title==='Synthetic title 5',inactive:false,missing:false};
+   try{await planUnifiedWeekend({...opts,candidate:await a.readXlsx(await workbook(false,'194').arrayBuffer(),'program_weekend')})}catch{res.inactive=true}
+   try{await a.readXlsx(await workbook(false,'').arrayBuffer(),'program_weekend')}catch{res.missing=true}
+   const make=(tag,text,cls)=>{const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(cls)el.className=cls;return el};
+   const parent=make('div');document.body.append(parent);const ap=renderPublicTalkCandidate(parent,{source:data,talk:planned.talkState,month:'2027-01',make});
+   const heading='제5번. Synthetic title 5';
+   res.weekend=ap.textContent.includes(heading)&&ap.textContent.includes('Synthetic speaker')&&ap.textContent.includes('Synthetic congregation');
+   [...ap.querySelectorAll('button')].find(x=>x.textContent==='공개 강연').click();res.talk=ap.textContent.includes(heading)&&ap.querySelectorAll('[data-talk-date]').length===1;
+   const st=renderPublicTalkCandidate(parent,{source:data,talk:planned.talkState,section:'statistics',month:'2027-01',make});
+   res.topics=st.textContent.includes(heading)&&st.textContent.includes('실시 0회 / 예정 1회');
+   [...st.querySelectorAll('button')].find(x=>x.textContent==='외부 연사 통계').click();res.speakers=st.textContent.includes(heading)&&st.textContent.includes('방문 0회 / 예정 1회');
+   parent.remove();
+   const tr=await talkBatchCandidate(planned.talkState),sp={data,raw:planned.raw,sha256:planned.raw.sha256,revision:2},ptr={schema:'atasst-public-talk-pointer-v1',sha256:tr.sha256,revision:1,catalog_sha256:tr.catalog_sha256,source_sha256:sp.sha256,source_revision:2};
+   let drift=false,active=true;const docs={'publicTalkState/current':ptr,['publicTalkVersionBatches/'+tr.sha256]:tr,'publicTalkCatalogAnchor/current':{schema:'atasst-public-talk-catalog-anchor-v1',sha256:tr.catalog_sha256}};
+   const sdk={doc:(_,...path)=>path.join('/'),getDocFromServer:async key=>({metadata:{fromCache:false,hasPendingWrites:false},exists:()=>!!docs[key],data:()=>docs[key]})};
+   const reader=createPublicTalkReaderCandidate({db:{},sdk,getUid:()=> 'master',sessionValid:()=>active,readSource:async()=>drift?{...sp,revision:3}:sp,enabled:true});
+   res.reader=(await reader.load()).talk.assignments[0].title==='Synthetic title 5';
+   drift=true;try{await reader.load()}catch{res.drift=true}drift=false;active=false;try{await reader.load()}catch{res.logout=true}
+   return res;
+  });assert.deepEqual(numberInput,{blank:true,number:true,legacy:true,canonical:true,inactive:true,missing:true,weekend:true,talk:true,topics:true,speakers:true,reader:true,drift:true,logout:true});pass('number-only weekend XLSX, legacy title ignored, canonical title in all four actual DOM views and verified read guard');
   const referenceBackup=await page.evaluate(async()=>{
    const a=AtSourceIntake105,{emptyTalkState,planTalkChange}=await import('/public-talk-db-candidate.mjs'),{createReferenceBackup,planIsolatedReferenceRecovery}=await import('/atasst-reference-backup-candidate.mjs');
    const raw=atTestOps.draftSource().source,source=a.canonical({...raw,source_note:'reference archive',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});
