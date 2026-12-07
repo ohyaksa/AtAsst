@@ -1,6 +1,6 @@
 // Final approved design v2, read-only parser and unified weekend plan.
 // No live writer: a physical transaction must commit both source and talk changes.
-import {DUTIES,validateCatalog,validateTalkState,planTalkChange,talkReports,speakerCandidates} from './public-talk-db-candidate.mjs';
+import {DUTIES,validateCatalog,validateTalkState,planTalkChange,talkReports,speakerCandidates,titleMatches} from './public-talk-db-candidate.mjs';
 const check=(v,c)=>{if(!v)throw Error(c)};
 const norm=x=>String(x??'').normalize('NFC').trim().replace(/\s+/g,' ');
 const validDate=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
@@ -14,6 +14,15 @@ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const opId=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,90}$/.test(x);
 const roles=Object.values(DUTIES).flat();
+// Legacy compound talk/role cells must not be silently discarded when the
+// new workbook replaces same-date program rows. Only known ordinary role
+// labels are exempt; ambiguous labels are retained for explicit migration.
+export function isLegacyPublicTalkAssignment(value){
+ return String(value??'').split(/\r?\n/).some(line=>{
+  const s=norm(line).replace(/\s+/g,'');
+  return s.includes('공개강연')&&!['공개강연사회','공개강연사회자','공개강연기도','공개강연낭독'].includes(s);
+ });
+}
 export async function readFinalDesign({meta,partId,sheetNames,table,SPECS}){
  check(meta.part===partId&&meta.spec_version==='1.0'&&meta.schema==='atasst-excel-design-v2','FINAL_DESIGN_SCOPE_MISMATCH');
  const out={schema:'atasst-private-source-v1',import_schema:meta.schema,part:partId,source_note:'AtAsst 엑셀 입력 후보'};
@@ -65,7 +74,7 @@ export function expandProgramRows(rows,scope,{people,meetingDates,resolveName}){
   const previous=meetingDates.find(x=>x.date===r.date);check(!previous||kind(previous.meeting_type),'MEETING_TYPE_CONFLICT');
   const assignment=String(r.assignment_text).trim();
   check(!assignment.split(/\r?\n/).some(x=>globalThis.AtRealSource103.appointmentRole(x)||globalThis.AtRealSource103.soundRole(x)),'PROGRAM_ROLE_WRONG_SCOPE');
-  check(scope!=='program_weekend'||!/^공개\s*강연(?:\s*(?:연사|제목))?$/.test(assignment),'PUBLIC_TALK_USE_SEPARATE_SHEET');
+  check(scope!=='program_weekend'||!isLegacyPublicTalkAssignment(assignment),'PUBLIC_TALK_USE_SEPARATE_SHEET');
   const parsed=/^(.+) \[([A-Za-z0-9_-]{1,120})\]$/.exec(norm(r.name)),name=parsed?parsed[1]:norm(r.name),matches=people.filter(p=>norm(p.display_name)===name);
   const p=parsed?matches.find(p=>p.person_id===parsed[2]):matches.length===1?matches[0]:matches.find(p=>p.person_id===resolveName?.({date:r.date,name,role:assignment,candidates:clone(matches)}));
   check(p,'UNRESOLVED_MEMBER: '+name);
@@ -101,18 +110,19 @@ export async function planUnifiedWeekend({sourceState,talkState,talkRevision,act
   const type=nextSource.meeting_dates.find(x=>x.date===date)?.meeting_type;
   check(!type||weekend(type),'MEETING_TYPE_CONFLICT');
   const keys=a=>a.map(x=>JSON.stringify([x.date,x.meeting_type,x.person_id,x.assignment_text])).sort();
-  const programChanged=p.length>0&&!same(keys(p),keys(oldRows));
+  const legacy=oldRows.filter(r=>isLegacyPublicTalkAssignment(r.assignment_text));
+  const regular=oldRows.filter(r=>!isLegacyPublicTalkAssignment(r.assignment_text));
+  const programChanged=p.length>0&&!same(keys(p),keys(regular));
   const topic=talk&&nextTalk.topics.find(t=>t.number===talk.topic_number);
-  if(talk)check(topic?.active&&(!talk.title||norm(talk.title)===norm(topic.title)),'INACTIVE_OR_MISMATCHED_TOPIC');
+  if(talk)check(topic?.active&&(!talk.title||titleMatches(talk.title,topic.title)),'INACTIVE_OR_MISMATCHED_TOPIC');
   const matching=!!(talk&&oldTalk&&oldTalk.topic_number===talk.topic_number&&norm(oldTalk.speaker_name)===norm(talk.speaker_name)&&norm(oldTalk.congregation)===norm(talk.congregation)&&oldTalk.status!=='CANCELLED');
   // An exact replay preserves HELD status; changed past dates need explicit review.
   const changedTalk=!!talk&&!matching;
   if(!programChanged&&!changedTalk){decisions.push({date,result:'UNCHANGED'});continue;}
   if((programChanged&&oldRows.length||changedTalk&&oldTalk)&&await decide?.({date,oldRows,program:p,oldTalk:clone(oldTalk??null),talk:clone(talk??null)})!==true){decisions.push({date,result:'KEPT'});continue;}
-  if(changedTalk&&oldRows.some(r=>/^공개\s*강연(?:\s*(?:연사|제목))?$/.test(r.assignment_text)))throw Error('LEGACY_PUBLIC_TALK_REVIEW_REQUIRED');
+  if(changedTalk&&legacy.length)throw Error('LEGACY_PUBLIC_TALK_REVIEW_REQUIRED');
   if(programChanged){
    // Do not silently remove a legacy local public talk when replacing program rows.
-   const legacy=oldRows.filter(r=>/^공개\s*강연(?:\s*(?:연사|제목))?$/.test(r.assignment_text));
    const merged=await intake.mergeAppointmentsByDate(nextSource,{part:'program_weekend',appointments:[...p,...legacy]},'program_weekend',()=>true);
    Object.assign(nextSource,merged.data);
   }

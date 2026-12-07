@@ -295,6 +295,22 @@ try{
    return results;
   });assert.deepEqual(finalDesign,{roster:true,other:true,weekday:true,weekend:true,views:true,history:true,guides:true,sound:true,partialBlocked:true,busyBlocked:true,inactiveBlocked:true,datesBlocked:true});pass('final v2 six workbook scopes, unified weekend plan and single-source public talk views');
 
+
+  const realScheduleCompat=await page.evaluate(async()=>{
+   const a=AtSourceIntake105,{titleMatches,emptyTalkState}=await import('/public-talk-db-candidate.mjs'),{isLegacyPublicTalkAssignment,expandProgramRows,planUnifiedWeekend}=await import('/atasst-final-excel-candidate.mjs');
+   const raw=atTestOps.draftSource().source,source=a.canonical({...raw,source_note:'legacy compatibility',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});
+   const date='2027-01-10',name=source.people[0].display_name,person_id=source.people[0].person_id;
+   const legacy={date,meeting_type:'주말 집회',person_id,assignment_text:'공개 강연 연사(예시 회중) + 공개 강연 기도',source_row:1,source_column:1};
+   source.meeting_dates.push({date,meeting_type:'주말 집회',weekday:'일요일',source_row:1});source.meeting_dates.sort((a,b)=>a.date.localeCompare(b.date));source.appointments.push(legacy);
+   const doc=await a.envelope(source),topics=Array.from({length:194},(_,i)=>({number:i+1,title:i>=162?'(사용하지 않음)':i===0?'“Synthetic title”':'Synthetic '+(i+1),active:i<162}));
+   const opts={sourceState:{data:source,sha256:doc.sha256,revision:1},talkState:emptyTalkState(topics),talkRevision:0,activity:{schema:'spark-source-activity-v1',version:0,active_meeting_id:null,active_revision_id:null},operationId:'legacy',decide:()=>true,selectSpeaker:()=>({kind:'NEW',id:'s1',confirmNew:true})};
+   const candidate={part:'program_weekend',import_schema:'atasst-excel-design-v2',program_rows:[{date,name,assignment_text:'공개 강연 사회자'}],public_talk_rows:[]};
+   const planned=await planUnifiedWeekend({...opts,candidate});
+   const result={quotes:titleMatches('"Synthetic title"','“Synthetic title”')&&titleMatches('Synthetic title','“Synthetic title”')&&!titleMatches('Synthetic altered','“Synthetic title”'),legacy:isLegacyPublicTalkAssignment(legacy.assignment_text)&&!isLegacyPublicTalkAssignment('공개 강연 기도'),preserved:JSON.parse(planned.raw.payload_json).appointments.some(x=>x.assignment_text===legacy.assignment_text&&x.person_id===person_id)};
+   try{expandProgramRows([{date,name,assignment_text:legacy.assignment_text}],'program_weekend',{people:source.people,meetingDates:source.meeting_dates})}catch{result.compoundBlocked=true}
+   try{await planUnifiedWeekend({...opts,candidate:{...candidate,public_talk_rows:[{date,congregation:'Synthetic congregation',speaker_name:'Synthetic speaker',topic_number:1,title:'Synthetic title'}]}})}catch(e){result.migrationBlocked=String(e.message).includes('LEGACY_PUBLIC_TALK_REVIEW_REQUIRED')}
+   return result;
+  });assert.deepEqual(realScheduleCompat,{quotes:true,legacy:true,preserved:true,compoundBlocked:true,migrationBlocked:true});pass('real schedule compatibility: title typography and compound legacy talk preservation');
   const referenceBackup=await page.evaluate(async()=>{
    const a=AtSourceIntake105,{emptyTalkState,planTalkChange}=await import('/public-talk-db-candidate.mjs'),{createReferenceBackup,planIsolatedReferenceRecovery}=await import('/atasst-reference-backup-candidate.mjs');
    const raw=atTestOps.draftSource().source,source=a.canonical({...raw,source_note:'reference archive',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});

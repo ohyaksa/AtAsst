@@ -4,6 +4,7 @@
 // Never enable against a live database.
 import './real-source-103.js';
 import {validateTalkState} from './public-talk-db-candidate.mjs';
+import {isLegacyPublicTalkAssignment} from './atasst-final-excel-candidate.mjs';
 const check=(x,c)=>{if(!x)throw Object.assign(Error(c),{code:c})};
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,90}$/.test(x);
@@ -40,6 +41,7 @@ function preserveSource(old,next){
  check(same(a,b),'UNRELATED_SOURCE_FIELDS_CHANGED');
  check(old.meeting_dates.every(d=>next.meeting_dates.some(n=>same(n,d)))&&next.meeting_dates.every(n=>old.meeting_dates.some(d=>same(d,n))||weekend(n.meeting_type)),'UNRELATED_MEETING_DATE_CHANGED');
  check(same(old.appointments.filter(x=>!legacyScope(x)),next.appointments.filter(x=>!legacyScope(x))),'UNRELATED_APPOINTMENTS_CHANGED');
+ check(same(old.appointments.filter(x=>isLegacyPublicTalkAssignment(x.assignment_text)),next.appointments.filter(x=>isLegacyPublicTalkAssignment(x.assignment_text))),'LEGACY_PUBLIC_TALK_MIGRATION_REQUIRED');
  const dates=new Set(next.meeting_dates.map(x=>x.date));
  check(dates.size===next.meeting_dates.length&&next.appointments.every(x=>next.meeting_dates.some(d=>d.date===x.date&&d.meeting_type===x.meeting_type)),'SOURCE_SCHEDULE_INVALID');
 }
