@@ -1,6 +1,7 @@
 // Fetch-compatible local server entry point. Runtime creation enforces demo-project and loopback Emulator gates.
 import {createReferenceExcelLab} from './reference-excel-lab.mjs';
 import {createCandidateRuntime} from './candidate-runtime.mjs';
+import {createSparkSeatCycleLab} from './spark-seat-cycle-lab.mjs';
 export function createCandidateHandler(config){
  const runtime=createCandidateRuntime(config);
  const routes=new Map([
@@ -14,7 +15,12 @@ export function createCandidateHandler(config){
   ['/source/versions',runtime.sourceManagement?.versions],['/source/restore',runtime.sourceManagement?.restore],
   ['/source/appointment',runtime.sourceManagement?.saveAppointment],['/settings/appointment-permission/inspect',runtime.sourceManagement?.inspectAppointmentPermission],['/settings/appointment-permission',runtime.sourceManagement?.setAppointmentPermission]
  ]);
+ if(config.lifecycleLab===true){
+  // No legacy privileged endpoint is callable in the protected lifecycle lab.
+  routes.clear();routes.set('/spark/seat-cycle',createSparkSeatCycleLab({...config,enabled:true}));
+ }
  if(config.referenceExcelLab===true){
+  if(config.lifecycleLab===true)throw Error('SEPARATE_REFERENCE_LAB');
   for(const [name,action] of Object.entries(createReferenceExcelLab(config)))routes.set('/reference/'+name,action);
  }
  return async request=>{

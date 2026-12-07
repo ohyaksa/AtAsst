@@ -5,7 +5,7 @@ import {Readable} from 'node:stream';
 import {pathToFileURL} from 'node:url';
 import {initializeApp} from 'firebase-admin/app';
 import {getAuth} from 'firebase-admin/auth';
-import {getFirestore} from 'firebase-admin/firestore';
+import {getFirestore,FieldValue} from 'firebase-admin/firestore';
 import {createCandidateHandler} from '../../server/candidate-handler.mjs';
 
 export function serveCandidate(config,port=0){
@@ -44,6 +44,6 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const projectId='demo-atasst-draft-010';
  if(process.env.ATASST_DRAFT_CONFIRM!==projectId||process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099')throw Error('DEMO_EMULATORS_REQUIRED');
  const app=initializeApp({projectId});
- const server=await serveCandidate({db:getFirestore(app),auth:getAuth(app),projectId,expectedProjectId:projectId,mode:'DEMO_ONLY',modeSummaryV2:true,managementCandidate:true,referenceExcelLab:process.env.ATASST_REFERENCE_EXCEL_LAB==='1',lifecycleLab:process.env.ATASST_LIFECYCLE_LAB==='1'},8788);
+ const server=await serveCandidate({db:getFirestore(app),auth:getAuth(app),types:{FieldValue},projectId,expectedProjectId:projectId,mode:'DEMO_ONLY',modeSummaryV2:true,managementCandidate:true,referenceExcelLab:process.env.ATASST_REFERENCE_EXCEL_LAB==='1',lifecycleLab:process.env.ATASST_LIFECYCLE_LAB==='1'},8788);
  console.log('AtAsst demo server on 127.0.0.1:'+server.address().port);
 }
