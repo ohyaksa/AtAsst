@@ -32,7 +32,7 @@ test('complete nested inventory with orphan parent, exact typed data, account me
  assert.equal(body.documents.length,12);assert(body.documents.some(x=>x.path.endsWith('mode3/items/p1')));assert(!body.documents.some(x=>x.path.endsWith('modeObservations/mode3')));
  assert.equal(body.manifest.auth_credentials_included,false);assert.equal(body.manifest.collection_counts.attendanceMeetings,4);
  const recovered=await recoverOperationalArchiveLab(archive,{...options(target,dst),confirmed:true});assert.equal(recovered.documentCount,12);assert.equal(recovered.verified,true);
- const p=(await target.doc('people/p1').get()).data();assert.equal(p.joined.nanoseconds,123456789);assert.deepEqual(p.blob,Buffer.from([0,255,1]));assert.equal(p.location.latitude,37);
+ const p=(await target.doc('people/p1').get()).data(),stored=(await db.doc('people/p1').get()).data();assert.equal(p.joined.seconds,stored.joined.seconds);assert.equal(p.joined.nanoseconds,stored.joined.nanoseconds);assert.equal(stored.joined.nanoseconds,123456000);assert.deepEqual(p.blob,Buffer.from([0,255,1]));assert.equal(p.location.latitude,37);
  const r=(await target.doc('attendanceMeetings/m/attendanceRevisions/rev-1').get()).data();assert.equal(r.state,'CLOSED');assert.equal(r.person_ref.path,'people/p1');assert.equal(r.person_ref.firestore,target);
  assert.equal((await db.doc('attendanceMeetings/m/attendanceRevisions/rev-1').get()).data().state,'CLOSED');
  await assert.rejects(recoverOperationalArchiveLab(archive,{...options(target,dst),confirmed:true}),/TARGET_NOT_EMPTY/);

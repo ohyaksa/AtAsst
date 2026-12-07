@@ -1,5 +1,5 @@
 // Disabled Spark historical copy experiment. Begin and copy only.
-// It cannot activate OPEN, reclose or replace the old official pointer.
+// Activation is isolated; it never replaces the old official pointer.
 import {planSparkHistoricalReopen} from './attendance-spark-reopen-plan-candidate.mjs';
 const check=(v,c)=>{if(!v)throw Object.assign(Error(c),{code:c})};
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
@@ -64,5 +64,24 @@ export function createSparkHistoricalCopyCandidate({db,sdk,getUid,sessionValid,e
   });
   try{const fresh=await inspect({meetingId:m,revisionId:r,operationId:op});check(fresh.nextIndex===result,'REOPEN_COPY_COMMIT_UNKNOWN');return fresh;}catch{throw Error('REOPEN_COPY_COMMIT_UNKNOWN')}
  }
- return Object.freeze({begin,inspect,advance});
+ async function activate({meetingId:m,revisionId:r,operationId:op,activationId,confirmed=false}){
+  const u=getUid?.();guard(u);check(confirmed===true&&id(m)&&id(r)&&id(op)&&id(activationId),'REOPEN_ACTIVATION_CONFIRMATION');
+  const x=refs(m,r);
+  const result=await runTransaction(db,async tx=>{
+   guard(u);const [ms,vs,js,gs]=await Promise.all([x.meeting,x.target,x.job,x.gate].map(ref=>tx.get(ref)));
+   const meet=ms.data(),v=vs.data(),j=js.data(),g=gs.data(),dayRef=doc(db,'attendanceMeetingDays',meet.meeting_date),ds=await tx.get(dayRef),day=ds.data();
+   const exact=v?.state==='OPEN'&&v.version===1&&v.reopen_operation_id===op&&v.activation_operation_id===activationId&&v.activated_by===u&&meet.active_revision_id===r&&meet.pending_revision_id===null&&meet.latest_finalized_revision_id===v.source_revision_id&&day?.revision_id===r&&day.source_sha256===v.source_sha256&&g.active_meeting_id===m&&g.active_revision_id===r;
+   if(exact)return {old:v.source_revision_id,date:meet.meeting_date,replayed:true};
+   validate(m,r,op,meet,v,j,g);check(j.next_index===j.total,'REOPEN_COPY_INCOMPLETE');
+   check(day?.date===meet.meeting_date&&day.meeting_id===m&&day.meeting_type===meet.meeting_type&&day.revision_id===v.source_revision_id&&day.source_sha256===v.source_sha256,'REOPEN_DATE_POINTER_CHANGED');
+   guard(u);tx.update(x.target,{state:'OPEN',version:1,activation_operation_id:activationId,activated_by:u,activated_at:serverTimestamp()});
+   tx.update(x.meeting,{active_revision_id:r,pending_revision_id:null});tx.update(dayRef,{revision_id:r});
+   return {old:v.source_revision_id,date:meet.meeting_date,replayed:false};
+  });
+  try{const [meet,v,j,g,day]=await Promise.all([x.meeting,x.target,x.job,x.gate,doc(db,'attendanceMeetingDays',result.date)].map(ref=>read(u,ref)));
+   check(meet.active_revision_id===r&&meet.pending_revision_id===null&&meet.latest_finalized_revision_id===result.old&&v.state==='OPEN'&&v.version===1&&v.activation_operation_id===activationId&&j.next_index===j.total&&g.active_meeting_id===m&&g.active_revision_id===r&&day.revision_id===r&&day.source_sha256===v.source_sha256,'REOPEN_ACTIVATION_READBACK');
+  }catch{throw Error('REOPEN_ACTIVATION_COMMIT_UNKNOWN')}
+  return {state:'OPEN',version:1,revisionId:r,sourceRevisionId:result.old,replayed:result.replayed,official:false};
+ }
+ return Object.freeze({begin,inspect,advance,activate});
 }
