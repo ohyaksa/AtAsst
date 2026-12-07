@@ -57,41 +57,63 @@ function preserveTalk(old,next,source,op){
  }
  check(next.assignments.every(a=>source.meeting_dates.some(d=>d.date===a.date&&weekend(d.meeting_type))),'TALK_DATE_MISSING');
 }
+// Existing talk history stays pinned. A source-only import cannot delete IDs,
+// remove a linked meeting date or edit ambiguous legacy public-talk records.
+function preserveReferenceSource(old,next){
+ for(const [list,key] of [['people','person_id'],['seats','seat_id']]){
+  const ids=new Set(next[list].map(x=>x[key]));check(old[list].every(x=>ids.has(x[key])),'REFERENCE_IDENTIFIERS_REMOVED');
+ }
+ const legacy=x=>x.appointments.filter(a=>isLegacyPublicTalkAssignment(a.assignment_text));
+ check(same(legacy(old),legacy(next)),'LEGACY_PUBLIC_TALK_MIGRATION_REQUIRED');
+ const known=new Set(['schema','source_note','people','vehicles','meeting_dates','appointments','seats','source_files']);
+ for(const [k,v] of Object.entries(old))if(!known.has(k))check(same(next[k],v),'REFERENCE_UNKNOWN_FIELD_REMOVED');
+}
 export function createSparkWeekendCommitCandidate({db,sdk,getUid,sessionValid,enabled=false}={}){
  const {doc,getDocFromServer,runTransaction,serverTimestamp}=sdk??{};
  const guard=u=>check(enabled===true&&id(u)&&getUid()===u&&sessionValid(u),'WEEKEND_COMMIT_NOT_AUTHORIZED');
  const read=s=>{check(s.metadata?.fromCache===false&&s.metadata.hasPendingWrites===false,'UNVERIFIED_READ');return s.exists()?s.data():null};
  async function commit(plan,{confirmed=false}={}){
-  const uid=getUid?.();guard(uid);const ex=plan?.expected,op=plan?.operationId;
-  check(confirmed===true&&plan?.schema==='atasst-unified-weekend-plan-v1'&&plan.requiresAtomicCommit===true&&id(op)&&sha(ex?.source_sha256)&&sha(ex?.talk_sha256)&&rev(ex.source_revision)&&ex.source_revision>0&&rev(ex.talk_revision)&&rev(ex.activity_version),'INVALID_WEEKEND_PLAN');
+  const uid=getUid?.();guard(uid);const ex=plan?.expected,op=plan?.operationId,reference=plan?.schema==='atasst-reference-rebind-plan-v1',restore=reference&&plan.restore===true;
+  check(confirmed===true&&(plan?.schema==='atasst-unified-weekend-plan-v1'||reference)&&plan.requiresAtomicCommit===true&&id(op)&&sha(ex?.source_sha256)&&sha(ex?.talk_sha256)&&rev(ex.source_revision)&&ex.source_revision>0&&rev(ex.talk_revision)&&rev(ex.activity_version),'INVALID_WEEKEND_PLAN');
   const nextSource=await globalThis.AtRealSource103.decode(plan.raw),nextTalk=plan.talkState,talkRaw=await talkBatchCandidate(nextTalk);guard(uid);
   const sourceChanged=plan.raw.sha256!==ex.source_sha256,talkChanged=talkRaw.sha256!==ex.talk_sha256;
+  check(!reference||!talkChanged,'REFERENCE_TALK_MUTATION_FORBIDDEN');
+  check(!restore||typeof plan.reason==='string'&&plan.reason.trim()===plan.reason&&plan.reason.length>0&&plan.reason.length<=300,'RESTORE_REASON_REQUIRED');
   const sr=ex.source_revision+(sourceChanged?1:0),tr=ex.talk_revision+1;
   const p=doc(db,'sourceImportState','current'),t=doc(db,'publicTalkState','current'),g=doc(db,'sparkSourceActivity','current'),c=doc(db,'publicTalkCatalogAnchor','current'),e=doc(db,'publicTalkCommitEvents',String(tr));
   const os=doc(db,'sourceImportBatches',ex.source_sha256),ns=doc(db,'sourceImportBatches',plan.raw.sha256),ot=doc(db,'publicTalkVersionBatches',ex.talk_sha256),nt=doc(db,'publicTalkVersionBatches',talkRaw.sha256);
-  const audit={schema:'atasst-weekend-commit-v1',previous_source_sha256:ex.source_sha256,previous_source_revision:ex.source_revision,source_sha256:plan.raw.sha256,source_revision:sr,previous_talk_sha256:ex.talk_sha256,previous_talk_revision:ex.talk_revision,talk_sha256:talkRaw.sha256,talk_revision:tr,activity_version:ex.activity_version,operation_id:op,actor:uid};
+  const restoreEvent=doc(db,'sourceRestoreEvents',String(sr));
+  const restoreAudit={schema:'spark-source-restore-v1',previous_sha256:ex.source_sha256,sha256:plan.raw.sha256,revision:sr,actor:uid,operation_id:op,reason:plan.reason};
+  const exactRestore=x=>x&&Object.entries(restoreAudit).every(([k,v])=>x[k]===v);
+  const audit={schema:reference?'atasst-reference-rebind-v1':'atasst-weekend-commit-v1',previous_source_sha256:ex.source_sha256,previous_source_revision:ex.source_revision,source_sha256:plan.raw.sha256,source_revision:sr,previous_talk_sha256:ex.talk_sha256,previous_talk_revision:ex.talk_revision,talk_sha256:talkRaw.sha256,talk_revision:tr,activity_version:ex.activity_version,operation_id:op,actor:uid};
   const matchesAudit=x=>x&&Object.entries(audit).every(([k,v])=>x[k]===v);
   const matchPointers=(a,b)=>a?.sha256===plan.raw.sha256&&a.revision===sr&&b?.sha256===talkRaw.sha256&&b.revision===tr;
   const res=await runTransaction(db,async tx=>{
    guard(uid);const [ps,ts,gs,cs,es,oss,ots,...others]=await Promise.all([p,t,g,c,e,os,ot,...(sourceChanged?[ns]:[]),...(talkChanged?[nt]:[])].map(x=>tx.get(x)));
    const a=ps.data(),b=ts.data(),gate=gs.data(),anchor=cs.data();
-   if(es.exists()){check(matchesAudit(es.data())&&matchPointers(a,b),'WEEKEND_REPLAY_CONFLICT');return {sourceRevision:sr,talkRevision:tr,replayed:true};}
-   check(a?.sha256===ex.source_sha256&&a.revision===ex.source_revision&&b?.schema==='atasst-public-talk-pointer-v1'&&b.sha256===ex.talk_sha256&&b.revision===ex.talk_revision,'STALE_WEEKEND_BASE');
+   const restored=restore&&sourceChanged?await tx.get(restoreEvent):null;
+   if(es.exists()){check(matchesAudit(es.data())&&matchPointers(a,b)&&(!restored||exactRestore(restored.data())),'WEEKEND_REPLAY_CONFLICT');return {sourceRevision:sr,talkRevision:tr,replayed:true};}
+   check(a?.sha256===ex.source_sha256&&a.revision===ex.source_revision&&b?.schema==='atasst-public-talk-pointer-v1'&&b.sha256===ex.talk_sha256&&b.revision===ex.talk_revision&&b.source_sha256===ex.source_sha256&&b.source_revision===ex.source_revision,'STALE_WEEKEND_BASE');
    check(gate?.schema==='spark-source-activity-v1'&&gate.version===ex.activity_version&&gate.active_meeting_id===null&&gate.active_revision_id===null,'SOURCE_ACTIVITY_BUSY');
    check(anchor?.schema==='atasst-public-talk-catalog-anchor-v1'&&anchor.sha256===talkRaw.catalog_sha256&&b.catalog_sha256===anchor.sha256,'CATALOG_ANCHOR_REQUIRED');
    const oldSource=await globalThis.AtRealSource103.decode(oss.data()),oldTalk=await decodeTalk(ots.data());
    check(oss.data().sha256===ex.source_sha256&&ots.data().sha256===ex.talk_sha256&&ots.data().catalog_sha256===anchor.sha256,'BASE_DIGEST_MISMATCH');
-   preserveSource(oldSource,nextSource);preserveTalk(oldTalk,nextTalk,nextSource,op);guard(uid);
+   if(reference){preserveReferenceSource(oldSource,nextSource);check(same(oldTalk,nextTalk),'REFERENCE_TALK_MUTATION_FORBIDDEN');}else preserveSource(oldSource,nextSource);
+   preserveTalk(oldTalk,nextTalk,nextSource,op);guard(uid);
    if(!sourceChanged&&!talkChanged)return {sourceRevision:ex.source_revision,talkRevision:ex.talk_revision,unchanged:true};
-   check(others.every(s=>!s.exists()),'HISTORICAL_DIGEST_REQUIRES_SEPARATE_RESTORE');
-   if(sourceChanged){tx.set(ns,{schema:plan.raw.schema,sha256:plan.raw.sha256,payload_json:plan.raw.payload_json,created_by:uid,created_at:serverTimestamp()});tx.update(p,{sha256:plan.raw.sha256,revision:sr,updated_by:uid,updated_at:serverTimestamp()});}
+   if(restore&&sourceChanged){
+    const historical=others[0];check(historical?.exists()&&historical.data().sha256===plan.raw.sha256&&historical.data().payload_json===plan.raw.payload_json&&historical.data().schema===plan.raw.schema&&!restored.exists(),'HISTORICAL_BACKUP_NOT_FOUND');
+    tx.set(restoreEvent,{...restoreAudit,at:serverTimestamp()});
+   }else check(others.every(s=>!s.exists()),'HISTORICAL_DIGEST_REQUIRES_SEPARATE_RESTORE');
+   if(sourceChanged){if(!restore)tx.set(ns,{schema:plan.raw.schema,sha256:plan.raw.sha256,payload_json:plan.raw.payload_json,created_by:uid,created_at:serverTimestamp()});tx.update(p,{sha256:plan.raw.sha256,revision:sr,updated_by:uid,updated_at:serverTimestamp()});}
    if(talkChanged)tx.set(nt,{...talkRaw,created_by:uid,created_at:serverTimestamp()});
    tx.update(t,{schema:'atasst-public-talk-pointer-v1',sha256:talkRaw.sha256,revision:tr,catalog_sha256:talkRaw.catalog_sha256,source_sha256:plan.raw.sha256,source_revision:sr,updated_by:uid,updated_at:serverTimestamp()});
    tx.set(e,{...audit,at:serverTimestamp()});return {sourceRevision:sr,talkRevision:tr,replayed:false};
   });
   try{
    const [a,b,event,sraw,traw]=await Promise.all([p,t,e,ns,nt].map(async x=>read(await getDocFromServer(x))));guard(uid);
-   check(a?.sha256===plan.raw.sha256&&a.revision===res.sourceRevision&&b?.sha256===talkRaw.sha256&&b.revision===res.talkRevision&&(res.unchanged||matchesAudit(event))&&sraw?.payload_json===plan.raw.payload_json&&traw?.payload_json===talkRaw.payload_json,'WEEKEND_COMMIT_UNKNOWN');
+   check(a?.sha256===plan.raw.sha256&&a.revision===res.sourceRevision&&b?.sha256===talkRaw.sha256&&b.revision===res.talkRevision&&b.source_sha256===a.sha256&&b.source_revision===a.revision&&(res.unchanged||matchesAudit(event))&&sraw?.payload_json===plan.raw.payload_json&&traw?.payload_json===talkRaw.payload_json,'WEEKEND_COMMIT_UNKNOWN');
+   if(restore&&sourceChanged){const receipt=read(await getDocFromServer(restoreEvent));guard(uid);check(exactRestore(receipt),'RESTORE_RECEIPT_UNKNOWN');}
   }catch{throw Object.assign(Error('WEEKEND_COMMIT_UNKNOWN'),{code:'WEEKEND_COMMIT_UNKNOWN'});}
   return {...res,sourceSha:plan.raw.sha256,talkSha:talkRaw.sha256};
  }
