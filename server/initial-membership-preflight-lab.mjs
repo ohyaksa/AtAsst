@@ -7,6 +7,11 @@ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
+const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
+export function initialMembershipBaselineDigest(people,accounts){
+ const rows=m=>[...m].sort(([a],[b])=>a.localeCompare(b)).map(([id,data])=>({id,data:stable(data)}));
+ return hash({people:rows(people),accounts:rows(accounts)});
+}
 const unique=(rows,key,code)=>{check(Array.isArray(rows),code);const m=new Map();for(const x of rows){check(id(x?.[key])&&!m.has(x[key]),code);m.set(x[key],x);}return m;};
 export async function prepareInitialMembershipLab({db,projectId,actorUid,expectedSourceSha,expectedSourceRevision,referenceDay,meetingType,evidence,confirmedInventory=false}){
  check(db?.projectId===project&&projectId===project&&process.env.ATASST_DRAFT_CONFIRM===project&&process.env.FIRESTORE_EMULATOR_HOST==='127.0.0.1:8080','BOOTSTRAP_LAB_ONLY');
@@ -47,6 +52,6 @@ export async function prepareInitialMembershipLab({db,projectId,actorUid,expecte
   const count={existingPeople:people.size,newPeople:personEvidence.size-people.size,accounts:accounts.size,groups:groups.size,memberships:history.size,participantParents:personEvidence.size,controls:personEvidence.size,projectionRows:history.size,initialControls:2};
   const plannedCreates=count.newPeople+count.groups+count.memberships+count.participantParents+count.controls+count.projectionRows+count.initialControls;
   // No rows, names, ids, account aliases, or membership dates in the public result.
-  return {schema:'atasst-initial-membership-preflight-lab-v1',sourceSha:raw.sha256,sourceRevision:pointer.revision,evidenceDigest:evidence.digest,manifestSha:manifest.manifestSha,counts:count,plannedCreates,requiresStagedApply:plannedCreates>450,actualWrites:0,authorityVerified:false,activationAllowed:false};
+  return {schema:'atasst-initial-membership-preflight-lab-v1',sourceSha:raw.sha256,sourceRevision:pointer.revision,evidenceDigest:evidence.digest,manifestSha:manifest.manifestSha,baselineDigest:initialMembershipBaselineDigest(people,accounts),counts:count,plannedCreates,requiresStagedApply:plannedCreates>450,actualWrites:0,authorityVerified:false,activationAllowed:false};
  },{readOnly:true});
 }
