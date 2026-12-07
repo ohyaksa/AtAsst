@@ -27,7 +27,7 @@ export function createPublicTalkReaderCandidate({db,sdk,getUid,sessionValid,read
   check(same(source.data,data),'PUBLIC_TALK_SOURCE_VIEW_INVALID');
   const again=await read(u,'publicTalkState','current'),sourceAgain=await readSource();guard(u);
   check(same(fields(ptr),fields(again))&&sourceAgain.sha256===source.sha256&&sourceAgain.revision===source.revision,'PUBLIC_TALK_SNAPSHOT_CHANGED');
-  return {source:data,talk,sourceRevision:source.revision,talkRevision:ptr.revision};
+  return {source:data,talk,sourceRevision:source.revision,talkRevision:ptr.revision,sourceState:{data,raw:source.raw,sha256:source.sha256,revision:source.revision},talkSha:ptr.sha256};
  }
  return Object.freeze({load});
 }
