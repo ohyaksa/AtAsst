@@ -1,0 +1,69 @@
+// Seven exact UI combinations, using a fresh synthetic attendance fixture per case.
+import {spawn,spawnSync} from 'node:child_process';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {readFile} from 'node:fs/promises';
+import assert from 'node:assert/strict';
+if(process.env.ATASST_LIFECYCLE_LAB!=='1'||process.env.ATASST_COMBINATION_FIXTURE!=='1'||process.env.ATASST_DRAFT_CONFIRM!=='demo-atasst-draft-010'||process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099')throw Error('DEMO_ONLY');
+const {chromium}=await import(pathToFileURL(join(process.env.RUNNER_TEMP,'atasst-browser-102/node_modules/playwright/index.mjs')).href);
+const server=spawn(process.execPath,['local-server.mjs'],{stdio:['ignore','pipe','inherit']});
+const combos=[[1],[2],[3],[1,2],[1,3],[2,3],[1,2,3]],names={1:'1 숫자',2:'2 명단',3:'3 좌석'};
+let browser;
+try{
+ await new Promise((ok,fail)=>{server.stdout.once('data',ok);server.once('exit',code=>fail(Error('server exit '+code)));});
+ browser=await chromium.launch();
+ for(const [i,modes] of combos.entries()){
+  const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  const page=await ctx.newPage();page.setDefaultTimeout(20000);
+  await page.route('**/*',async route=>{const u=new URL(route.request().url());
+   if(u.hostname==='127.0.0.1'&&['8788','8080','9099'].includes(u.port))return route.continue();
+   const sdk=u.href.match(/^https:\/\/www\.gstatic\.com\/firebasejs\/11\.10\.0\/(firebase-(?:app|auth|firestore)\.js)$/);
+   if(sdk)return route.fulfill({contentType:'application/javascript',headers:{'access-control-allow-origin':'*'},body:await readFile(join(process.env.RUNNER_TEMP,sdk[1]))});
+   return route.abort();
+  });
+  page.on('dialog',d=>d.accept());page.on('pageerror',e=>console.error(e.message));
+  const b=name=>page.getByRole('button',{name,exact:true}),status=page.locator('[data-lifecycle-status]'),sync=page.locator('#at-draft-sync-status');
+  const click=async(name,match)=>{await b(name).click();await status.filter({hasText:match}).waitFor();};
+  try{
+   await page.goto('http://127.0.0.1:8788/');await page.locator('#login').click();
+   await page.locator('.at-today').filter({hasText:'WEEKEND'}).waitFor();
+   if(modes[0]!==2)await b(names[modes[0]]).click();
+   if(modes.length>1){
+    await page.locator('.at-mode-options summary').click();
+    for(const n of modes.slice(1))await page.locator('.at-mode-options input').nth(n-1).check();
+   }
+   assert.equal(await page.locator('.at-mode-options summary').textContent(),'동시 사용 설정 · '+modes.join('+'));
+   await click('집회 상태 조회','미생성');await click('신규 집회 생성','신규 집회 생성 완료');await click('집회 입력 원본 연결','원본 연결 완료');
+   for(const n of modes){
+    if(await b(names[n]).getAttribute('aria-pressed')!=='true')await b(names[n]).click();
+    await b('선택 집회 기록 연결').click();await sync.filter({hasText:'서버 임시 기록 연결 · 모드 '+n}).waitFor();
+    if(n===1)await b('왼쪽 청중석 증가').click();
+    if(n===2)await b('시험 성원 대면').click();
+    if(n===3){
+     await page.locator('[data-seat-id="s0"]').click();
+     await page.locator('#real-picker [data-person-id="lab"]').click();
+     await page.locator('#real-picker').getByRole('button',{name:'완료',exact:true}).click();
+    }
+    if(n!==1){
+     await page.locator('[data-guest-mode="'+n+'"] summary').click();
+     await b('6종 입력 적용').click();
+    }
+    await b('모드 '+n+' 임시 저장').click();
+    await sync.filter({hasText:'서버 임시 저장 확인'}).waitFor();
+   }
+   await click('검증 잠금','검증 잠금 완료');await click('잠긴 참석 검증 조회','상호 검증 확인');
+   await page.getByText('미완료 0건 · 불일치 0건 · 공식 확정 아님',{exact:true}).waitFor();
+   assert.equal(await b('공식 참석 확정').isDisabled(),true);
+   for(let j=0;j<30&&await b('공식 참석 확정').isDisabled();j++)await click('검증 증빙 진행','검증 증빙');
+   await click('공식 참석 확정','공식 확정 완료');
+   await page.getByText('공식 기록: 버전 rev-1 · 총 1명',{exact:true}).waitFor();
+   console.log('SPARK COMBINATION '+modes.join('+')+' PASS');
+  }catch(e){console.error('COMBINATION '+modes.join('+'),(await page.locator('body').innerText()).slice(-4000));throw e;}
+  finally{await ctx.close();}
+  if(i<combos.length-1){
+   const res=spawnSync(process.execPath,['reset-lifecycle-combination-fixture.mjs'],{stdio:'inherit',env:process.env});
+   if(res.status!==0)throw Error('FIXTURE_RESET_FAILED');
+  }
+ }
+ console.log('SPARK COMBINATIONS 7/7 PASS');
+}finally{await browser?.close();server.kill();}
