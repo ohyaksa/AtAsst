@@ -13,6 +13,8 @@ import {assertCurrentReferenceLinkLab} from '../../server/reference-attendance-l
 import {stageAttendanceSourceProjectionLab} from '../../server/attendance-source-projection-lab.mjs';
 import {projectAttendanceSourceCandidate} from '../../attendance-source-projection-candidate.mjs';
 import {provisionProjectedMeetingLab} from '../../server/projected-meeting-provision-lab.mjs';
+import {createSparkSeatCycleLab} from '../../server/spark-seat-cycle-lab.mjs';
+import {createCandidateHandler} from '../../server/candidate-handler.mjs';
 import {publishManifestLab} from '../../server/manifest-publisher-lab.mjs';
 import {createAttendanceLifecycleWorkflow} from '../../attendance-lifecycle-workflow-candidate.mjs';
 import {createObservationStore,bindingFromSource} from '../../attendance-mode-store.mjs';
@@ -24,12 +26,13 @@ before(async()=>{
  env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:attendanceMembershipAuthorityRulesCandidate()}});
 });
 after(async()=>{await env?.cleanup();await db?.terminate();if(app)await deleteApp(app);});
-async function seed(label){
+async function seed(label,multiple=false){
  await env.clearFirestore();
  const email='link-'+label+'@example.invalid',res=await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=demo-only',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestUri:'http://localhost',postBody:new URLSearchParams({providerId:'google.com',id_token:JSON.stringify({sub:email,email,email_verified:true})}).toString(),returnSecureToken:true})});
  assert(res.ok);const {localId:uid,idToken:token}=await res.json();
  const day=new Date(Date.now()+9*3600000).toISOString().slice(0,10),period=day.slice(0,7),type='WEEKEND',p='p1',g='g1';
  const source={schema:'atasst-private-source-v1',people:[{person_id:p,display_name:'Synthetic member',gender:'남자',group_id:g,group_name:'Synthetic group'}],vehicles:[],meeting_dates:[{date:day,meeting_type:type}],appointments:[{date:day,meeting_type:type,person_id:p,assignment_text:'사회',source_row:1,source_column:1}],seats:['left','center','right'].map((kind,i)=>({seat_id:'s'+i,kind,label:'S'+i,source_row:1,source_col:i+1,source_col_span:1})),source_files:[]};
+ if(multiple)source.people.push({person_id:'p2',display_name:'Synthetic second',gender:'여자',group_id:g,group_name:'Synthetic group'});
  const payload_json=JSON.stringify(source),sha256=createHash('sha256').update(payload_json).digest('hex'),raw={schema:source.schema,sha256,payload_json};
  const pointer={sha256,revision:1},t=types.Timestamp.fromMillis(Date.parse('2020-01-01T00:00:00+09:00')),membership={person_id:p,group_id:g,valid_from:t,valid_to:null};
  const b=db.batch(),put=(path,data)=>b.create(db.doc(path),data);
@@ -39,7 +42,9 @@ async function seed(label){
  put('people/'+p,{person_id:p,display_name:source.people[0].display_name,is_active:true,user_account_uid:uid});
  put('groups/'+g,{group_id:g});put('personMembershipControls/'+p,{person_id:p,membership_revision:0});
  put('personGroupMemberships/h1',{...membership,membership_id:'h1',revision:1});
- put('attendanceParticipants/'+p,{display_name:source.people[0].display_name,is_active:true});put('attendanceParticipants/'+p+'/groupMemberships/h1',membership);await b.commit();
+ put('attendanceParticipants/'+p,{display_name:source.people[0].display_name,is_active:true});put('attendanceParticipants/'+p+'/groupMemberships/h1',membership);
+ if(multiple){const row={...membership,person_id:'p2'};put('people/p2',{person_id:'p2',display_name:'Synthetic second',is_active:true});put('personMembershipControls/p2',{person_id:'p2',membership_revision:0});put('personGroupMemberships/h2',{...row,membership_id:'h2',revision:1});put('attendanceParticipants/p2',{display_name:'Synthetic second',is_active:true});put('attendanceParticipants/p2/groupMemberships/h2',row);}
+ await b.commit();
  const api=createReferenceExcelLab({db,auth:getAuth(app)});
  const topics=Array.from({length:194},(_,i)=>({number:i+1,title:i<162?'Synthetic title '+i:'사용하지 않음',active:i<162}));
  await api.initialize({token,confirmed:true,candidate:{part:'other',public_talk_topics:topics,derived_talk_dates:topics.map(t=>({number:t.number,dates:[]}))}});
@@ -147,4 +152,33 @@ test('trusted projected-day provisioning, protected mode observations, closure a
  assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
  assert.deepEqual((await db.doc('sourceImportBatches/'+x.raw.sha256).get()).data(),x.raw);
  assert.equal((await x.api.load({token:x.token})).sourceState.sha256,latest.sha256);
+});
+
+test('trusted Spark seat cycle is atomic, checks stale CAS, rejects legacy endpoints, and reopens with preserved locks',async()=>{
+ const x=await seed('seat-cycle',true),auth=getAuth(app),api=createSparkSeatCycleLab({db,types,auth,projectId:project,enabled:true});
+ const handler=createCandidateHandler({db,types,auth,projectId:project,expectedProjectId:project,mode:'DEMO_ONLY',modeSummaryV2:true,managementCandidate:true,lifecycleLab:true});
+ const call=(path,body,token=x.token)=>handler(new Request('http://127.0.0.1'+path,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify(body)}));
+ assert.equal((await call('/attendance/rotate',{})).status,404);assert.equal((await call('/source/restore',{})).status,404);
+ let s=await x.flow.provision({meetingDate:x.day,meetingType:'WEEKEND',selectedModes:[3],expectedSourceSha:x.raw.sha256,expectedSourceRevision:1},{confirmed:true});
+ const pinned=await x.flow.pinnedInput(s),binding=bindingFromSource(pinned.source,pinned.sourceSha,s.selectedModes);
+ const store=createObservationStore({db:x.d,sdk,getUid:()=>x.uid,sessionValid:u=>u===x.uid,rotateSeats:async req=>{const res=await call('/spark/seat-cycle',req);const out=await res.json();if(!res.ok)throw Error(out.error);return out;}});
+ let c=await store.connect(s.meetingId,s.revisionId,binding);
+ await store.save(c,3,{counts:[0,0],guestCounts:Array(12).fill(0),expectedRevision:0,operationId:'guest-zero'});
+ await store.save(c,3,{personId:'p1',value:'s0',expectedRevision:0,operationId:'person-one'});
+ await store.save(c,3,{personId:'p2',value:'s1',expectedRevision:0,operationId:'person-two'});
+ const moves=[{personId:'p1',fromSeat:'s0',toSeat:'s1',revision:1},{personId:'p2',fromSeat:'s1',toSeat:'s0',revision:1}],req={token:x.token,meetingId:s.meetingId,revisionId:s.revisionId,expectedVersion:s.version,operationId:'cycle-one',moves};
+ await assert.rejects(api({...req,moves:[moves[0],{...moves[1],revision:99}]}),/STALE_SEAT_MOVE/);
+ await assert.rejects(api({...req,moves:[moves[0],{...moves[1],toSeat:'s2'}]}),/CLOSED_PERMUTATION_REQUIRED/);
+ assert.equal((await store.load(c,3)).values.get('p1'),'s0');
+ assert.equal(await store.saveSeatCycle(c,moves,req.operationId),2);
+ assert.deepEqual(await api(req),{saved:2,replayed:true});
+ const swapped=await store.load(c,3);assert.equal(swapped.values.get('p1'),'s1');assert.equal(swapped.values.get('p2'),'s0');
+ await assert.rejects(api({...req,operationId:'cycle-stale'}),/STALE_SEAT_MOVE/);
+ s=await x.flow.lock(s,{confirmed:true});await assert.rejects(api(req),/REVISION_NOT_OPEN/);
+ const v=await x.flow.review(s);let proof;do{proof=await x.flow.advanceProof(s,{steps:4});}while(!proof.observationProofComplete);
+ const closed=await x.flow.close(s,{token:v.token,confirmed:true});assert.equal(closed.totals.total,2);assert.equal(closed.rows.find(p=>p.person_id==='p1').seat_id,'s1');
+ s=await x.flow.inspect(x.day);s=await x.flow.beginReopen(s,{confirmed:true});let copy;do{copy=await x.flow.advanceCopy(s,{steps:4});}while(!copy.copyComplete);
+ s=await x.flow.activateCopy(s,{confirmed:true});const p2=await x.flow.pinnedInput(s);c=await store.connect(s.meetingId,s.revisionId,bindingFromSource(p2.source,p2.sourceSha,s.selectedModes));
+ assert.equal((await store.load(c,3)).values.get('p1'),'s1');assert.equal(await store.saveSeatCycle(c,moves.map(z=>({...z,fromSeat:z.toSeat,toSeat:z.fromSeat,revision:2})),'cycle-second'),2);
+ assert.equal((await store.load(c,3)).values.get('p1'),'s0');assert.equal((await x.flow.readOfficial(x.day)).rows.find(p=>p.person_id==='p1').seat_id,'s1');
 });
