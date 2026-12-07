@@ -165,6 +165,22 @@ export function attendanceMembershipAuthorityRulesCandidate(){
      (n in ['mode2','mode3'] && c.size()==2 && guestShape(x,n)));
   }`;
  attendance=once(attendance,countsOld,countsNew);
+ const requests=`  // Append-only edit request, never an authoritative reference write.
+  function validEditRequest(op,x){
+   let h=get(stagedReferencePath()).data;let g=get(activityPath()).data;
+   return master() && safeId(op) && op.size()<=90 &&
+    x.keys().hasAll(['schema','operationId','actor','period','index','sourceSha','sourceRevision','beforeDigest','personId','assignment','reason','activityVersion','createdAt']) &&
+    x.keys().hasOnly(['schema','operationId','actor','period','index','sourceSha','sourceRevision','beforeDigest','personId','assignment','reason','activityVersion','createdAt']) &&
+    x.schema=='atasst-appointment-edit-request-v1' && x.operationId==op && x.actor==request.auth.uid &&
+    x.period is string && x.period.matches('^[0-9]{4}-(0[1-9]|1[0-2])$') && x.index is int && x.index>=0 && x.index<=100000 &&
+    sha(x.sourceSha) && x.sourceSha==h.sourceSha && x.sourceRevision is int && x.sourceRevision==h.sourceRevision && sha(x.beforeDigest) &&
+    safeId(x.personId) && x.personId.size()<=90 && x.assignment is string && x.assignment.size()>0 && x.assignment.size()<=2000 &&
+    x.reason is string && x.reason.size()>0 && x.reason.size()<=300 && x.createdAt==request.time &&
+    idle(g) && x.activityVersion==g.version && getAfter(activityPath()).data==g && getAfter(stagedReferencePath()).data==h;
+  }
+  match /appointmentEditRequestsLab/{op}{allow get: if master();allow create: if validEditRequest(op,request.resource.data);allow list,update,delete: if false;}
+`;
+ attendance=once(attendance,'  function approvedDay(day){',requests+'  function approvedDay(day){');
  let member=readFileSync(new URL('./firestore.membership-admin-lab.rules',import.meta.url),'utf8');
  const predicate="a.get('must_change_password', a.role == 'ADMIN') == false && ((a.role != 'ADMIN' && a.get('auth_not_before', null) == null) || (a.auth_not_before is int && a.auth_not_before > 0 && request.auth.token.get('auth_time',0) is int && request.auth.token.get('auth_time',0) > a.auth_not_before))";
  member=once(member,'return safe(a.person_id)','return safe(a.person_id) && '+predicate);

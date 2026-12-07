@@ -4,6 +4,7 @@ import '../source-intake-105.js';
 import {isDeepStrictEqual} from 'node:util';
 import {createHash} from 'node:crypto';
 import {requireCurrentSession} from './account-session.mjs';
+import {appointmentRowDigest} from '../atasst-appointment-edit-request-candidate.mjs';
 import {layoutSourcePartition,reconstructSourcePartition} from '../source-partition-candidate.mjs';
 import {layoutTalkState,reconstructTalkState} from '../public-talk-physical-migration-candidate.mjs';
 import {planIsolatedReferenceRecovery} from '../atasst-reference-backup-candidate.mjs';
@@ -121,16 +122,24 @@ export function createReferenceExcelLab({db,auth}){
  }
  return {
   commit,
-  updateAppointment:({token,period,index,revision,personId,assignment,operationId,confirmed})=>{
+  updateAppointment:({token,period,index,revision,personId,assignment,operationId,requestId=null,confirmed})=>{
    check(confirmed===true&&id(operationId)&&id(personId)&&typeof assignment==='string'&&assignment.trim()&&assignment.length<=2000&&Number.isSafeInteger(index)&&index>=0&&/^\d{4}-(0[1-9]|1[0-2])$/.test(period),'INVALID_MONTH_SAVE');
    return transact(token,async(tx,h,uid)=>{
     const receipt=obj('receipts',operationId),prior=(await tx.get(receipt)).data();
-    const fingerprint=hash(json(['appointment',period,index,revision,personId,assignment]));
+    let staged=null;
+    if(requestId!==null){
+     check(id(requestId)&&requestId===operationId,'EDIT_REQUEST_ID');
+     staged=(await tx.get(db.doc('appointmentEditRequestsLab/'+requestId))).data();
+     check(staged?.schema==='atasst-appointment-edit-request-v1'&&staged.operationId===requestId&&staged.actor===uid&&staged.period===period&&staged.index===index&&staged.sourceRevision===revision&&staged.personId===personId&&staged.assignment===assignment&&typeof staged.reason==='string'&&staged.reason.trim()&&staged.reason.length<=300&&/^[a-f0-9]{64}$/.test(staged.beforeDigest),'EDIT_REQUEST_MISMATCH');
+    }
+    const fingerprint=hash(json(['appointment',period,index,revision,personId,assignment,...(staged?[staged.sourceSha,staged.beforeDigest,staged.reason,staged.activityVersion]:[])]));
     if(prior){check(prior.uid===uid&&prior.fingerprint===fingerprint,'REFERENCE_REPLAY_CONFLICT');return prior.result}
     check(h&&h.sourceRevision===revision,'STALE_REFERENCE_BASE');
+    if(staged){const gate=(await tx.get(db.doc('sparkSourceActivity/current'))).data();check(h.sourceSha===staged.sourceSha&&gate?.schema==='spark-source-activity-v1'&&gate.version===staged.activityVersion&&gate.active_meeting_id===null&&gate.active_revision_id===null,'EDIT_REQUEST_FENCE_CHANGED');}
     const {source,talk}=await decode(tx,h);
     const row=source.appointments.filter(x=>x.date.startsWith(period+'-'))[index];
     check(row&&source.people.some(p=>p.person_id===personId),'REFERENCE_LINK_INVALID');
+    if(staged)check(await appointmentRowDigest(row)===staged.beforeDigest,'EDIT_REQUEST_ROW_CHANGED');
     check(!isLegacyPublicTalkAssignment(row.assignment_text)&&!isLegacyPublicTalkAssignment(assignment),'LEGACY_PUBLIC_TALK_MIGRATION_REQUIRED');
     check(!source.appointments.some(x=>x!==row&&x.date===row.date&&x.meeting_type===row.meeting_type&&x.person_id===personId&&x.assignment_text===assignment.trim()),'DUPLICATE_APPOINTMENT');
     if(row.person_id===personId&&row.assignment_text===assignment.trim()){
