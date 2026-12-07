@@ -100,11 +100,13 @@ export function expandDutyRows(rows,scope,{people,meetingDates,resolveName}={}){
   const meeting_type=existing?.meeting_type??(weekday(type)?'평일 집회':'주말 집회');
   check(roles.some(role=>norm(r[role])),'EMPTY_DUTY_DATE_REVIEW_REQUIRED');
   for(const [j,role] of roles.entries()){
-   const name=norm(r[role]);if(!name)continue;
+   for(const value of String(r[role]??'').split(/\r?\n/).map(norm).filter(Boolean)){
+   const annotated=/^(.+) \[([A-Za-z0-9_-]{1,120})\]$/.exec(value),name=annotated?annotated[1]:value;
    const matches=people.filter(p=>norm(p.display_name)===name);
-   const selected=matches.length===1?matches[0]:matches.find(p=>p.person_id===resolveName?.({date:r.date,role,name,candidates:matches.map(clone)}));
+   const selected=annotated?matches.find(p=>p.person_id===annotated[2]):matches.length===1?matches[0]:matches.find(p=>p.person_id===resolveName?.({date:r.date,role,name,candidates:matches.map(clone)}));
    check(selected&&id(selected.person_id),'UNRESOLVED_MEMBER: '+name);
    result.push({date:r.date,meeting_type,person_id:selected.person_id,assignment_text:role,source_row:i+2,source_column:j+3});
+   }
   }
  }
  return result;

@@ -55,6 +55,13 @@ async function readXlsx(buf,partId=null){
  }
  const data={schema:SCHEMA,source_note:"AtAsst 엑셀 입력 후보"};
  const guide=await table("안내");const meta=Object.fromEntries(guide.map(r=>r.values.slice(0,2)));const part=partSpec(partId);
+ if(meta.schema==="atasst-horizontal-duty-v1"){
+  req(["guides","sound"].includes(partId)&&meta.part===partId&&sheets.size===2&&sheets.has("임명표"),"가로형 임명표 종류 불일치");
+  const {DUTIES}=await import("./public-talk-db-candidate.mjs"),cols=["집회일","집회 종류",...DUTIES[partId]],rows=await table("임명표"),head=rows.find(r=>r.n===1)?.values??[];
+  req(cols.every((c,i)=>head[i]===c)&&head.slice(cols.length).every(v=>!v),"가로형 임명표 열 이름 오류");
+  const horizontal_rows=[];for(const {n,values} of rows.filter(r=>r.n>1)){if(!values.some(v=>v!==""&&v!==undefined))continue;req(values.slice(cols.length).every(v=>!v),"추가 열: "+n);horizontal_rows.push(Object.fromEntries(["date","meeting_type",...DUTIES[partId]].map((c,i)=>[c,values[i]??""])));}
+  return {...data,part:partId,import_schema:meta.schema,horizontal_rows};
+ }
  if(partId){const delta=dateMergeScope(partId)&&meta.schema==="atasst-appointment-import-v1";req(part&&meta.part===part.id&&(delta||meta.schema==="atasst-split-xlsx-v1"&&/^[a-f0-9]{64}$/.test(meta.part_sha256||"")),"파일 종류 또는 백업 기준 불일치");req(sheets.size===part.keys.length+1&&[...sheets.keys()].every(n=>n==="안내"||SPECS.some(([name,key])=>name===n&&part.keys.includes(key))),"다른 종류의 시트 포함 금지");data.part=part.id;data.part_sha256=meta.part_sha256;data.import_schema=meta.schema;}
  else req(!meta.part,"분리 파일은 지정된 메뉴에서 불러오세요");
  const verifiedBackup=!partId&&meta.schema==="atasst-full-source-backup-v1";
@@ -85,6 +92,13 @@ function canonical(input){
  const groups=new Map();for(const p of out.people){req(!groups.has(p.group_id)||groups.get(p.group_id)===p.group_name,"집단 ID와 명칭 불일치");groups.set(p.group_id,p.group_name);}
  return out;
 }
+function checkEditableSource(input){
+ if(!input)return;
+ const known=new Set(["schema","source_note",...SPECS.map(x=>x[1])]);
+ req(Object.keys(input).every(k=>known.has(k)),"추가 DB 필드 보존 필요 · 현재 편집 경로 잠금");
+ req(text(input.source_note).length<=8000,"원본 설명 보존 필요");
+ for(const [name,key,cols] of SPECS)if(Array.isArray(input[key]))for(const row of input[key])req(Object.keys(row).every(k=>cols.includes(k)),"추가 필드 보존 필요: "+name);
+}
 async function envelope(input){const data=canonical(input),payload_json=JSON.stringify(data),bytes=new TextEncoder().encode(payload_json);req(bytes.length<=LIMIT,"원본 크기 제한 256KiB");const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");const doc={schema:SCHEMA,sha256,payload_json};await root.AtRealSource103.decode(doc);return doc;}
 
 function appointmentClass(x){
@@ -109,6 +123,7 @@ function partData(input,id){
 }
 async function digestPart(input,id){const data=partData(input,id),bytes=new TextEncoder().encode(JSON.stringify(data));return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");}
 async function mergePart(base,imported,id){
+ checkEditableSource(base);
  const p=partSpec(id);req(p&&imported.part===id,"파일 종류 불일치");
  req(await digestPart(base,id)===imported.part_sha256,"해당 자료가 백업 이후 변경됨 · 최신 파일에서 다시 편집하세요");
  const old=partData(base,id),next=JSON.parse(JSON.stringify(base));
@@ -123,9 +138,15 @@ async function mergePart(base,imported,id){
 }
 
 const weekdays=["일요일","월요일","화요일","수요일","목요일","금요일","토요일"];
-const appointmentKey=x=>JSON.stringify([x.date,x.meeting_type,x.person_id,x.assignment_text]);
+const appointmentKey=x=>JSON.stringify([x.date,x.meeting_type,x.person_id,root.AtRealSource103.appointmentRole(x.assignment_text)||root.AtRealSource103.soundRole(x.assignment_text)||x.assignment_text]);
 const sameRows=(a,b)=>JSON.stringify(a.map(appointmentKey).sort())===JSON.stringify(b.map(appointmentKey).sort());
-async function mergeAppointmentsByDate(base,imported,id,decide=()=>false){
+async function mergeAppointmentsByDate(base,imported,id,decide=()=>false,resolveName){
+ if(imported?.import_schema==="atasst-horizontal-duty-v1"){
+  req(imported.part===id&&["guides","sound"].includes(id),"가로형 임명표 종류 오류");
+  const {expandDutyRows}=await import("./public-talk-db-candidate.mjs");
+  imported={...imported,appointments:expandDutyRows(imported.horizontal_rows,id,{people:base.people,meetingDates:base.meeting_dates,resolveName})};
+ }
+ checkEditableSource(base);
  req(dateMergeScope(id)&&imported.part===id&&Array.isArray(imported.appointments),"임명표 파일 종류 오류");
  req(imported.appointments.length>0,"불러올 임명 없음");
  const raw=canonical({...base,appointments:[]}),dates=new Map(raw.meeting_dates.map(x=>[x.date,x])),incoming=new Map(),keys=new Set();
@@ -185,6 +206,25 @@ function exportAppointmentImport(id,rows=[]){
  const cols=SPECS.find(x=>x[1]==="appointments")[2];
  return workbook([["안내",[["schema","atasst-appointment-import-v1"],["part",id],["주의","날짜는 YYYY-MM-DD · 성원 ID 사용 · 임명별 원본 행/열 양의 정수 · 동일 날짜는 확인 후 해당 종류만 수정"]]],["임명표",[cols,...rows.map(x=>cols.map(k=>text(x[k])))]]]);
 }
+async function exportHorizontalDuty(input,id){
+ req(["guides","sound"].includes(id),"가로형 임명표 종류 오류");
+ const {DUTIES}=await import("./public-talk-db-candidate.mjs"),roles=DUTIES[id],rows=[];
+ if(input){
+  const people=new Map(input.people.map(p=>[p.person_id,p])),groups=new Map();
+  for(const a of partData(input,id).appointments){
+   const role=id==="sound"?root.AtRealSource103.soundRole(a.assignment_text):root.AtRealSource103.appointmentRole(a.assignment_text)==="inside"?"실내 안내":"출입 안내";
+   req(roles.includes(role)&&people.has(a.person_id),"기존 임명 역할/성원 불명");
+   const p=people.get(a.person_id),name=p.display_name,duplicates=input.people.filter(q=>q.display_name.normalize("NFC").trim().replace(/\s+/g," ")===name.normalize("NFC").trim().replace(/\s+/g," ")).length;
+   const label=duplicates>1?name+" ["+p.person_id+"]":name;
+   if(!groups.has(a.date))groups.set(a.date,{type:a.meeting_type,byRole:new Map()});
+   const group=groups.get(a.date);req(group.type===a.meeting_type,"집회 종류 충돌");
+   if(!group.byRole.has(role))group.byRole.set(role,[]);
+   const list=group.byRole.get(role);if(!list.includes(label))list.push(label);
+  }
+  for(const [date,g] of [...groups].sort(([a],[b])=>a.localeCompare(b)))rows.push([date,g.type,...roles.map(r=>(g.byRole.get(r)??[]).join("\n"))]);
+ }
+ return workbook([["안내",[["schema","atasst-horizontal-duty-v1"],["part",id],["주의","날짜 YYYY-MM-DD · 성원 이름 · 동일 담당 여러 명은 줄바꿈 · 동명은 이름 [성원 ID] · 빈 날짜 삭제 금지"]]],["임명표",[["집회일","집회 종류",...roles],...rows]]]);
+}
 async function exportFull(input){
  const data=canonical(input);await envelope(data);
  const sheets=[["안내",[["schema",SCHEMA],["source_note",data.source_note],["주의","전체 Excel 원본 자료 · 비공개 보관 · 참석 확정 기록 및 인증 계정은 포함하지 않음"]]]];
@@ -225,18 +265,18 @@ function create({make,button,authorized,refresh,readState,save,afterSave,restore
  function clear(){epoch++;draft=null;base=null;notice="";busy=false;tab=0;fileName="";validation="대기";serverStatus="서버 확인 대기";knownBase=null;origin="";approvedPayload=null;}
  const msg=s=>make("p",s,"hint");const active=e=>authorized()&&epoch===e;
  async function readBase(recheck=false){const e=epoch;try{const r=await readState();if(!active(e))return;if(recheck&&knownBase&&(knownBase.revision!==r.revision||knownBase.sha256!==r.sha256)){base=null;serverStatus="서버 자료가 변경됨 · 현재 DB 불러오기 후 다시 편집하세요.";return;}base=r;knownBase={revision:r.revision,sha256:r.sha256};serverStatus=r.data?"서버 연결 완료 · 현재 버전 "+r.revision:"서버 연결 완료 · 최초 등록 가능";}catch(err){if(!active(e))return;base=null;serverStatus=err?.code==="permission-denied"?"Firebase 등록/조회 권한 미적용 · 저장 잠금":"서버 기준 조회 실패 · 저장 잠금";}}
- async function backupPart(id){if(!authorized()||busy)return;const e=epoch;busy=true;refresh();try{const server=await readState();if(!active(e))return;req(server?.data,"현재 서버 자료 없음");const blob=await exportPart(server.data,id);if(!active(e))return;const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=partSpec(id).filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);notice="현재 서버 버전 "+server.revision+" 백업 요청 완료 · 기기 다운로드 확인";}catch(err){if(active(e))notice="백업 실패: "+String(err.message).slice(0,150);}finally{if(active(e)){busy=false;refresh();}}}
+ async function backupPart(id){if(!authorized()||busy)return;const e=epoch;busy=true;refresh();try{const server=await readState();if(!active(e))return;req(server?.data,"현재 서버 자료 없음");const blob=["guides","sound"].includes(id)?await exportHorizontalDuty(server.data,id):await exportPart(server.data,id);if(!active(e))return;const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=partSpec(id).filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);notice="현재 서버 버전 "+server.revision+" 백업 요청 완료 · 기기 다운로드 확인";}catch(err){if(active(e))notice="백업 실패: "+String(err.message).slice(0,150);}finally{if(active(e)){busy=false;refresh();}}}
  async function choosePart(file,id){if(!authorized()||busy||!file)return;if(draft&&!confirm("현재 편집표를 서버 자료와 선택한 파일로 교체할까요? 미저장 변경은 사라집니다."))return;const e=epoch;busy=true;notice="분리 Excel 검증 중";refresh();try{req(/\.xlsx$/i.test(file.name)&&file.size<=8*1024*1024,".xlsx 파일만 허용");const server=await readState();if(!active(e))return;req(server?.data,"현재 서버 자료 필요 · 최초 등록은 고급 메뉴 이용");const candidate=await readXlsx(await file.arrayBuffer(),id);let next,summary="";
  if(dateMergeScope(id)){
-  const result=await mergeAppointmentsByDate(server.data,candidate,id,({date,meeting_type,old,incoming})=>active(e)&&confirm(date+" · "+meeting_type+"\n기존 "+old.length+"건: "+old.map(x=>x.person_id+" "+x.assignment_text).join(" / ")+"\n신규 "+incoming.length+"건: "+incoming.map(x=>x.person_id+" "+x.assignment_text).join(" / ")+"\n해당 날짜의 이 종류 임명표만 수정하시겠습니까?"));
+  const result=await mergeAppointmentsByDate(server.data,candidate,id,({date,meeting_type,old,incoming})=>active(e)&&confirm(date+" · "+meeting_type+"\n기존 "+old.length+"건: "+old.map(x=>x.person_id+" "+x.assignment_text).join(" / ")+"\n신규 "+incoming.length+"건: "+incoming.map(x=>x.person_id+" "+x.assignment_text).join(" / ")+"\n해당 날짜의 이 종류 임명표만 수정하시겠습니까?"),({date,role,name,candidates})=>active(e)&&candidates.length?prompt(date+" "+role+" · "+name+"\n"+candidates.map(p=>p.person_id+" · "+p.group_name).join("\n")+"\n성원 ID를 정확히 입력하세요."):null);
   next=result.data;summary=" · 추가 "+result.report.added+"일 · 수정 "+result.report.replaced+"일 · 동일 "+result.report.unchanged+"일 · 유지 "+result.report.kept+"일";
   approvedPayload=JSON.stringify(next);
  }else{next=await mergePart(server.data,candidate,id);approvedPayload=null;}
  if(!active(e))return;base=server;knownBase={revision:server.revision,sha256:server.sha256};draft=next;origin="excel";tab=SPECS.findIndex(x=>x[1]===partSpec(id).keys[0]);fileName=file.name;validation="PASS";serverStatus="서버 연결 완료 · 현재 버전 "+server.revision;notice="선택한 범위만 반영한 편집표 · 다른 자료 유지 · 저장 전 확인"+summary;}catch(err){if(active(e))notice="분리 파일 검증 실패: "+String(err.message).slice(0,150);}finally{if(active(e)){busy=false;refresh();}}}
 
- function downloadAppointmentTemplate(id){
+ async function downloadAppointmentTemplate(id){
   if(!authorized()||busy||!dateMergeScope(id))return;
-  try{const blob=exportAppointmentImport(id),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=partSpec(id).filename.replace(/\.xlsx$/,"_신규입력양식.xlsx");document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);notice="신규 임명표 입력 양식 다운로드 요청 완료";refresh();}catch(err){notice="양식 생성 실패: "+String(err.message).slice(0,150);refresh();}
+  try{const blob=["guides","sound"].includes(id)?await exportHorizontalDuty(null,id):exportAppointmentImport(id);if(!authorized())return;const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=partSpec(id).filename.replace(/\.xlsx$/,"_신규입력양식.xlsx");document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);notice="신규 임명표 입력 양식 다운로드 요청 완료";refresh();}catch(err){notice="양식 생성 실패: "+String(err.message).slice(0,150);refresh();}
  }
  async function backupFull(){
   if(!authorized()||busy)return;const e=epoch;busy=true;refresh();
@@ -299,7 +339,7 @@ function create({make,button,authorized,refresh,readState,save,afterSave,restore
   const res=await restoreSource(plan);if(!active(e))return;const actual=await readState();if(!active(e))return;
   req(actual.sha256===plan.raw.sha256&&actual.revision===res.revision,"복원 서버 재조회 불일치");draft=canonical(actual.data);origin="current";approvedPayload=null;base=actual;knownBase={revision:actual.revision,sha256:actual.sha256};serverStatus="복원 완료 · 서버 버전 "+actual.revision;notice="전체 원본 복원 및 서버 재조회 PASS";validation="PASS";afterSave();return;
  }
- const doc=await envelope(draft);if(!active(e))return;const next=JSON.parse(doc.payload_json);if(origin==="new")req(!base.data,"기존 자료 존재 · 신규 전체 작성 저장 차단");if(base.data){const old=base.data;const missing=old.people.filter(p=>!next.people.some(q=>q.person_id===p.person_id)).length+old.seats.filter(p=>!next.seats.some(q=>q.seat_id===p.seat_id)).length;req(!missing,"기존 성원/좌석 ID 누락 · 삭제는 별도 승인 필요");for(const k of ["vehicles","meeting_dates","appointments","source_files"]){
+ const doc=await envelope(draft);if(!active(e))return;const next=JSON.parse(doc.payload_json);if(origin==="new")req(!base.data,"기존 자료 존재 · 신규 전체 작성 저장 차단");if(base.data){const old=base.data;checkEditableSource(old);const missing=old.people.filter(p=>!next.people.some(q=>q.person_id===p.person_id)).length+old.seats.filter(p=>!next.seats.some(q=>q.seat_id===p.seat_id)).length;req(!missing,"기존 성원/좌석 ID 누락 · 삭제는 별도 승인 필요");for(const k of ["vehicles","meeting_dates","appointments","source_files"]){
  const approvedAppointmentReduction=k==="appointments"&&approvedPayload!==null&&approvedPayload===JSON.stringify(next);
  req(next[k].length>=old[k].length||approvedAppointmentReduction,"기존 "+k+" 행 수 감소 · 삭제는 별도 승인 필요");
  }}if(!confirm((origin==="restore"?"전체 Excel 원본 복원 · ":"")+"실제 자료를 Firebase의 새 비공개 버전으로 등록합니다. 성원 "+next.people.length+"명, 차량 "+next.vehicles.length+"건, 임명 "+next.appointments.length+"건. 기존 버전은 보존됩니다. 저장 후 현재 미저장 참석 화면 입력은 초기화됩니다. 계속할까요?"))return;const res=await save(doc,base);if(!active(e))return;notice="서버 등록 및 재조회 PASS · 버전 "+res.revision;origin="current";approvedPayload=null;base={revision:res.revision,sha256:doc.sha256,data:next};knownBase={revision:res.revision,sha256:doc.sha256};serverStatus="저장 완료 · 서버 버전 "+res.revision;validation="PASS";afterSave();}catch(err){if(active(e))notice=err?.code==="permission-denied"?"등록 권한 미적용 · 기존 자료 변경 없음":"등록 미확정: "+String(err.message).slice(0,150)+" · 현재 DB를 다시 확인하세요.";base=null;serverStatus="저장 결과 재확인 필요";}finally{if(active(e)){busy=false;refresh();}}});commit.disabled=busy||!base;box.append(commit,msg("파일 선택·검증만으로는 저장되지 않습니다. 저장 버튼을 눌러 서버 버전 확인이 완료되어야 합니다."));
@@ -307,5 +347,5 @@ function create({make,button,authorized,refresh,readState,save,afterSave,restore
  const result=make("p",notice||"파일을 선택하거나 현재 DB를 불러오세요.","at-intake-status");result.setAttribute("role","status");box.append(result);parent.append(box);}
  return {clear,render,openSection,isBusy:()=>busy};
 }
-root.AtSourceIntake105=Object.freeze({readXlsx,canonical,envelope,create,SPECS,PARTS,partData,digestPart,mergePart,mergeAppointmentsByDate,exportPart,exportAppointmentImport,exportFull,exportFullBackup,prepareFullRestore});
+root.AtSourceIntake105=Object.freeze({readXlsx,canonical,envelope,create,SPECS,PARTS,partData,digestPart,mergePart,mergeAppointmentsByDate,exportPart,exportAppointmentImport,exportHorizontalDuty,exportFull,exportFullBackup,prepareFullRestore});
 })(globalThis);

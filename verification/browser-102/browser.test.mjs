@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const {chromium}=await import(pathToFileURL(join(process.env.RUNNER_TEMP,'atasst-browser-102/node_modules/playwright/index.mjs')).href);
-const allowed=new Set(['attendance-release-menu.mjs','index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','atasst-haptic.js','atasst-settings.js','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-mode-store.mjs','attendance-comparison.mjs','closed-stats-ui.mjs','attendance-spark-statistics-candidate.mjs','server/closed-statistics.mjs','server/canonical-close.mjs','server/mode-summary.mjs']);
+const allowed=new Set(['attendance-release-menu.mjs','index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','public-talk-db-candidate.mjs','atasst-haptic.js','atasst-settings.js','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-mode-store.mjs','attendance-comparison.mjs','closed-stats-ui.mjs','attendance-spark-statistics-candidate.mjs','server/closed-statistics.mjs','server/canonical-close.mjs','server/mode-summary.mjs']);
 const server=createServer(async(req,res)=>{const p=new URL(req.url,'http://localhost').pathname.slice(1)||'index.html';if(!allowed.has(p)){res.writeHead(404);res.end();return;}try{const file=await readFile(p);res.writeHead(200,{'Content-Type':p.endsWith('.css')?'text/css':/\.m?js$/.test(p)?'application/javascript':'text/html; charset=utf-8'});res.end(file);}catch{res.writeHead(500);res.end();}});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin='http://127.0.0.1:'+server.address().port;
@@ -254,6 +254,19 @@ try{
     results[id]=template.appointments.length===0&&file.import_schema==='atasst-appointment-import-v1'&&file.part_sha256===undefined&&merged.report.added===1;
    }results.preserved=next.appointments.length===base.appointments.length+4&&next.meeting_dates.length===base.meeting_dates.length+2;return results;
   });assert.deepEqual(deltaFiles,{program_weekday:true,program_weekend:true,guides:true,sound:true,preserved:true});pass('four actual new appointment XLSX files without backup digest and empty templates');
+
+  const horizontal=await page.evaluate(async()=>{
+   const a=AtSourceIntake105,raw=atTestOps.draftSource().source;
+   const base=a.canonical({...raw,source_note:'horizontal',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});
+   const result={};for(const id of ['guides','sound']){
+    const template=await a.readXlsx(await (await a.exportHorizontalDuty(null,id)).arrayBuffer(),id),file=await a.readXlsx(await (await a.exportHorizontalDuty(base,id)).arrayBuffer(),id);
+    const no=await a.mergeAppointmentsByDate(base,file,id,()=>{throw Error('identical horizontal data prompted')});
+    result[id]=template.horizontal_rows.length===0&&file.horizontal_rows.length===1&&no.report.unchanged===1&&JSON.stringify(no.data)===JSON.stringify(base);
+    const next=await a.mergeAppointmentsByDate(base,{...file,horizontal_rows:file.horizontal_rows.map(x=>({...x,date:'2027-01-10',meeting_type:'주말 집회'}))},id,()=>{throw Error('new date prompted')});
+    result[id+'Added']=next.report.added===1&&next.data.appointments.length===base.appointments.length+a.partData(base,id).appointments.length;
+    try{await a.mergeAppointmentsByDate({...base,unknown_extension:{x:1}},file,id,()=>true);}catch(e){result[id+'UnknownBlocked']=String(e.message).includes('추가 DB 필드');}
+   }return result;
+  });assert.deepEqual(horizontal,{guides:true,guidesAdded:true,guidesUnknownBlocked:true,sound:true,soundAdded:true,soundUnknownBlocked:true});pass('horizontal XLSX roundtrip, replay and unknown field guard');
   const fullBackup=await page.evaluate(async()=>{
    const a=AtSourceIntake105,raw=atTestOps.draftSource().source;
    const source=a.canonical({...raw,source_note:'한글 & <보존>',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});
