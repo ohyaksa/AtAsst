@@ -6,7 +6,7 @@ import {projectAttendanceSourceCandidate} from '../attendance-source-projection-
 const project='demo-atasst-draft-010',check=(x,c)=>{if(!x)throw Error(c)};
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const hash=s=>createHash('sha256').update(s).digest('hex');
-export async function readProjectionPlanLab({db,tx,projectId,expectedSourceSha,expectedSourceRevision,meetingDate,meetingType,confirmed=false}){
+export async function readProjectionPlanLab({db,tx,projectId,expectedSourceSha,expectedSourceRevision,meetingDate,meetingType,expectedFence=null,confirmed=false}){
  check(db?.projectId===project&&projectId===project&&process.env.ATASST_DRAFT_CONFIRM===project&&process.env.FIRESTORE_EMULATOR_HOST==='127.0.0.1:8080','PROJECTION_LAB_ONLY');
  check(confirmed===true&&sha(expectedSourceSha)&&Number.isSafeInteger(expectedSourceRevision)&&expectedSourceRevision>0,'PROJECTION_CONFIRMATION');
  const stage=db.doc('excelReferenceLab/current');
@@ -16,6 +16,7 @@ export async function readProjectionPlanLab({db,tx,projectId,expectedSourceSha,e
   check(gate?.schema==='spark-source-activity-v1'&&gate.active_meeting_id===null&&gate.active_revision_id===null&&Number.isSafeInteger(gate.version),'PROJECTION_ATTENDANCE_ACTIVE');
   check(epoch?.schema==='spark-membership-epoch-v1'&&Number.isSafeInteger(epoch.version)&&epoch.version>=0,'PROJECTION_EPOCH_MISSING');
   check(sha(legacy?.sha256)&&Number.isSafeInteger(legacy.revision)&&legacy.revision>0,'PROJECTION_LEGACY_POINTER_INVALID');
+  if(expectedFence!==null)check(expectedFence.legacySourceSha===legacy.sha256&&expectedFence.legacySourceRevision===legacy.revision&&expectedFence.membershipEpoch===epoch.version&&expectedFence.activityVersion===gate.version,'PROJECTION_PREPARATION_FENCE_CHANGED');
   const legacyRaw=(await tx.get(db.doc('sourceImportBatches/'+legacy.sha256))).data();
   await globalThis.AtRealSource103.decode(legacyRaw,262143);
   check(legacyRaw.sha256===legacy.sha256,'PROJECTION_LEGACY_INVALID');
