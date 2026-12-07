@@ -42,9 +42,17 @@ try{
  await button('모드 1 임시 저장').click();await page.getByText(/서버 임시 저장 확인/).first().waitFor();
  await button('공식 참석 확정').click();await page.getByText('공식 확정 완료',{exact:true}).waitFor();
  await button('오늘 화면으로 돌아가기').click();
- await button('설정').click();await page.locator('[data-settings-section="versions"]').click();
+ await button('설정').click();await page.locator('[data-settings-section="excel"]').click();
+ const [backup]=await Promise.all([page.waitForEvent('download'),button('전체자료 백업하기').click()]);
+ const backupPath=await backup.path();if(!backupPath)throw Error('FULL_BACKUP_FILE_MISSING');
+ await button('‹ 설정 목록').click();await page.locator('[data-settings-section="versions"]').click();
  await page.getByText('현재 버전: 2',{exact:true}).waitFor();await page.getByLabel('원본 복원 사유').fill('합성 복원');
  await button('선택한 버전 복원').click();await page.getByText('현재 버전: 3',{exact:true}).waitFor();
+ await button('‹ 설정 목록').click();await page.locator('[data-settings-section="excel"]').click();
+ await page.getByLabel('전체자료 복원하기',{exact:true}).setInputFiles({name:'verified-full-backup.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:await readFile(backupPath)});
+ await page.getByText(/백업 무결성 확인/).waitFor();
+ await button('변경사항 저장 및 반영').click();await page.getByText('전체 원본 복원 및 서버 재조회 PASS',{exact:true}).waitFor();
+ await button('‹ 설정 목록').click();await page.locator('[data-settings-section="versions"]').click();await page.getByText('현재 버전: 4',{exact:true}).waitFor();
  await button('‹ 설정 목록').click();await page.locator('[data-settings-section="permissions"]').click();
  await page.getByLabel('기존 ADMIN UID').fill('lab-admin');await button('관리자 상태 조회').click();
  await button('임명 편집 권한 부여').click();await page.getByText('권한 변경 완료 · 다시 조회하세요.').waitFor();

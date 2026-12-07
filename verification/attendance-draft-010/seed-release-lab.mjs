@@ -13,7 +13,7 @@ try{
  const uid=(await response.json()).localId;
  await getAuth(app).createUser({uid:'lab-admin',email:'release-admin@example.invalid',password:randomUUID()});
  const date=new Date(Date.now()+9*3600000).toISOString().slice(0,10),people=[{person_id:'lab',display_name:'시험 성원',gender:'남자',group_id:'g',group_name:'시험 집단'}];
- const schema='atasst-private-source-v1',payload_json=JSON.stringify({schema,people,seats:['left','center','right'].map((kind,i)=>({seat_id:'s'+i,kind,label:kind,source_row:1,source_col:i+1,source_col_span:1})),meeting_dates:[{date,meeting_type:'WEEKEND'}],vehicles:[],appointments:[]});
+ const schema='atasst-private-source-v1',payload_json=JSON.stringify({schema,people,seats:['left','center','right'].map((kind,i)=>({seat_id:'s'+i,kind,label:kind,source_row:1,source_col:i+1,source_col_span:1})),meeting_dates:[{date,meeting_type:'WEEKEND',weekday:['일요일','월요일','화요일','수요일','목요일','금요일','토요일'][new Date(date+'T00:00:00Z').getUTCDay()],source_row:1}],vehicles:[],appointments:[],source_files:[],source_note:'격리 시험 원본'});
  const sha256=createHash('sha256').update(payload_json).digest('hex'),b=db.batch();
  b.create(db.doc('userAccounts/lab-admin'),{role:'ADMIN',account_status:'ACTIVE',person_id:'operator',must_change_password:false,auth_not_before:1,admin_status_version:0});
  b.create(db.doc('people/operator'),{is_active:true,user_account_uid:'lab-admin'});

@@ -242,6 +242,18 @@ try{
    const full=await a.exportFull(next.data);result.full=JSON.stringify(a.canonical(await a.readXlsx(await full.arrayBuffer())))===JSON.stringify(next.data);
    return result;
   });assert.deepEqual(soundMerge,{scope:true,keep:true,replace:true,isolated:true,replay:true,wrongRole:true,mixedBlocked:true,wrongFile:true,roleLabels:true,full:true});pass('sound date merge, role isolation, duplicates, wrong scopes and full backup');
+
+  const deltaFiles=await page.evaluate(async()=>{
+   const a=AtSourceIntake105,raw=atTestOps.draftSource().source;
+   const base=a.canonical({...raw,source_note:'delta',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});
+   let next=base;const results={};for(const [id,date,type,label] of [['program_weekday','2027-01-07','평일 집회','사회'],['program_weekend','2027-01-10','주말 집회','낭독'],['guides','2027-01-07','평일 집회','실내안내'],['sound','2027-01-07','평일 집회','청중마이크 2']]){
+    const template=await a.readXlsx(await a.exportAppointmentImport(id).arrayBuffer(),id);
+    const row={date,meeting_type:type,person_id:base.people[0].person_id,assignment_text:label,source_row:1,source_column:1};
+    const file=await a.readXlsx(await a.exportAppointmentImport(id,[row]).arrayBuffer(),id);
+    const merged=await a.mergeAppointmentsByDate(next,file,id,()=>{throw Error('unexpected prompt')});next=merged.data;
+    results[id]=template.appointments.length===0&&file.import_schema==='atasst-appointment-import-v1'&&file.part_sha256===undefined&&merged.report.added===1;
+   }results.preserved=next.appointments.length===base.appointments.length+4&&next.meeting_dates.length===base.meeting_dates.length+2;return results;
+  });assert.deepEqual(deltaFiles,{program_weekday:true,program_weekend:true,guides:true,sound:true,preserved:true});pass('four actual new appointment XLSX files without backup digest and empty templates');
   const fullBackup=await page.evaluate(async()=>{
    const a=AtSourceIntake105,raw=atTestOps.draftSource().source;
    const source=a.canonical({...raw,source_note:'한글 & <보존>',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});
@@ -290,7 +302,7 @@ try{
   });
   assert.equal(await page.locator('[data-settings-section]').count(),9);pass('settings nine section menu including appointments');
   await page.locator('[data-settings-section="people"]').tap();await page.getByText('서버 원본 확인',{exact:false}).first().waitFor();assert.equal(await page.locator('.at-import input[type=file]').count(),0);assert.equal(await page.locator('.at-import-scroll input').first().inputValue(),'p1');pass('settings scoped existing data edit');
-  await page.getByRole('button',{name:'‹ 설정 목록'}).tap();await page.locator('[data-settings-section="excel"]').tap();assert.equal(await page.locator('.at-split-excel').count(),6);pass('six separate Excel backup/import controls');assert.equal(await page.getByRole('button',{name:'전체자료 백업하기',exact:true}).count(),1);assert.equal(await page.getByLabel('전체자료 복원하기',{exact:true}).count(),1);pass('separate full source backup and restore controls');await page.getByText('고급 · 최초 전체 자료 등록',{exact:true}).tap();await page.getByRole('button',{name:'신규 전체 자료 작성'}).tap();await page.getByText('신규 전체 작성은 차단됩니다.',{exact:false}).waitFor();assert.equal(await page.locator('.at-import-scroll input').first().inputValue(),'p1');pass('settings existing source cannot start blank full replacement');
+  await page.getByRole('button',{name:'‹ 설정 목록'}).tap();await page.locator('[data-settings-section="excel"]').tap();assert.equal(await page.locator('.at-split-excel').count(),6);pass('six separate Excel backup/import controls');assert.equal(await page.getByRole('button',{name:'신규 입력 양식',exact:true}).count(),4);pass('four independent appointment import templates');assert.equal(await page.getByRole('button',{name:'전체자료 백업하기',exact:true}).count(),1);assert.equal(await page.getByLabel('전체자료 복원하기',{exact:true}).count(),1);pass('separate full source backup and restore controls');await page.getByText('고급 · 최초 전체 자료 등록',{exact:true}).tap();await page.getByRole('button',{name:'신규 전체 자료 작성'}).tap();await page.getByText('신규 전체 작성은 차단됩니다.',{exact:false}).waitFor();assert.equal(await page.locator('.at-import-scroll input').first().inputValue(),'p1');pass('settings existing source cannot start blank full replacement');
   await page.getByRole('button',{name:'‹ 설정 목록'}).tap();await page.locator('[data-settings-section="versions"]').tap();await page.getByText('현재 버전: 2',{exact:true}).waitFor();pass('settings current version server read');
   assert(await page.locator('.at-version-restore').evaluate(e=>e.scrollWidth<=e.clientWidth&&e.getBoundingClientRect().right<=innerWidth));
   await page.getByRole('button',{name:'선택한 버전 복원'}).tap();await page.getByText('복원 사유를 입력하세요.').waitFor();
