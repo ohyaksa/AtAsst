@@ -43,6 +43,35 @@ export function attendanceMembershipAuthorityRulesCandidate(){
  const projectedFence='get(statePath()).data.sha256==v.source_sha256 || correctionContext(meet,v,m,r)';
  if(attendance.split(projectedFence).length!==3)throw Error('PROJECTED_FENCE_COUNT');
  attendance=attendance.split(projectedFence).join(projectedFence+' || projectedInitial(meet,v)');
+ // A two-person occupied-seat swap is atomic. Each changed lock must
+ // accompany both independent person updates; those item rules retain the
+ // full MASTER/OPEN/source/day checks. No standalone lock grant.
+ const swap=`  function swapOldLock(m,r,a,b){
+   return a!=null && b!=null && a!=b && get(ol(m,r,a)).data.person_id==resource.data.person_id &&
+    getAfter(ol(m,r,a)).data.person_id!=resource.data.person_id;
+  }
+  function swapPerson(old,next,p,from,to,operation,digest){
+   return old.person_id==p && old.status=='IN_PERSON' && old.position_id==from && old.source_sha256==digest &&
+    next.person_id==p && next.status=='IN_PERSON' && next.position_id==to && next.source_sha256==digest &&
+    next.revision==old.revision+1 && next.operation_id==operation && next.operation_id!=old.operation_id &&
+    next.updated_by==request.auth.uid && next.updated_at==request.time;
+  }
+  function swapLock(m,r,s,a,b){
+   let p=a.person_id;let q=b.person_id;
+   let x=get(oi(m,r,'mode3',p)).data;let y=get(oi(m,r,'mode3',q)).data;
+   let xx=getAfter(oi(m,r,'mode3',p)).data;let yy=getAfter(oi(m,r,'mode3',q)).data;
+   return request.auth!=null && safeId(p) && safeId(q) && p!=q && safeId(s) &&
+    a.position_id==s && b.position_id==s && sha(a.source_sha256) && b.source_sha256==a.source_sha256 &&
+    b.diff(a).affectedKeys().hasOnly(['person_id','updated_by','updated_at']) &&
+    b.updated_by==request.auth.uid && b.updated_at==request.time &&
+    safeId(y.position_id) && y.position_id!=s && safeId(xx.operation_id) &&
+    swapPerson(x,xx,p,s,y.position_id,xx.operation_id,a.source_sha256) &&
+    swapPerson(y,yy,q,y.position_id,s,xx.operation_id,a.source_sha256);
+  }
+`;
+ attendance=once(attendance,'  function obsOldReleased(m,r,a,b){',swap+'  function obsOldReleased(m,r,a,b){');
+ attendance=once(attendance,'a==null || a==b || !existsAfter(ol(m,r,a));','a==null || a==b || !existsAfter(ol(m,r,a)) || swapOldLock(m,r,a,b);');
+ attendance=once(attendance,"allow list: if lockReviewReadable(m,r,n) && n=='mode3'; allow update: if false;","allow list: if lockReviewReadable(m,r,n) && n=='mode3'; allow update: if n=='mode3' && swapLock(m,r,s,resource.data,request.resource.data);");
  let member=readFileSync(new URL('./firestore.membership-admin-lab.rules',import.meta.url),'utf8');
  const predicate="a.get('must_change_password', a.role == 'ADMIN') == false && ((a.role != 'ADMIN' && a.get('auth_not_before', null) == null) || (a.auth_not_before is int && a.auth_not_before > 0 && request.auth.token.get('auth_time',0) is int && request.auth.token.get('auth_time',0) > a.auth_not_before))";
  member=once(member,'return safe(a.person_id)','return safe(a.person_id) && '+predicate);

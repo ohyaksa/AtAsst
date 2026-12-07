@@ -27,7 +27,7 @@ export function normalizeObservation(mode,personId,value,b){
  if(value==='ZOOM'||value==='ABSENT')return {status:value,position_id:null};
  check(b.seatIds.includes(value),'SEAT_NOT_IN_SOURCE');return {status:'IN_PERSON',position_id:value};
 }
-export function createObservationStore({db,sdk,getUid,sessionValid,rotateSeats=null}){
+export function createObservationStore({db,sdk,getUid,sessionValid,rotateSeats=null,directSeatSwap=false}){
  const {doc,collection,runTransaction,getDocFromServer,getDocsFromServer,serverTimestamp,onSnapshot}=sdk;
  const actor=()=>{const uid=getUid();check(id(uid)&&sessionValid(uid),'NOT_AUTHORIZED');return uid;};
  const guard=uid=>check(getUid()===uid&&sessionValid(uid),'STALE_SESSION');
@@ -175,10 +175,35 @@ export function createObservationStore({db,sdk,getUid,sessionValid,rotateSeats=n
   return close;
  }
  async function saveSeatCycle(c,moves,operationId){
-  guard(c.uid);const r=await rotateSeats({meetingId:c.meetingId,revisionId:c.revisionId,expectedVersion:c.version,moves,operationId});guard(c.uid);
+  guard(c.uid);
+  if(directSeatSwap===true&&moves.length===2)return saveDirectSwap(c,moves,operationId);
+  check(typeof rotateSeats==='function','SEAT_CYCLE_SERVER_UNAVAILABLE');const r=await rotateSeats({meetingId:c.meetingId,revisionId:c.revisionId,expectedVersion:c.version,moves,operationId});guard(c.uid);
   check(r?.saved===moves.length,'COMMIT_UNKNOWN');return r.saved;
  }
- return Object.freeze({connect,connectToday,load,save,saveMode2Chunk,watch,resolveToday,...(typeof rotateSeats==='function'?{saveSeatCycle}:{})});
+ // Direct two-person exchange: exactly four writes in one transaction.
+ async function saveDirectSwap(c,moves,operationId){
+  guard(c.uid);check(directSeatSwap===true&&id(operationId)&&Array.isArray(moves)&&moves.length===2,'INVALID_DIRECT_SWAP');
+  const [a,b]=moves;
+  check(a.personId!==b.personId&&a.fromSeat!==b.fromSeat&&a.toSeat===b.fromSeat&&b.toSeat===a.fromSeat&&moves.every(x=>c.binding.personIds.includes(x.personId)&&c.binding.seatIds.includes(x.fromSeat)&&Number.isSafeInteger(x.revision)&&x.revision>=1),'INVALID_DIRECT_SWAP');
+  async function readPair(tx,after){
+   const [m,v,p,...rows]=await Promise.all([tx.get(meeting(c)),tx.get(root(c)),tx.get(sourcePointer()),...moves.map(x=>tx.get(itemRef(c,3,x.personId))),...moves.map(x=>tx.get(lockRef(c,after?x.toSeat:x.fromSeat)))]);
+   validate(c,m.data(),v.data(),p.data());guard(c.uid);
+   check(v.data().selected_modes?.includes(3),'MODE3_NOT_SELECTED');
+   return moves.every((x,i)=>{const o=rows[i].data(),l=rows[i+2].data(),seat=after?x.toSeat:x.fromSeat;
+    return o?.person_id===x.personId&&o.status==='IN_PERSON'&&o.position_id===seat&&o.source_sha256===c.binding.sourceSha&&o.revision===x.revision+(after?1:0)&&(after?o.operation_id===operationId&&o.updated_by===c.uid:o.operation_id!==operationId)&&l?.person_id===x.personId&&l.position_id===seat&&l.source_sha256===c.binding.sourceSha;
+   });
+  }
+  await runTransaction(db,async tx=>{
+   check(await readPair(tx,false),'STALE_SEAT_MOVE');guard(c.uid);
+   const stamp=serverTimestamp();
+   for(const x of moves){
+    tx.update(itemRef(c,3,x.personId),{position_id:x.toSeat,revision:x.revision+1,operation_id:operationId,updated_by:c.uid,updated_at:stamp});
+    tx.update(lockRef(c,x.toSeat),{person_id:x.personId,position_id:x.toSeat,source_sha256:c.binding.sourceSha,updated_by:c.uid,updated_at:stamp});
+   }
+  });
+  try{check(await runTransaction(db,tx=>readPair(tx,true)),'COMMIT_UNKNOWN');guard(c.uid);return 2;}catch(e){throw Object.assign(Error('COMMIT_UNKNOWN'),{code:'COMMIT_UNKNOWN',cause:e});}
+ }
+ return Object.freeze({connect,connectToday,load,save,saveMode2Chunk,watch,resolveToday,...(typeof rotateSeats==='function'||directSeatSwap===true?{saveSeatCycle}:{})});
 }
 // Capture and diff independent UI states. The adapter never fills unchecked persons automatically.
 export function planChanges(baseline,current,binding,atomicCycles=false){
