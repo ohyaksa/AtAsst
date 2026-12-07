@@ -9,7 +9,7 @@
     "firebase-tools": "14.0.0"
   },
   "scripts": {
-    "test:domain": "node --test comparison.test.mjs finalization-candidate.test.mjs canonical-close.test.mjs closed-statistics.test.mjs reopen-executor.test.mjs admin-status.test.mjs reopen-activation.test.mjs admin-enrollment.test.mjs candidate-runtime.test.mjs published-baseline.test.mjs meeting-provisioner.test.mjs admin-auth-review.test.mjs watch-dedup.test.mjs canonical-inventory.test.mjs https-candidate-handler.test.mjs operational-auth-candidate.test.mjs operational-client.test.mjs",
+    "test:domain": "node --test comparison.test.mjs finalization-candidate.test.mjs canonical-close.test.mjs closed-statistics.test.mjs reopen-executor.test.mjs admin-status.test.mjs reopen-activation.test.mjs admin-enrollment.test.mjs candidate-runtime.test.mjs published-baseline.test.mjs meeting-provisioner.test.mjs admin-auth-review.test.mjs watch-dedup.test.mjs canonical-inventory.test.mjs https-candidate-handler.test.mjs operational-auth-candidate.test.mjs operational-client.test.mjs operational-password-evidence.test.mjs",
     "test:canonical": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit engine.test.mjs\"",
     "test:observations": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit mode-store.test.mjs\"",
     "test:source": "firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 \"node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit source-regression.test.mjs\"",
