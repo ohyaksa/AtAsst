@@ -101,7 +101,8 @@ export async function planUnifiedWeekend({sourceState,talkState,talkRevision,act
  check(candidate?.part==='program_weekend'&&candidate.import_schema==='atasst-excel-design-v2'&&opId(operationId)&&sha(sourceState?.sha256)&&Number.isSafeInteger(sourceState.revision)&&sourceState.revision>=0&&Number.isSafeInteger(talkRevision)&&talkRevision>=0,'UNIFIED_BASE_REQUIRED');
  check(activity?.schema==='spark-source-activity-v1'&&activity.active_meeting_id===null&&activity.active_revision_id===null&&Number.isSafeInteger(activity.version)&&activity.version>=0,'SOURCE_ACTIVITY_BUSY');
  validateTalkState(talkState);
- const source=clone(sourceState.data),initial=await intake.envelope(source);
+ const source=clone(sourceState.data),initial=sourceState.raw??await intake.envelope(source);
+ if(sourceState.raw)check(same(await globalThis.AtRealSource103.decode(initial),source),"SOURCE_BASE_HASH_MISMATCH");
  check(initial.sha256===sourceState.sha256,'SOURCE_BASE_HASH_MISMATCH');
  const program=expandProgramRows(candidate.program_rows,'program_weekend',{people:source.people,meetingDates:source.meeting_dates,resolveName}),talks=candidate.public_talk_rows??[];
  check(program.length+talks.length>0,'EMPTY_WEEKEND_IMPORT');
@@ -131,7 +132,13 @@ export async function planUnifiedWeekend({sourceState,talkState,talkRevision,act
   if(programChanged){
    // Do not silently remove a legacy local public talk when replacing program rows.
    const merged=await intake.mergeAppointmentsByDate(nextSource,{part:'program_weekend',appointments:[...p,...legacy]},'program_weekend',()=>true);
-   Object.assign(nextSource,merged.data);
+   for(const d of merged.data.meeting_dates)if(!nextSource.meeting_dates.some(old=>old.date===d.date))nextSource.meeting_dates.push(d);
+   const replaced=new Set(oldRows.map(r=>JSON.stringify([r.date,r.person_id,r.assignment_text,r.source_row,r.source_column])));
+   const matches=r=>replaced.has(JSON.stringify([r.date,r.person_id,r.assignment_text,r.source_row,r.source_column]));
+   const first=nextSource.appointments.findIndex(matches);
+   nextSource.appointments=nextSource.appointments.filter(row=>!matches(row));
+   const replacement=intake.partData(merged.data,'program_weekend').appointments.filter(r=>r.date===date);
+   nextSource.appointments.splice(first<0?nextSource.appointments.length:first,0,...replacement);
   }
   if(changedTalk){
    if(!nextSource.meeting_dates.some(d=>d.date===date))nextSource.meeting_dates.push({date,meeting_type:'주말 집회',weekday:['일요일','월요일','화요일','수요일','목요일','금요일','토요일'][new Date(date+'T00:00:00Z').getUTCDay()],source_row:i+2});
@@ -141,7 +148,8 @@ export async function planUnifiedWeekend({sourceState,talkState,talkRevision,act
   }
   decisions.push({date,result:oldRows.length||oldTalk?'REPLACED':'ADDED'});
  }
- nextSource.meeting_dates.sort((a,b)=>a.date.localeCompare(b.date));const raw=await intake.envelope(nextSource);
+ const raw=same(source,nextSource)?initial:{schema:initial.schema,sha256:await digest(nextSource),payload_json:JSON.stringify(nextSource)};
+ await globalThis.AtRealSource103.decode(raw);
  return {schema:'atasst-unified-weekend-plan-v1',operationId,expected:{source_sha256:sourceState.sha256,source_revision:sourceState.revision,talk_revision:talkRevision,talk_sha256:await digest(talkState),activity_version:activity.version},raw,sourceChanged:raw.sha256!==sourceState.sha256,talkState:nextTalk,talkChanged:!same(nextTalk,talkState),decisions,warnings,requiresAtomicCommit:true,activationAllowed:false};
 }
 // Shared view of the single canonical public talk; legacy source rows retained

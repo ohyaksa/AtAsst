@@ -35,7 +35,7 @@ function legacyScope(x){
  const labels=String(x.assignment_text??'').split(/\r?\n/);
  return weekend(x.meeting_type)&&!labels.some(l=>globalThis.AtRealSource103.appointmentRole(l)||globalThis.AtRealSource103.soundRole(l));
 }
-function preserveSource(old,next){
+export function preserveSource(old,next){
  const ignored=new Set(['appointments','meeting_dates']);
  const a=Object.fromEntries(Object.entries(old).filter(([k])=>!ignored.has(k))),b=Object.fromEntries(Object.entries(next).filter(([k])=>!ignored.has(k)));
  check(same(a,b),'UNRELATED_SOURCE_FIELDS_CHANGED');
@@ -45,7 +45,7 @@ function preserveSource(old,next){
  const dates=new Set(next.meeting_dates.map(x=>x.date));
  check(dates.size===next.meeting_dates.length&&next.appointments.every(x=>next.meeting_dates.some(d=>d.date===x.date&&d.meeting_type===x.meeting_type)),'SOURCE_SCHEDULE_INVALID');
 }
-function preserveTalk(old,next,source,op){
+export function preserveTalk(old,next,source,op){
  check(same(old.topics,next.topics)&&old.speakers.every(s=>next.speakers.some(t=>same(t,s)))&&same(old.history,next.history.slice(0,old.history.length)),'TALK_HISTORY_REMOVED_OR_EDITED');
  const newRows=next.history.slice(old.history.length);
  check(new Set(newRows.map(x=>x.date)).size===newRows.length,'MULTIPLE_DATE_REVISIONS');
@@ -59,7 +59,7 @@ function preserveTalk(old,next,source,op){
 }
 // Existing talk history stays pinned. A source-only import cannot delete IDs,
 // remove a linked meeting date or edit ambiguous legacy public-talk records.
-function preserveReferenceSource(old,next){
+export function preserveReferenceSource(old,next){
  for(const [list,key] of [['people','person_id'],['seats','seat_id']]){
   const ids=new Set(next[list].map(x=>x[key]));check(old[list].every(x=>ids.has(x[key])),'REFERENCE_IDENTIFIERS_REMOVED');
  }

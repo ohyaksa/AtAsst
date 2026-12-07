@@ -14,6 +14,7 @@ async function candidateAlias(name) {
  const digest=await crypto.subtle.digest("SHA-256",bytes);
  return "a"+Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,"0")).join("").slice(0,48)+"@example.invalid";
 }
+const referenceExcelLab=false;
 const localRelease=false; // replaced only in the allowlisted loopback server response
 const project = localRelease?"demo-atasst-draft-010":"atasst-auth-test-2026";
 let releaseMenu=null,releaseCall=null;
@@ -96,7 +97,7 @@ function warnVibration(){globalThis.AtHaptic?.play("warning");}
 function make(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
 function trialButton(text,fn){const b=make("button",text);b.type="button";b.onclick=fn;return b;}
 const ops=globalThis.AtRealSource103?.create({make,button:trialButton,refresh:()=>render(),authorized:()=>verified,read:async path=>{if(!sourceRead)throw Error("SOURCE_UNAVAILABLE");return sourceRead(path);},vibrate,onInput:n=>markInput(n??mode),linked:()=>{const s=draftBridge?.current();return selectedModes.includes(2)&&selectedModes.includes(3)&&(!s?.serverAttempted||(s.projectionReady&&s.mode===mode));},allowLinkedEdit:()=>!draftBridge?.current().serverAttempted});
-const intake=globalThis.AtSourceIntake105?.create({make,button:trialButton,authorized:()=>verified,refresh:()=>render(),readState:()=>{if(!sourceStateRead)throw Error("SOURCE_UNAVAILABLE");return sourceStateRead();},save:(doc,base)=>{if(!sourceSave)throw Error("SOURCE_UNAVAILABLE");return sourceSave(doc,base);},...(localRelease?{restoreSource:async plan=>{if(!releaseCall||unsavedInput()||draftBridge?.current().busy)throw Error("RESTORE_UNAVAILABLE");return releaseCall("/source/restore",{expectedSha:plan.expectedSha,expectedRevision:plan.expectedRevision,sha256:plan.raw.sha256,reason:"검증된 전체 Excel 원본 복원",operationId:crypto.randomUUID()});}}:{}),unifiedWorkflow:()=>unifiedReferenceWorkflow,afterSave:()=>{draftBridge?.clear();closedStats?.clear();publicTalkUI?.clear();ops?.clear();void ops?.load();}});
+const intake=globalThis.AtSourceIntake105?.create({make,button:trialButton,authorized:()=>verified,refresh:()=>render(),readState:()=>{if(!sourceStateRead)throw Error("SOURCE_UNAVAILABLE");if(referenceExcelLab)return releaseCall("/reference/load",{}).then(x=>x.sourceState).catch(error=>{if(error.message==="REFERENCE_NOT_INITIALIZED")return sourceStateRead();throw error;});return sourceStateRead();},referenceLab:referenceExcelLab?(name,body)=>releaseCall("/reference/"+name,body):null,save:(doc,base)=>{if(!sourceSave)throw Error("SOURCE_UNAVAILABLE");return sourceSave(doc,base);},...(localRelease?{restoreSource:async plan=>{if(!releaseCall||unsavedInput()||draftBridge?.current().busy)throw Error("RESTORE_UNAVAILABLE");if(referenceExcelLab)throw Error("격리 Excel 복원은 전체 기초자료 백업 파일을 사용하세요");return releaseCall("/source/restore",{expectedSha:plan.expectedSha,expectedRevision:plan.expectedRevision,sha256:plan.raw.sha256,reason:"검증된 전체 Excel 원본 복원",operationId:crypto.randomUUID()});}}:{}),unifiedWorkflow:()=>unifiedReferenceWorkflow,afterSave:()=>{draftBridge?.clear();closedStats?.clear();publicTalkUI?.clear();ops?.clear();void ops?.load();}});
 function renderTrialStatus(){
  const target=document.getElementById("trial-result");if(!target||!trialOn||!verified)return;
  const result=compareTrial(selectedModes,trial);
@@ -181,7 +182,7 @@ function render(){
 
  if(page!=="attendance"){
   const h=document.createElement("h2");h.textContent=({appointments:"임명관리",vehicles:"차량관리",statistics:"통계",settings:"설정"})[page];panel.append(h);
-  if(page==="settings"&&verified&&settingsMenu){settingsMenu.render(panel);}else if(page==="statistics"&&verified&&closedStats){closedStats.render(panel);}else if(ops)ops.renderPage(panel,page);else panel.append(make("p","실제 자료 연결 모듈을 불러오지 못했습니다.","hint"));if(localRelease&&page==="appointments"&&verified&&releaseMenu)releaseMenu.appointment(panel);if(verified&&publicTalkUI&&["appointments","statistics"].includes(page))publicTalkUI.render(panel,page);return;
+  if(page==="appointments"&&referenceExcelLab&&verified&&publicTalkUI){publicTalkUI.render(panel,page);return;}if(page==="settings"&&verified&&settingsMenu){settingsMenu.render(panel);}else if(page==="statistics"&&verified&&closedStats){closedStats.render(panel);}else if(ops)ops.renderPage(panel,page);else panel.append(make("p","실제 자료 연결 모듈을 불러오지 못했습니다.","hint"));if(localRelease&&page==="appointments"&&verified&&releaseMenu)releaseMenu.appointment(panel);if(verified&&publicTalkUI&&["appointments","statistics"].includes(page))publicTalkUI.render(panel,page);return;
  }
  const selector=make("div",undefined,"modes at-direct-modes");
  for(const n of verified?[1,2,3]:[1]){const b=trialButton(({"1":"1 숫자","2":"2 명단","3":"3 좌석"})[n],()=>{if(!verified&&n!==1||n===mode||!canLeave("attendance",n))return;globalThis.AtHaptic?.play("select");if(!selectedModes.includes(n)){selectedModes=selectedModes.length>1?permittedModes(verified,[...selectedModes,n]):[n];}mode=n;render();});b.setAttribute("aria-pressed",String(mode===n));selector.append(b);}
@@ -399,18 +400,18 @@ try {
   const again=await checkedServer(stateRef);if(again.exists()!==ptr.exists()||(again.exists()&&(again.data().revision!==revision||again.data().sha256!==sha256)))throw Error("SOURCE_CHANGED");
   await settingsCheck();if(!g.same())throw Error("STALE_SESSION");return {revision,sha256,data,raw};
  };
- if(PUBLIC_TALK_UI_ENABLED){const {createPublicTalkReaderCandidate,createPublicTalkUICandidate}=await import('./atasst-public-talk-ui-candidate.mjs');const authorized=()=>verified&&auth.currentUser?.uid===approvedUid;const reader=createPublicTalkReaderCandidate({db,sdk:dbSdk,getUid:()=>auth.currentUser?.uid,sessionValid:u=>authorized()&&u===approvedUid,readSource:()=>sourceStateRead(),enabled:true});publicTalkUI=createPublicTalkUICandidate({reader,authorized,make,button:trialButton,today:kstDate});
-  if(UNIFIED_REFERENCE_WRITE_ENABLED&&!localRelease){
+ if(PUBLIC_TALK_UI_ENABLED||referenceExcelLab){const {createPublicTalkReaderCandidate,createPublicTalkUICandidate}=await import('./atasst-public-talk-ui-candidate.mjs');const authorized=()=>verified&&auth.currentUser?.uid===approvedUid;const reader=referenceExcelLab?{load:()=>releaseCall("/reference/load",{}),month:period=>releaseCall("/reference/month",{period}),updateAppointment:args=>releaseCall("/reference/updateAppointment",args)}:createPublicTalkReaderCandidate({db,sdk:dbSdk,getUid:()=>auth.currentUser?.uid,sessionValid:u=>authorized()&&u===approvedUid,readSource:()=>sourceStateRead(),enabled:true});publicTalkUI=createPublicTalkUICandidate({reader,authorized,make,button:trialButton,today:kstDate});
+  if(referenceExcelLab||UNIFIED_REFERENCE_WRITE_ENABLED&&!localRelease){
    const [{createUnifiedReferenceWorkflow},{createSparkWeekendCommitCandidate}]=await Promise.all([import('./atasst-unified-reference-workflow-candidate.mjs'),import('./atasst-spark-weekend-commit-candidate.mjs')]);
-   const writer=createSparkWeekendCommitCandidate({db,sdk:dbSdk,getUid:()=>auth.currentUser?.uid,sessionValid:u=>authorized()&&u===approvedUid,enabled:true});
-   unifiedReferenceWorkflow=createUnifiedReferenceWorkflow({reader,writer,readActivity:async()=>{const g=await checkedServer(dbSdk.doc(db,'sparkSourceActivity','current'));return g.exists()?g.data():null;},session:sessionGuard,canWrite:()=>authorized()&&!unsavedInput()&&!draftBridge?.current().connected,enabled:true});
+   const writer=referenceExcelLab?{commit:(plan,options)=>releaseCall("/reference/commit",{plan,...options})}:createSparkWeekendCommitCandidate({db,sdk:dbSdk,getUid:()=>auth.currentUser?.uid,sessionValid:u=>authorized()&&u===approvedUid,enabled:true});
+   unifiedReferenceWorkflow=createUnifiedReferenceWorkflow({reader,writer,readActivity:async()=>{if(referenceExcelLab)return {schema:"spark-source-activity-v1",active_meeting_id:null,active_revision_id:null,version:0};const g=await checkedServer(dbSdk.doc(db,'sparkSourceActivity','current'));return g.exists()?g.data():null;},session:sessionGuard,canWrite:()=>authorized()&&!unsavedInput()&&!draftBridge?.current().connected,enabled:true});
   }
  }
  sourceRead=async()=>{if(historical)return historical.raw;const state=await sourceStateRead();if(!state.raw)throw Error("SOURCE_MISSING");return state.raw;};
  sourceSave=async(doc,base)=>{
   if(unsavedInput()||draftBridge?.current().connected){warnVibration();throw Error("ATTENDANCE_INPUT_ACTIVE");}
   const g=sessionGuard();if(!g.same())throw Error("STALE_SESSION");await globalThis.AtRealSource103.decode(doc);await settingsCheck();if(!g.same())throw Error("STALE_SESSION");
-  if(UNIFIED_REFERENCE_WRITE_ENABLED){if(!unifiedReferenceWorkflow)throw Error("UNIFIED_REFERENCE_REQUIRED");return unifiedReferenceWorkflow.saveReference(doc,base);}
+  if(referenceExcelLab||UNIFIED_REFERENCE_WRITE_ENABLED){if(!unifiedReferenceWorkflow)throw Error("UNIFIED_REFERENCE_REQUIRED");return unifiedReferenceWorkflow.saveReference(doc,base);}
   const result=await dbSdk.runTransaction(db,async tx=>{
    if(!g.same())throw Error("STALE_SESSION");
    const p=await tx.get(stateRef);let revision=0,sha=null;
