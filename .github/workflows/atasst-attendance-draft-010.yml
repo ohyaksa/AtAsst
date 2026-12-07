@@ -12,6 +12,7 @@ on:
       - 'public-talk-db-candidate.mjs'
       - 'atasst-final-excel-candidate.mjs'
       - 'atasst-reference-backup-candidate.mjs'
+      - 'atasst-spark-weekend-commit-candidate.mjs'
       - 'source-intake-105.js'
       - 'closed-stats-ui.mjs'
       - 'server/**'
