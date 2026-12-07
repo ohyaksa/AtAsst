@@ -85,8 +85,8 @@ async function scan(db,types,maxDocs,maxBytes){
  return rows.sort((a,b)=>cmp(a.path,b.path));
 }
 function manifest(projectId,rows){
- const scopes={};for(const x of rows){const root=x.path.split('/')[0];scopes[root]=(scopes[root]??0)+1;}
- return {schema:SCHEMA,source_project:projectId,document_count:rows.length,collection_counts:Object.fromEntries(Object.entries(scopes).sort(([a],[b])=>cmp(a,b))),scope:'firestore-documents-only',auth_credentials_included:false};
+ const scopes=new Map();for(const x of rows){const root=x.path.split('/')[0];scopes.set(root,(scopes.get(root)??0)+1);}
+ return {schema:SCHEMA,source_project:projectId,document_count:rows.length,collection_counts:Object.fromEntries([...scopes].sort(([a],[b])=>cmp(a,b))),scope:'firestore-documents-only',auth_credentials_included:false};
 }
 export async function exportOperationalArchiveLab({db,types,projectId,quiescent=false,maxDocs=10000,maxBytes=50*1024*1024}){
  guard(db,projectId);limits(maxDocs,maxBytes);check(quiescent===true,'ARCHIVE_QUIESCENCE_REQUIRED');
