@@ -56,6 +56,18 @@ try{
  await click('수정 중단 · 기존 공식 기록 유지','수정 중단');
  await click('기존 공식 기록 조회','기존 공식 기록 확인');
  await page.getByText('공식 기록: 버전 rev-1 · 총 1명',{exact:true}).waitFor();
+ await click('확정 기록 재개방','재개방 시작');
+ await click('재개방 복사 진행','복사 완료');
+ await click('수정 버전 활성화','수정 버전 활성화');
+ await click('집회 입력 원본 연결','원본 연결 완료');
+ await button('선택 집회 기록 연결').click();
+ await page.getByRole('button',{name:'연단 증가',exact:true}).click();
+ await button('모드 1 임시 저장').click();await page.getByText(/서버 임시 저장 확인/).first().waitFor();
+ await click('검증 잠금','검증 잠금 완료');
+ await click('잠긴 참석 검증 조회','상호 검증 확인');
+ for(let i=0;i<30&&await button('공식 참석 확정').isDisabled();i++)await click('검증 증빙 진행','검증 증빙');
+ await click('공식 참석 확정','공식 확정 완료');
+ await page.getByText('공식 기록: 버전 rev-3 · 총 2명',{exact:true}).waitFor();
  console.log('SPARK LIFECYCLE BROWSER protected provision, dirty block, locked review, proof, close, reload, reopen, abandon PASS');
  }catch(e){console.error((await page.locator('body').innerText()).slice(-3500));throw e;}
 }finally{await browser?.close();server.kill();}

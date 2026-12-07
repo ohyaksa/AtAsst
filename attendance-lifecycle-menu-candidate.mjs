@@ -3,7 +3,7 @@ const labels={MISSING:'미생성',OPEN:'입력 가능',LOCKED_REVIEW:'검증 잠
 const key=s=>s&&s.meetingId+'|'+s.revisionId+'|'+s.version;
 export function createAttendanceLifecycleMenu({flow,enabled=false,session,canMutate,dirty,today,modes,source,connectInput,leaveInput,clearDraft,refresh,setBusy,make,button,confirmAction=msg=>globalThis.confirm(msg)}){
  let selection=null,review=null,copy=null,official=null,opened=null,day=null,busy=false,message='',epoch=0;
- function clear(){epoch++;selection=review=copy=official=opened=day=null;busy=false;message='';flow.clear();}
+ function clear(){epoch++;selection=review=copy=official=opened=day=null;busy=false;message='';setBusy(false);flow.clear();}
  function inputReady(){return enabled===true&&selection?.state==='OPEN'&&opened===key(selection);}
  function modeFixed(){return enabled===true&&selection!==null&&selection.state!=='MISSING';}
  const check=(v,c)=>{if(!v)throw Error(c)};
@@ -50,7 +50,7 @@ export function createAttendanceLifecycleMenu({flow,enabled=false,session,canMut
   },{write:true,ask:'승인된 오늘 집회와 선택 모드로 신규 기록을 생성할까요?'});
   if(selection.state==='OPEN'){
    action('집회 입력 원본 연결',async()=>{check(!dirty(),'미저장 입력 확인 필요');const p=await flow.pinnedInput(selection);await connectInput(p.selection);opened=key(selection);return '집회 당시 입력 원본 연결 완료';});
-   action('검증 잠금',async()=>{change(await flow.lock(selection,{confirmed:true}));clearDraft();return '검증 잠금 완료 · 공식 확정 아님';},{write:true,ask:'저장된 입력을 잠그고 검증할까요?'});
+   action('검증 잠금',async()=>{clearDraft();change(await flow.lock(selection,{confirmed:true}));return '검증 잠금 완료 · 공식 확정 아님';},{write:true,ask:'저장된 입력을 잠그고 검증할까요?'});
   }
   if(selection.state==='LOCKED_REVIEW'){
    action('잠긴 참석 검증 조회',async()=>{review=await flow.review(selection);return '잠긴 입력 상호 검증 확인';});
@@ -63,7 +63,7 @@ export function createAttendanceLifecycleMenu({flow,enabled=false,session,canMut
    action('재개방 복사 진행',async()=>{copy=await flow.advanceCopy(selection,{steps:12});return copy.copyComplete?'복사 완료 · 활성화 확인 필요':'복사 계속 필요';},{write:true,disabled:copy?.copyComplete===true});
    action('수정 버전 활성화',async()=>{check(copy?.copyComplete,'복사 완료 확인 필요');change(await flow.activateCopy(selection,{confirmed:true}));clearDraft();return '수정 버전 활성화 · 입력 원본 연결 필요';},{write:true,disabled:!copy?.copyComplete,ask:'복사가 확인된 수정 버전을 활성화할까요?'});
   }
-  if(selection.revisionNo>=2&&['OPEN','LOCKED_REVIEW','COPY_IN_PROGRESS'].includes(selection.state))action('수정 중단 · 기존 공식 기록 유지',async()=>{change(await flow.abandon(selection,{confirmed:true}));clearDraft();return '수정 중단 · 기존 공식 기록 유지';},{write:true,ask:'새 수정 버전을 중단하고 기존 공식 기록을 유지할까요?'});
+  if(selection.revisionNo>=2&&['OPEN','LOCKED_REVIEW','COPY_IN_PROGRESS'].includes(selection.state))action('수정 중단 · 기존 공식 기록 유지',async()=>{clearDraft();change(await flow.abandon(selection,{confirmed:true}));return '수정 중단 · 기존 공식 기록 유지';},{write:true,ask:'새 수정 버전을 중단하고 기존 공식 기록을 유지할까요?'});
   action('오늘 화면으로 돌아가기',async()=>{check(!dirty(),'미저장 입력 확인 필요');await leaveInput();selection=review=copy=official=opened=day=null;return '오늘 화면 · 서버 상태 조회 필요';});
   parent.append(root);
  }
