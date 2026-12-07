@@ -10,6 +10,7 @@ on:
       - 'attendance-comparison.mjs'
       - 'attendance-*.mjs'
       - 'public-talk-db-candidate.mjs'
+      - 'atasst-final-excel-candidate.mjs'
       - 'source-intake-105.js'
       - 'closed-stats-ui.mjs'
       - 'server/**'

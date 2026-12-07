@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const {chromium}=await import(pathToFileURL(join(process.env.RUNNER_TEMP,'atasst-browser-102/node_modules/playwright/index.mjs')).href);
-const allowed=new Set(['attendance-release-menu.mjs','index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','public-talk-db-candidate.mjs','atasst-haptic.js','atasst-settings.js','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-mode-store.mjs','attendance-comparison.mjs','closed-stats-ui.mjs','attendance-spark-statistics-candidate.mjs','server/closed-statistics.mjs','server/canonical-close.mjs','server/mode-summary.mjs']);
+const allowed=new Set(['attendance-release-menu.mjs','index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','public-talk-db-candidate.mjs','atasst-final-excel-candidate.mjs','atasst-haptic.js','atasst-settings.js','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-mode-store.mjs','attendance-comparison.mjs','closed-stats-ui.mjs','attendance-spark-statistics-candidate.mjs','server/closed-statistics.mjs','server/canonical-close.mjs','server/mode-summary.mjs']);
 const server=createServer(async(req,res)=>{const p=new URL(req.url,'http://localhost').pathname.slice(1)||'index.html';if(!allowed.has(p)){res.writeHead(404);res.end();return;}try{const file=await readFile(p);res.writeHead(200,{'Content-Type':p.endsWith('.css')?'text/css':/\.m?js$/.test(p)?'application/javascript':'text/html; charset=utf-8'});res.end(file);}catch{res.writeHead(500);res.end();}});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin='http://127.0.0.1:'+server.address().port;
@@ -267,6 +267,33 @@ try{
     try{await a.mergeAppointmentsByDate({...base,unknown_extension:{x:1}},file,id,()=>true);}catch(e){result[id+'UnknownBlocked']=String(e.message).includes('추가 DB 필드');}
    }return result;
   });assert.deepEqual(horizontal,{guides:true,guidesAdded:true,guidesUnknownBlocked:true,sound:true,soundAdded:true,soundUnknownBlocked:true});pass('horizontal XLSX roundtrip, replay and unknown field guard');
+
+  const finalDesign=await page.evaluate(async()=>{
+   const a=AtSourceIntake105,{DUTIES,emptyTalkState}=await import('/public-talk-db-candidate.mjs'),{planCatalogImport,planUnifiedWeekend,publicTalkViews}=await import('/atasst-final-excel-candidate.mjs');
+   const raw=atTestOps.draftSource().source,source=a.canonical({...raw,source_note:'final-design',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});
+   const name=source.people[0].display_name,doc=await a.envelope(source),topics=Array.from({length:194},(_,i)=>({number:i+1,title:i>=162?'(사용하지 않음)':'Synthetic '+(i+1),active:i<162}));
+   const sheet=(key)=>{const [n,,cols]=a.SPECS.find(x=>x[1]===key);return [n,[cols]];};
+   const workbook=(id,rows)=>a.workbook([['안내',[['schema','atasst-excel-design-v2'],['part',id],['spec_version','1.0']]],...rows]);
+   const read=async(id,rows)=>a.readXlsx(await workbook(id,rows).arrayBuffer(),id);
+   const topicSheet=['공개 강연 제목',[['번호','공개 강연 제목','사용 여부',...Array.from({length:20},(_,i)=>'연설일 '+(i+1))],...topics.map(x=>[x.number,x.title,x.active?'사용':'미사용',...Array(20).fill('')])]];
+   const roster=await read('roster',[sheet('people'),sheet('vehicles')]);
+   const other=await read('other',[sheet('meeting_dates'),sheet('seats'),topicSheet,sheet('source_files')]);
+   const weekday=await read('program_weekday',[['임명표',[['집회일','이름','임명 내용'],['2027-01-07',name,'사회자']]]]);
+   const next=await a.mergeAppointmentsByDate(source,weekday,'program_weekday',()=>true);
+   const opts={sourceState:{data:source,sha256:doc.sha256,revision:4},talkState:emptyTalkState(topics),talkRevision:0,activity:{schema:'spark-source-activity-v1',version:1,active_meeting_id:null,active_revision_id:null},operationId:'weekend',selectSpeaker:()=>({kind:'NEW',id:'s1',confirmNew:true}),decide:()=>true};
+   const weekend=await read('program_weekend',[['주말 프로',[['집회일','이름','임명 내용'],['2027-01-10',name,'사회자']]],['공개 강연',[['연설일','회중명','연사 이름','강연 번호','강연 제목'],['2027-01-10','Synthetic Congregation','Synthetic Speaker','1','Synthetic 1']]]]);
+   const planned=await planUnifiedWeekend({...opts,candidate:weekend}),views=publicTalkViews(JSON.parse(planned.raw.payload_json),planned.talkState);
+   const results={roster:roster.people.length===0&&roster.vehicles.length===0,other:planCatalogImport(other,null,{confirmed:true}).topics.length===194,weekday:next.report.added===1,weekend:planned.sourceChanged&&planned.talkChanged&&planned.requiresAtomicCommit&&planned.activationAllowed===false,views:views.weekends.find(x=>x.date==='2027-01-10').publicTalk.speaker_name===views.publicTalks[0].speaker_name&&views.reports.topics[0].dates.length===1,history:planned.talkState.history.length===1&&opts.talkState.history.length===0};
+   for(const id of ['guides','sound']){
+    const parsed=await read(id,[['임명표',[['집회일','집회 종류',...DUTIES[id]],['2027-01-07','평일',...DUTIES[id].map(()=>name)]]]]);
+    const x=await a.mergeAppointmentsByDate(source,parsed,id,()=>true);results[id]=x.report.added===1&&x.data.appointments.length===source.appointments.length+DUTIES[id].length;
+   }
+   try{await a.mergeAppointmentsByDate(source,weekend,'program_weekend',()=>true);}catch{results.partialBlocked=true;}
+   try{await planUnifiedWeekend({...opts,candidate:weekend,activity:{...opts.activity,active_meeting_id:'busy'}});}catch{results.busyBlocked=true;}
+   try{await planUnifiedWeekend({...opts,candidate:{...weekend,public_talk_rows:[{...weekend.public_talk_rows[0],topic_number:194}]}});}catch{results.inactiveBlocked=true;}
+   try{planCatalogImport({...other,derived_talk_dates:other.derived_talk_dates.map((x,i)=>i?x:{number:1,dates:['2027-01-10']})},null,{confirmed:true});}catch{results.datesBlocked=true;}
+   return results;
+  });assert.deepEqual(finalDesign,{roster:true,other:true,weekday:true,weekend:true,views:true,history:true,guides:true,sound:true,partialBlocked:true,busyBlocked:true,inactiveBlocked:true,datesBlocked:true});pass('final v2 six workbook scopes, unified weekend plan and single-source public talk views');
   const fullBackup=await page.evaluate(async()=>{
    const a=AtSourceIntake105,raw=atTestOps.draftSource().source;
    const source=a.canonical({...raw,source_note:'한글 & <보존>',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});

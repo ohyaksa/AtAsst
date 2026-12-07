@@ -10,6 +10,8 @@ on:
       - 'theme-102.css'
       - 'real-source-103.*'
       - 'source-intake-105.js'
+      - 'public-talk-db-candidate.mjs'
+      - 'atasst-final-excel-candidate.mjs'
       - 'atasst-*.js'
       - 'attendance-*.mjs'
       - 'closed-stats-ui.mjs'
