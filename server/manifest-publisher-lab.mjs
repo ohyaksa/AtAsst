@@ -1,6 +1,7 @@
 // Trusted Admin SDK benchmark only. Never use a browser-supplied inventory,
 // never invoke against an operational DB. Publication remains read-only to clients.
 import {buildHistoricalManifestCandidate,verifyPinnedHistoricalManifestCandidate} from '../attendance-historical-manifest-candidate.mjs';
+import {assertCurrentReferenceLinkLab} from './reference-attendance-link-lab.mjs';
 const check=(x,c)=>{if(!x)throw Error(c)};
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -51,6 +52,7 @@ export async function publishManifestLab({db,types,projectId,meetingDate,meeting
   check(!m.exists,'MANIFEST_DAY_ALREADY_PROVISIONED');
   const batch=(await tx.get(ref('sourceImportBatches/'+expectedSourceSha))).data();
   check(batch?.sha256===expectedSourceSha,'MANIFEST_SOURCE_MISSING');
+  await assertCurrentReferenceLinkLab({db,tx,pointer,raw:batch});
   const data=await globalThis.AtRealSource103.decode(batch);
   // Full bounded authoritative query, not a client list or guessed group.
   const [gs,hs]=await Promise.all([tx.get(db.collection('groups').limit(151)),tx.get(db.collection('personGroupMemberships').limit(2001))]);

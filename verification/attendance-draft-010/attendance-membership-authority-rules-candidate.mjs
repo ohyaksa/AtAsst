@@ -14,10 +14,16 @@ export function attendanceMembershipAuthorityRulesCandidate(){
     exists(manifestPointerPath(day)) && currentManifestPointer(day).membership_epoch==e.version &&
     getAfter(membershipEpochPath()).data==e;
   }
+  // The Work store is an isolated stage, not a second source of attendance authority.
+  function stagedReferencePath(){return /databases/$(database)/documents/excelReferenceLab/current;}
+  function currentReferenceSource(a){
+   return !exists(stagedReferencePath()) || (get(stagedReferencePath()).data.sourceSha==a.manifest.source_sha256 &&
+    getAfter(stagedReferencePath()).data==get(stagedReferencePath()).data);
+  }
   match /sparkMembershipEpoch/current {allow get: if master();}
 `;
  attendance=once(attendance,'  function approvedDay(day){',a+'  function approvedDay(day){');
- attendance=once(attendance,'currentAnchorBinding(day,a) &&','currentAnchorBinding(day,a) && currentMembershipEpoch(day) &&');
+ attendance=once(attendance,'currentAnchorBinding(day,a) &&','currentAnchorBinding(day,a) && currentMembershipEpoch(day) && currentReferenceSource(a) &&');
  let member=readFileSync(new URL('./firestore.membership-admin-lab.rules',import.meta.url),'utf8');
  const predicate="a.get('must_change_password', a.role == 'ADMIN') == false && ((a.role != 'ADMIN' && a.get('auth_not_before', null) == null) || (a.auth_not_before is int && a.auth_not_before > 0 && request.auth.token.get('auth_time',0) is int && request.auth.token.get('auth_time',0) > a.auth_not_before))";
  member=once(member,'return safe(a.person_id)','return safe(a.person_id) && '+predicate);
