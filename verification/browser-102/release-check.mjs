@@ -17,6 +17,11 @@ try{
  page.on('dialog',d=>d.accept(d.type()==='prompt'?'합성 시험':undefined));
  page.on('pageerror',e=>console.error(e.message));
  try{
+ // Fail explicitly on an incomplete local module allowlist before login.
+ for(const path of ['/closed-stats-ui.mjs','/attendance-spark-statistics-candidate.mjs','/server/mode-summary.mjs']){
+  const response=await page.request.get('http://127.0.0.1:8788'+path);
+  if(!response.ok()||!(response.headers()['content-type']??'').includes('javascript'))throw Error('RELEASE_MODULE_UNAVAILABLE '+path+' '+response.status());
+ }
  await page.goto('http://127.0.0.1:8788/');await page.locator('#login').click();
  await page.locator('.at-today').filter({hasText:'WEEKEND'}).waitFor();
  const button=name=>page.getByRole('button',{name,exact:true});

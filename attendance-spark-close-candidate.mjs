@@ -28,9 +28,13 @@ export function createSparkCloseCandidate({db,sdk,getUid,sessionValid,enabled=fa
   check(p?.version===v.version-1&&p.lock_operation_id===v.lock_operation_id&&p.source_sha256===v.source_sha256&&p.next_index===limit(v),'CLOSE_PROOF_INCOMPLETE');
   const e=await review.readClosedEvidence({meetingId:m,revisionId:r});guard(u);
   check(e.version===v.version&&e.operationId===v.lock_operation_id&&e.observationReady&&e.totals,'CLOSED_EVIDENCE_INVALID');
+  const pinned=JSON.parse(batch.payload_json),names=new Map(pinned.people.map(p=>[p.person_id,p.display_name])),seats=new Map(pinned.seats.map(s=>[s.seat_id,s.kind]));
+  const spaceOf=k=>['stage','podium','auxpodium'].includes(k)?'PLATFORM':['left','center','right'].includes(k)?'AUDIENCE':['sound','mic','attendant','eldersOther'].includes(k)?'OTHER_SPACE':null;
   const rows=e.preferredMode===1?null:h.memberships.map(hm=>{
    const status=e.people.get(hm.person_id);check(status&&['IN_PERSON','ZOOM','ABSENT'].includes(status.status),'CLOSED_PERSON_MISSING');
-   return {person_id:hm.person_id,group_id_at_meeting:hm.group_id,membership_id_at_meeting:hm.membership_id,status:status.status,position_id:status.seatId??null};
+   const display_name=names.get(hm.person_id),position_id=status.seatId??null,space=position_id?spaceOf(seats.get(position_id)):null;
+   check(typeof display_name==='string'&&display_name.trim()&&((e.preferredMode===3&&status.status==='IN_PERSON')?!!space:position_id===null),'CLOSED_POSITION_INVALID');
+   return {person_id:hm.person_id,display_name,group_id_at_meeting:hm.group_id,membership_id_at_meeting:hm.membership_id,status:status.status,position_id,space,seat_id:space==='AUDIENCE'?position_id:null};
   });
   const [ma,va]=await Promise.all([getDocFromServer(mr),getDocFromServer(vr)]);guard(u);
   const afterM=read(ma),afterV=read(va);check(afterM?.latest_finalized_revision_id===r&&afterV?.state==='CLOSED'&&afterV.version===v.version&&afterV.close_operation_id===v.close_operation_id,'CLOSED_CHANGED');

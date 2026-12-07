@@ -1,27 +1,35 @@
 /* Read-only candidate. No live activation until production authorization. */
 import {closedPeriodReport,closedGroupReport,monthlyBounds} from './server/closed-statistics.mjs';
+import {projectSparkClosed} from './attendance-spark-statistics-candidate.mjs';
 const check=(ok,code)=>{if(!ok)throw Error(code);};
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
 const displayCount=n=>n==null?'미수집':n+'명';
 const fingerprint=rows=>JSON.stringify(rows.map(m=>[m.meeting_id,m.meeting_date,m.meeting_type,m.latest_finalized_revision_id??null]).sort((a,b)=>a[0].localeCompare(b[0])));
-export function createClosedStatsReader({db,sdk,authorized}){
+export function createClosedStatsReader({db,sdk,authorized,sparkReader=null}){
  const {collection,doc,query,where,getDocsFromServer,getDocFromServer}=sdk;
  const guard=()=>check(authorized(),'STATS_NOT_AUTHORIZED');
  const read=s=>{check(!s.metadata.fromCache&&!s.metadata.hasPendingWrites,'UNVERIFIED_READ');return s.exists()?s.data():null;};
  const list=async q=>{guard();const s=await getDocsFromServer(q);guard();check(!s.metadata.fromCache&&!s.metadata.hasPendingWrites,'UNVERIFIED_READ');return s.docs.map(x=>({id:x.id,data:read(x)}));};
  const meetings=async (from,to)=>(await list(query(collection(db,'attendanceMeetings'),where('meeting_date','>=',from),where('meeting_date','<=',to)))).map(x=>{check(x.id===x.data?.meeting_id,'MEETING_ID_MISMATCH');return x.data;});
  const get=async (...p)=>{guard();const s=await getDocFromServer(doc(db,...p));guard();return read(s);};
+ // Opt-in only. Legacy readers do not silently accept unsupported records.
+ async function project(m,v){
+  if(v?.official_contract!=='spark-locked-v1')return {revision:v,items:null};
+  check(typeof sparkReader?.readClosed==='function','SPARK_STATS_NOT_ENABLED');guard();
+  const e=await sparkReader.readClosed({meetingId:m.meeting_id,revisionId:v.revision_id});guard();return projectSparkClosed(m,v,e);
+ }
  async function period({from,to,view='all'}){
   const days=(Date.parse(to)-Date.parse(from))/86400000;check(Number.isInteger(days)&&days>=0&&days<=366,'PERIOD_LIMIT');const first=await meetings(from,to);check(first.length<=800,'PERIOD_TOO_LARGE');const pairs=[];
-  for(const m of first){const rid=m.latest_finalized_revision_id;if(rid!=null){check(id(m.meeting_id)&&id(rid),'INVALID_FINALIZED_POINTER');pairs.push({meeting:m,revision:await get('attendanceMeetings',m.meeting_id,'attendanceRevisions',rid)});}else pairs.push({meeting:m,revision:null});}
+  for(const m of first){const rid=m.latest_finalized_revision_id;if(rid!=null){check(id(m.meeting_id)&&id(rid),'INVALID_FINALIZED_POINTER');const v=await get('attendanceMeetings',m.meeting_id,'attendanceRevisions',rid),p=await project(m,v);pairs.push({meeting:m,revision:p.revision});}else pairs.push({meeting:m,revision:null});}
   check(fingerprint(first)===fingerprint(await meetings(from,to)),'REPORT_CHANGED_RETRY');guard();return closedPeriodReport(pairs,{from,to,view});
  }
  async function group({meetingId,revisionId,groupId}){
   guard();check([meetingId,revisionId].every(id)&&typeof groupId==='string'&&groupId.length>0,'INVALID_GROUP_REQUEST');
   const m=await get('attendanceMeetings',meetingId);check(m?.latest_finalized_revision_id===revisionId,'REPORT_CHANGED_RETRY');
   const rev=await get('attendanceMeetings',meetingId,'attendanceRevisions',revisionId);check(rev?.state==='CLOSED','NOT_CLOSED');
-  const items=(await list(collection(db,'attendanceMeetings',meetingId,'attendanceRevisions',revisionId,'items'))).map(x=>{check(x.id===x.data?.participant_key,'ITEM_KEY_MISMATCH');return x.data;});
-  const current=await get('attendanceMeetings',meetingId);check(current?.latest_finalized_revision_id===revisionId,'REPORT_CHANGED_RETRY');guard();return closedGroupReport(m,rev,items,groupId);
+  const p=await project(m,rev);
+  const items=p.items??(await list(collection(db,'attendanceMeetings',meetingId,'attendanceRevisions',revisionId,'items'))).map(x=>{check(x.id===x.data?.participant_key,'ITEM_KEY_MISMATCH');return x.data;});
+  const current=await get('attendanceMeetings',meetingId);check(current?.latest_finalized_revision_id===revisionId,'REPORT_CHANGED_RETRY');guard();return closedGroupReport(m,p.revision,items,groupId);
  }
  return {period,group};
 }
