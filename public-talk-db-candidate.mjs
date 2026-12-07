@@ -6,6 +6,10 @@ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
 const str=(x,max=200)=>typeof x==='string'&&x===x.trim()&&x.length>0&&x.length<=max;
 const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
 const norm=x=>String(x??'').normalize('NFC').trim().replace(/\s+/g,' ');
+// Only typography (spacing and straight/curly DOUBLE quotation marks) is
+// normalized for matching. Never replace words, number or substantive punctuation.
+const titleComparable=x=>norm(x).replace(/[“”"\s]/g,'');
+export const titleMatches=(a,b)=>!!titleComparable(a)&&titleComparable(a)===titleComparable(b);
 const key=x=>JSON.stringify([norm(x.name),norm(x.congregation)]);
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const weekend=t=>['주말','주말 집회','공개 강연','공개 강연 및 파수대 연구','WEEKEND','특별 강연','순회 방문 공개 강연'].includes(t);
@@ -49,7 +53,7 @@ export function planTalkChange(state,input,{meetingDates,people,expectedRevision
  check(Array.isArray(meetingDates)&&meetingDates.some(d=>d.date===input.date&&weekend(d.meeting_type)),'WEEKEND_DATE_REQUIRED');
  const topic=state.topics.find(x=>x.number===input.topic_number),old=state.assignments.find(x=>x.date===input.date);
  check(topic&&topic.active,'INACTIVE_OR_UNKNOWN_TOPIC');
- check(!input.title||norm(input.title)===norm(topic.title),'TITLE_NUMBER_MISMATCH');
+ check(!input.title||titleMatches(input.title,topic.title),'TITLE_NUMBER_MISMATCH');
  const name=norm(input.speaker_name),congregation=norm(input.congregation),status=input.status??'SCHEDULED';
  check(str(name)&&str(congregation)&&['SCHEDULED','HELD','CANCELLED'].includes(status),'INVALID_TALK_INPUT');
  const next=clone(state);let speakerId,kind;
