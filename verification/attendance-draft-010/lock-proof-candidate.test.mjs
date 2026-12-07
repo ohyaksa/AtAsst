@@ -56,13 +56,13 @@ test('creation must start zero; jumps, rollback, forged binding, totals and dele
 });
 test('each selected aggregate and explicit guest categories are required',async()=>{
  for(const options of [{aggregateMissing:1},{aggregateMissing:2},{aggregateMissing:3},{guestMissing:2},{guestMissing:3}]){
-  await seed(options);const a=api();await next(a);await assert.rejects(next(a));assert.equal((await a.inspect(req)).nextIndex,0);
+  await seed(options);const a=api();await next(a);const blocked=(options.aggregateMissing??options.guestMissing)-1;for(let i=0;i<blocked;i++)await next(a);await assert.rejects(next(a));assert.equal((await a.inspect(req)).nextIndex,blocked);
  }
 });
 test('missing, unselected and inconsistent seat rows cannot pass last manifest index',async()=>{
  for(const options of [{missing:2},{missing:3},{unselected:true},{seatWrong:true}]){
-  await seed({n:3,...options});const a=api();for(let i=0;i<4;i++)await next(a);
-  await assert.rejects(next(a));const x=await a.inspect(req);assert.equal(x.nextIndex,3);assert.equal(x.observationProofComplete,false);
+  await seed({n:3,...options});const a=api();for(let i=0;i<6;i++)await next(a);
+  await assert.rejects(next(a));const x=await a.inspect(req);assert.equal(x.nextIndex,5);assert.equal(x.observationProofComplete,false);
  }
 });
 test('two devices contend for one index; resume from server progress without skipping',async()=>{
@@ -73,18 +73,18 @@ test('two devices contend for one index; resume from server progress without ski
 });
 test('all seven combinations, mode1 does not fabricate person verification',async()=>{
  for(const modes of [[1],[2],[3],[1,2],[1,3],[2,3],[1,2,3]]){
-  await seed({n:3,modes});const x=await finish(api());assert.equal(x.totalSteps,modes.length===1&&modes[0]===1?1:4);assert.equal(x.nextIndex,x.totalSteps);assert.equal(x.official,false);
+  await seed({n:3,modes});const x=await finish(api());assert.equal(x.totalSteps,modes.length+(modes.some(n=>n!==1)?3:0));assert.equal(x.nextIndex,x.totalSteps);assert.equal(x.official,false);
   await assertFails(sdk.updateDoc(sdk.doc(db(),pp),payload(x.totalSteps+1)));
  }
 });
 test('100-person full three-mode proof, no official summary or CLOSED writes',{timeout:120000},async()=>{
- await seed({n:100});const a=api();const x=await finish(a);assert.equal(x.nextIndex,101);assert.equal(x.observationProofComplete,true);assert.equal(x.official,false);
+ await seed({n:100});const a=api();const x=await finish(a);assert.equal(x.nextIndex,103);assert.equal(x.observationProofComplete,true);assert.equal(x.official,false);
  await assertFails(sdk.updateDoc(sdk.doc(db(),rp),{state:'CLOSED',finalized_summary:{total:100}}));
  assert.equal((await get(db(),rp)).state,'LOCKED_REVIEW');
 });
 test('80-person incomplete final row blocks completion without losing progress',{timeout:120000},async()=>{
- await seed({n:80,missing:3});const a=api();await assert.rejects(finish(a));const x=await a.inspect(req);assert.equal(x.nextIndex,80);assert.equal(x.totalSteps,81);assert.equal(x.observationProofComplete,false);
+ await seed({n:80,missing:3});const a=api();await assert.rejects(finish(a));const x=await a.inspect(req);assert.equal(x.nextIndex,82);assert.equal(x.totalSteps,83);assert.equal(x.observationProofComplete,false);
 });
 test('150-person expansion with 300-seat manifest verifies without arbitrary totals',{timeout:120000},async()=>{
- await seed({n:150});const x=await finish(api());assert.equal(x.nextIndex,151);assert.equal(x.observationProofComplete,true);assert.equal(x.official,false);
+ await seed({n:150});const x=await finish(api());assert.equal(x.nextIndex,153);assert.equal(x.observationProofComplete,true);assert.equal(x.official,false);
 });
