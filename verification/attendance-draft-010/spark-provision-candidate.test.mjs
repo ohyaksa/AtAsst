@@ -65,9 +65,9 @@ test('truncated, reordered, substituted or forged revision and alternate meeting
 });
 test('partial creates and preexisting partial record cannot be repaired by browser',async()=>{
  let f=await seed();await assertFails(sdk.setDoc(sdk.doc(db(),refs(today)[0]),f.rows[0]));
- const b=sdk.writeBatch(db());b.set(sdk.doc(db(),refs(today)[0]),f.rows[0]);b.set(sdk.doc(db(),refs(today)[1]),f.rows[1]);await assertFails(b.commit());await empty();
+ const d=db(),b=sdk.writeBatch(d);b.set(sdk.doc(d,refs(today)[0]),f.rows[0]);b.set(sdk.doc(d,refs(today)[1]),f.rows[1]);await assertFails(b.commit());await empty();
  f=await seed({partial:true});await assert.rejects(api().provision(f.req),/EXISTING_MEETING_CONFLICT/);
- const c=sdk.writeBatch(db());c.set(sdk.doc(db(),refs(today)[1]),f.rows[1]);c.set(sdk.doc(db(),refs(today)[2]),f.rows[2]);await assertFails(c.commit());
+ const d2=db(),c=sdk.writeBatch(d2);c.set(sdk.doc(d2,refs(today)[1]),f.rows[1]);c.set(sdk.doc(d2,refs(today)[2]),f.rows[2]);await assertFails(c.commit());
 });
 test('server-time KST date window and stale source revision enforced; tampered batch client rejects',async()=>{
  const tomorrow=new Date(Date.parse(today+'T00:00:00Z')+86400000).toISOString().slice(0,10);
