@@ -56,3 +56,13 @@ jobs:
       - run: python3 test_release_mapping.py
       - run: npm run test:domain
       - run: npm run test:${{ matrix.suite }}
+      - name: Verify trusted epoch-bound manifest inventory
+        if: matrix.suite == 'admin-sdk'
+        run: ./node_modules/.bin/firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 "node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit manifest-epoch-inventory.test.mjs"
+      - name: Verify latest attendance and membership authority together
+        if: matrix.suite == 'combined'
+        run: ./node_modules/.bin/firebase emulators:exec --config firebase.membership-admin-lab.json --only firestore --project demo-atasst-security "node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit attendance-membership-authority.test.mjs"
+
+      - name: Verify attendance lifecycle workflow with combined Rules
+        if: matrix.suite == 'combined'
+        run: ./node_modules/.bin/firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 "node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit attendance-lifecycle-workflow.test.mjs"
