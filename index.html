@@ -149,7 +149,7 @@ const settingsMenu=globalThis.AtSettings?.create({make,button:trialButton,author
 const viewPositions=new Map(),pendingModes=new Set();let renderedKey=null;
 function markInput(n){pendingModes.add(n);updateSaveStatus();}
 function unsavedInput(){return pendingModes.size>0||!!draftBridge?.dirty();}
-function canLeave(nextPage,nextMode){const s=draftBridge?.current();if(lifecycleMenu?.current().busy||s?.busy||s?.dirty&&(nextPage!=="attendance"||nextMode!==s.mode)){warnVibration();updateSaveStatus("미저장 입력을 먼저 저장하거나 서버 기록을 다시 확인하세요.");return false;}return true;}
+function canLeave(nextPage,nextMode){const s=draftBridge?.current();if(lifecycleMenu?.current().busy||lifecycleLab&&unsavedInput()&&(nextPage!==page||nextMode!==mode)||s?.busy||s?.dirty&&(nextPage!=="attendance"||nextMode!==s.mode)){warnVibration();updateSaveStatus("미저장 입력을 먼저 저장하거나 서버 기록을 다시 확인하세요.");return false;}return true;}
 function updateSaveStatus(message){
  const el=document.getElementById("at-save-status");if(!el)return;const s=draftBridge?.current();
  const text=message||(s?.dayChanged?"집회 날짜 변경 · 저장 차단":s?.blocked?"저장 차단 · 서버 재확인 필요":s?.offline?"연결 미확인 · 입력 유지":s?.busy?"서버 확인 중":s?.remotePending?"다른 기기 변경 · 내 입력 유지":unsavedInput()?"미저장 입력 · "+(s?.connected?"임시 저장 필요":"서버 저장 미연결"):s?.connected&&s.mode===mode?"서버 확인 완료 · 임시 기록":"화면 집계 · 서버 저장 미연결");
@@ -186,7 +186,7 @@ function render(){
   if(page==="appointments"&&referenceExcelLab&&verified&&publicTalkUI){publicTalkUI.render(panel,page);return;}if(page==="settings"&&verified&&settingsMenu){settingsMenu.render(panel);}else if(page==="statistics"&&verified&&closedStats){closedStats.render(panel);}else if(ops)ops.renderPage(panel,page);else panel.append(make("p","실제 자료 연결 모듈을 불러오지 못했습니다.","hint"));if(localRelease&&page==="appointments"&&verified&&releaseMenu)releaseMenu.appointment(panel);if(verified&&publicTalkUI&&["appointments","statistics"].includes(page))publicTalkUI.render(panel,page);return;
  }
  const selector=make("div",undefined,"modes at-direct-modes");
- for(const n of verified?[1,2,3]:[1]){const b=trialButton(({"1":"1 숫자","2":"2 명단","3":"3 좌석"})[n],()=>{if(!verified&&n!==1||n===mode||!canLeave("attendance",n))return;globalThis.AtHaptic?.play("select");if(!selectedModes.includes(n)){selectedModes=selectedModes.length>1?permittedModes(verified,[...selectedModes,n]):[n];}mode=n;render();});b.setAttribute("aria-pressed",String(mode===n));selector.append(b);}
+ for(const n of verified?[1,2,3]:[1]){const b=trialButton(({"1":"1 숫자","2":"2 명단","3":"3 좌석"})[n],()=>{if(!verified&&n!==1||n===mode||lifecycleMenu?.modeFixed()&&!selectedModes.includes(n)||!canLeave("attendance",n))return;globalThis.AtHaptic?.play("select");if(!selectedModes.includes(n)){selectedModes=selectedModes.length>1?permittedModes(verified,[...selectedModes,n]):[n];}mode=n;render();});b.setAttribute("aria-pressed",String(mode===n));b.disabled=!!lifecycleMenu?.modeFixed()&&!selectedModes.includes(n);selector.append(b);}
  panel.append(selector);
  if(verified){
   const details=make("details",undefined,"at-mode-options"),caption=make("summary","동시 사용 설정 · "+selectedModes.join("+"));details.append(caption);const options=make("div",undefined,"trial-choices");
@@ -370,7 +370,7 @@ try {
    const value=await res.json();if(!g.same())throw Error('STALE_SESSION');if(!res.ok)throw Error(value.error||'SERVER_ERROR');
    if(changesSource){draftBridge?.clear();closedStats?.clear();await ops?.load();}
    return value;};
-  async function selectHistory(date){
+  async function selectHistory(date,expected=null){
    if(unsavedInput()||draftBridge?.current().busy)throw Error('미저장 입력 또는 처리 중인 작업 확인 필요');
    const request=++historyRequest,guard=sessionGuard();
    let next=null,modes=[2];
@@ -381,6 +381,7 @@ try {
     if(day?.date!==date)throw Error('등록된 집회 없음');
     const rev=await get('attendanceMeetings',day.meeting_id,'attendanceRevisions',day.revision_id);
     if(!rev||rev.meeting_id!==day.meeting_id||rev.revision_id!==day.revision_id||!validSha(day.source_sha256)||day.source_sha256!==rev.source_sha256||!(rev.finalized_summary?.schema_version===2||rev.pinned_source_sha256===day.source_sha256||(lifecycleLab&&rev.lock_contract==='spark-lock-v1'&&rev.state==='OPEN')))throw Error('집회 당시 버전 확인 필요');
+    if(expected&&(expected.day!==date||expected.meetingId!==day.meeting_id||expected.revisionId!==day.revision_id||expected.version!==rev.version||expected.sourceSha!==day.source_sha256||rev.state!=='OPEN'||expected.selectedModes.join(',')!==rev.selected_modes.join(',')))throw Error('LIFECYCLE_STALE_SELECTION');
     const raw=await get('sourceImportBatches',day.source_sha256);
     if(raw?.sha256!==day.source_sha256)throw Error('집회 당시 원본 없음');
     await globalThis.AtRealSource103.decode(raw);
@@ -395,7 +396,7 @@ try {
    const [{createAttendanceLifecycleWorkflow},{createAttendanceLifecycleMenu}]=await Promise.all([import('./attendance-lifecycle-workflow-candidate.mjs'),import('./attendance-lifecycle-menu-candidate.mjs')]);
    const canMutate=()=>verified&&auth.currentUser?.uid===approvedUid&&!unsavedInput()&&!draftBridge?.current().busy&&!draftBridge?.current().offline&&!draftBridge?.current().blocked&&!draftBridge?.current().remotePending;
    const flow=createAttendanceLifecycleWorkflow({db,sdk:dbSdk,session:sessionGuard,canMutate,enabled:true});
-   lifecycleMenu=createAttendanceLifecycleMenu({flow,enabled:true,session:sessionGuard,canMutate,dirty:unsavedInput,today:()=>({date:kstDate(),...ops.todayMeeting(kstDate())}),modes:()=>[...selectedModes],source:()=>sourceStateRead(),connectInput:async selection=>{await selectHistory(selection.day);if(selectedModes.join(',')!==selection.selectedModes.join(','))throw Error('LIFECYCLE_MODE_BINDING');},leaveInput:()=>selectHistory(null),clearDraft:()=>{draftBridge.clear();pendingModes.clear();},refresh:render,setBusy:value=>{panel.inert=value;nav.inert=value;},make,button:trialButton});
+   lifecycleMenu=createAttendanceLifecycleMenu({flow,enabled:true,session:sessionGuard,canMutate,dirty:unsavedInput,today:()=>({date:kstDate(),...ops.todayMeeting(kstDate())}),modes:()=>[...selectedModes],source:()=>sourceStateRead(),connectInput:async selection=>{await selectHistory(selection.day,selection);if(selectedModes.join(',')!==selection.selectedModes.join(','))throw Error('LIFECYCLE_MODE_BINDING');},leaveInput:()=>selectHistory(null),clearDraft:()=>{draftBridge.clear();pendingModes.clear();},refresh:render,setBusy:value=>{panel.inert=value;nav.inert=value;},make,button:trialButton});
   }
   releaseMenu=createReleaseMenu({selectHistory,historyDate:()=>historical?.date,call:releaseCall,session:()=>sessionGuard().same,dirty:unsavedInput,source:()=>sourceStateRead(),today:()=>ops.todayMeeting(historical?.date??kstDate()),modes:()=>[...selectedModes],read:async(...parts)=>(await checkedServer(dbSdk.doc(db,...parts))).data()});
  }
