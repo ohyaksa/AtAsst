@@ -216,6 +216,22 @@ try{
    result.fullRoundtrip=JSON.stringify(a.canonical(loaded))===JSON.stringify(yes.data);
    return result;
   });assert.deepEqual(dateMerge,{keep:true,replace:true,guides:true,replay:true,typeBlocked:true,unknownBlocked:true,fullRoundtrip:true});pass('date append/replace/keep, guide isolation, duplicate replay, full source workbook roundtrip');
+
+  const fullBackup=await page.evaluate(async()=>{
+   const a=AtSourceIntake105,raw=atTestOps.draftSource().source;
+   const source=a.canonical({...raw,source_note:'한글 & <보존>',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});
+   const payload_json=JSON.stringify({...source,unknown_future_field:'미래 필드 🧪'},null,1),sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload_json))),b=>b.toString(16).padStart(2,'0')).join('');
+   const server={revision:2,sha256,data:JSON.parse(payload_json),raw:{schema:source.schema,sha256,payload_json}};
+   const blob=await a.exportFullBackup(server),candidate=await a.readXlsx(await blob.arrayBuffer()),plan=await a.prepareFullRestore(candidate,server),result={};
+   result.exact=plan.raw.payload_json===payload_json&&plan.raw.sha256===sha256&&candidate.backup.revision===2&&plan.unchanged;
+   result.future=JSON.parse(plan.raw.payload_json).unknown_future_field==='미래 필드 🧪';
+   const modified={...candidate,appointments:candidate.appointments.map((x,i)=>i===0?{...x,assignment_text:'변조'}:x)};
+   try{await a.prepareFullRestore(modified,server);}catch{result.editBlocked=true;}
+   try{await a.prepareFullRestore({...candidate,backup:{...candidate.backup,raw:{...candidate.backup.raw,payload_json:payload_json+' '}}},server);}catch{result.hashBlocked=true;}
+   try{await a.prepareFullRestore(candidate,{...server,data:{...server.data,people:[...server.data.people,{person_id:'new-person'}]}});}catch{result.missingIdBlocked=true;}
+   try{await a.prepareFullRestore(await a.readXlsx(await (await a.exportFull(source)).arrayBuffer()),server);}catch{result.legacyBlocked=true;}
+   return result;
+  });assert.deepEqual(fullBackup,{exact:true,future:true,editBlocked:true,hashBlocked:true,missingIdBlocked:true,legacyBlocked:true});pass('exact full source backup, unknown fields, digest and restore identity guard');
   // Actual latest roster/seat component + runtime, isolated fake network store; Emulator separately exercises real SDK and Rules.
   const integration=await page.evaluate(async()=>{
    const {createAttendanceRuntime}=await import('/attendance-runtime.mjs');
