@@ -38,6 +38,11 @@
   if(assignments.get(id)==="ABSENT")assignments.delete(id);else assignments.set(id,"ABSENT");
  }
  function appointmentRole(text){const v=String(text??"").trim().replace(/[\s·]/g,"");return ["실내안내","실내안내인","청중석안내","청중석안내인"].includes(v)?"inside":["출입안내","출입안내인","출입구안내","출입구안내인"].includes(v)?"entrance":null;}
+ const SOUND_ROLES=Object.freeze(["PC","앰프","노트","주마이크","청중마이크 1","청중마이크 2"]);
+ function soundRole(text){
+  const v=String(text??"").trim().replace(/[ \t·]/g,"").replace(/^확성부[:：]?/,"").toUpperCase();
+  return SOUND_ROLES.find(label=>label.replace(/ /g,"").toUpperCase()===v)??null;
+ }
  function monthEnd(day){const [y,m,d]=day.split("-").map(Number),last=new Date(Date.UTC(y,m+1,0)).getUTCDate();return new Date(Date.UTC(y,m,Math.min(d,last))).toISOString().slice(0,10);}
  function appointmentPlan(source,day,month=null){const key=x=>JSON.stringify([x.date,x.meeting_type||""]),end=monthEnd(day);const dates=new Map([...source.meeting_dates,...source.appointments].filter(x=>month?x.date.startsWith(month+"-"):x.date>=day&&x.date<=end).map(x=>[key(x),x]));const ordered=[...dates.values()].sort((a,b)=>a.date.localeCompare(b.date)||String(a.meeting_type).localeCompare(String(b.meeting_type)));const type=x=>x.meeting_type==="평일 집회"?"weekday":["공개 강연","주말 집회","공개 강연 및 파수대 연구"].includes(x.meeting_type)?"weekend":null;const first=new Set(["weekday","weekend"].map(k=>ordered.find(x=>x.date>=day&&type(x)===k)).filter(Boolean).map(key));return ordered.map(d=>({date:d.date,meeting_type:d.meeting_type,open:first.has(key(d)),rows:source.appointments.filter(a=>key(a)===key(d))}));}
  function todayFromSource(source,day){const types=[...new Set((source?.meeting_dates??[]).filter(x=>x.date===day&&typeof x.meeting_type==="string"&&x.meeting_type.trim()).map(x=>x.meeting_type.trim()))];return {state:types.length===1?"ONE":types.length>1?"AMBIGUOUS":"NONE",date:day,types};}
@@ -275,7 +280,7 @@
     }}}
     input.oninput=()=>{const old=vehicleQuery;vehicleQuery=input.value.replace(/\D/g,"").slice(0,4);input.value=vehicleQuery;vehicleSearched=false;searchVehicle(old!==vehicleQuery);};searchVehicle(false);parent.append(msg("4자리 입력 시 자동 검색 · 원본에 없는 차량은 추정하지 않습니다."));return;}
    if(page==="appointments"){
-    parent.append(msg("등록된 임명 전체 조회 · 안내인 우선 표시"));
+    parent.append(msg("등록된 임명 전체 조회 · 안내인 및 확성부 우선 표시"));
     const month=make("input"),query=make("input"),list=make("div"),upcoming=button("오늘부터 1개월",()=>{month.value="";draw();});
     month.type="month";month.setAttribute("aria-label","임명 조회 월");query.type="search";query.placeholder="이름 또는 임명 내용";query.setAttribute("aria-label","임명 검색");
     const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());const today=["year","month","day"].map(k=>parts.find(x=>x.type===k).value).join("-");
@@ -283,8 +288,10 @@
     function draw(){list.replaceChildren();if(!allowed())return;const q=query.value.trim(),entries=appointmentPlan(source,today,month.value||null);upcoming.setAttribute("aria-pressed",String(!month.value));list.append(msg(month.value?month.value+" 월별 임명표":today+" ~ "+monthEnd(today)));let shown=0;
      for(const d of entries){const matches=a=>!q||(people.get(a.person_id)||"").includes(q)||a.assignment_text.includes(q);if(q&&!d.rows.some(matches))continue;
       const section=make("details",undefined,"real-appointment-meeting");section.dataset.date=d.date;section.dataset.meetingType=d.meeting_type;section.append(make("summary",d.date+" · "+(d.meeting_type||"")+" · "+d.rows.length+"건"));
-      const guides=d.rows.filter(a=>appointmentRole(a.assignment_text)),other=d.rows.filter(a=>!appointmentRole(a.assignment_text));const strip=make("div",undefined,"real-guide-strip");
+      const guides=d.rows.filter(a=>appointmentRole(a.assignment_text)),sound=d.rows.filter(a=>soundRole(a.assignment_text)),other=d.rows.filter(a=>!appointmentRole(a.assignment_text)&&!soundRole(a.assignment_text));const strip=make("div",undefined,"real-guide-strip");
       for(const [role,label] of [["inside","실내"],["entrance","출입"]]){const cell=make("div",undefined,"real-guide-cell");cell.append(make("strong",label+" 안내"));const names=guides.filter(a=>appointmentRole(a.assignment_text)===role).map(a=>people.get(a.person_id));cell.append(make("span",[...new Set(names)].join(" · ")||"미등록"));strip.append(cell);}section.append(strip);
+      const soundBox=make("section",undefined,"real-sound-section");soundBox.append(make("strong","확성부"));const soundGrid=make("div",undefined,"real-sound-grid");
+      for(const role of SOUND_ROLES){const cell=make("div",undefined,"real-sound-cell");cell.dataset.soundRole=role;cell.append(make("strong",role));const names=sound.filter(a=>soundRole(a.assignment_text)===role).map(a=>people.get(a.person_id));cell.append(make("span",[...new Set(names)].join(" · ")||"미등록"));soundGrid.append(cell);}soundBox.append(soundGrid);section.append(soundBox);
       for(const a of other.filter(matches).sort((a,b)=>(a.source_row??0)-(b.source_row??0)||(a.source_column??0)-(b.source_column??0)))section.append(make("p",people.get(a.person_id)+" — "+a.assignment_text));
       if(!d.rows.length)section.append(msg("원본 기재 없음"));section.open=!!q||d.open;list.append(section);shown++;}
      if(!shown)list.append(msg("조건에 맞는 등록 일정 또는 임명 없음"));
@@ -301,5 +308,5 @@
   function todayMeeting(day){return allowed()?todayFromSource(source,day):{state:"UNAVAILABLE",date:day,types:[]};}
   return {clear,load,renderMode:(parent,n)=>n===2?renderMode2(parent):renderMode3(parent),renderPage,draftSource,captureDraft,restoreDraft,refreshProjection,rememberView,hasInput,todayMeeting};
  }
- root.AtRealSource103=Object.freeze({create,decode,PATH,seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle,todayFromSource,appointmentRole,appointmentPlan,monthEnd,projectModes,modePriority});
+ root.AtRealSource103=Object.freeze({create,decode,PATH,seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle,todayFromSource,appointmentRole,soundRole,SOUND_ROLES,appointmentPlan,monthEnd,projectModes,modePriority});
 })(globalThis);

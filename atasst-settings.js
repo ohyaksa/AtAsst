@@ -5,8 +5,8 @@
  ["vehicles","차량 자료 관리","등록 차량 추가·수정","car"],
  ["meeting_dates","집회 일정 관리","날짜 및 집회 유형","calendar"],
  ["seats","좌석 배치 관리","좌석 및 기타 공간 자료","seat"],
- ["appointments","임명표 관리","기존 임명 자료 추가·수정","calendar"],
- ["excel","Excel 자료 관리","5종 파일 백업 및 불러오기","file"],
+ ["appointments","임명표 관리","프로·안내인·확성부 임명 추가·수정","calendar"],
+ ["excel","Excel 자료 관리","6종 파일 백업 및 불러오기","file"],
  ["versions","데이터 버전 관리","현재 서버 버전 및 자료 확인","database"],
  ["haptic","진동 설정 및 시험","버튼별 진동 작동 확인","vibrate"],
  ["permissions","사용자 및 권한 관리","현재 관리자 권한 확인","shield"]];

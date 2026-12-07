@@ -311,3 +311,9 @@
 
 #panel .at-version-restore{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;max-width:100%;margin:10px 0}
 #panel .at-version-restore :is(select,input,button){box-sizing:border-box;width:100%;min-width:0;min-height:44px;font-size:16px}
+
+/* Sound appointments: six stable duty slots, two columns on mobile. */
+#panel .real-sound-section{margin:5px 0;padding:6px;background:#eef4fa;border:1px solid #c2d3e4;border-radius:7px;color:#233f59;font-size:12px}
+#panel .real-sound-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:5px}
+#panel .real-sound-cell{min-width:0;display:flex;flex-direction:column;gap:2px;overflow-wrap:anywhere;padding:4px;background:#fff;border-radius:4px}
+#panel .real-sound-cell strong{font-size:11px}
