@@ -11,6 +11,7 @@ on:
       - 'attendance-*.mjs'
       - 'public-talk-db-candidate.mjs'
       - 'atasst-final-excel-candidate.mjs'
+      - 'atasst-reference-backup-candidate.mjs'
       - 'source-intake-105.js'
       - 'closed-stats-ui.mjs'
       - 'server/**'

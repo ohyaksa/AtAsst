@@ -55,6 +55,10 @@ async function readXlsx(buf,partId=null){
  }
  const data={schema:SCHEMA,source_note:"AtAsst 엑셀 입력 후보"};
  const guide=await table("안내");const meta=Object.fromEntries(guide.map(r=>r.values.slice(0,2)));const part=partSpec(partId);
+ if(meta.schema==="atasst-full-reference-backup-v2"){
+  const {readReferenceBackup}=await import("./atasst-reference-backup-candidate.mjs");
+  return readReferenceBackup({meta,partId,sheetNames:[...sheets.keys()],table,SPECS,canonical});
+ }
  if(meta.schema==="atasst-excel-design-v2"){
   const {readFinalDesign}=await import("./atasst-final-excel-candidate.mjs");
   return readFinalDesign({meta,partId,sheetNames:[...sheets.keys()],table,SPECS});
@@ -151,7 +155,7 @@ async function mergeAppointmentsByDate(base,imported,id,decide=()=>false,resolve
   if(["guides","sound"].includes(id))imported={...imported,import_schema:"atasst-horizontal-duty-v1"};
   else{
    req(imported.part===id&&["program_weekday","program_weekend"].includes(id),"임명표 종류 오류");
-   req(!imported.public_talk_rows?.length,"공개 강연 포함 자료는 통합 DB 저장 경로 검증 후 반영 가능합니다");
+   req(id!=="program_weekend","주말 v2 자료는 공개 강연과의 통합 DB 저장 경로 검증 후 반영 가능합니다");
    imported={...imported,appointments:expandProgramRows(imported.program_rows,id,{people:base.people,meetingDates:base.meeting_dates,resolveName})};
   }
  }
@@ -298,7 +302,7 @@ function create({make,button,authorized,refresh,readState,save,afterSave,restore
    const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="AtAsst_전체원본자료_v"+server.revision+".xlsx";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);notice="전체 Excel 원본 자료 백업 요청 완료 · 버전 "+server.revision;
   }catch(err){if(active(e))notice="전체 백업 실패: "+String(err.message).slice(0,150);}finally{if(active(e)){busy=false;refresh();}}
  }
- async function choose(file,restore=false){if(!authorized()||busy||!file)return;if(draft&&!confirm("현재 편집표를 Excel 자료로 교체할까요? 아직 저장하지 않은 변경은 사라집니다."))return;const e=epoch;busy=true;notice="엑셀 읽는 중";refresh();try{req(/\.xlsx$/i.test(file.name)&&file.size<=8*1024*1024,".xlsx 파일(8MB 이하)만 허용");const candidate=await readXlsx(await file.arrayBuffer());await envelope(candidate);if(!active(e))return;
+ async function choose(file,restore=false){if(!authorized()||busy||!file)return;if(draft&&!confirm("현재 편집표를 Excel 자료로 교체할까요? 아직 저장하지 않은 변경은 사라집니다."))return;const e=epoch;busy=true;notice="엑셀 읽는 중";refresh();try{req(/\.xlsx$/i.test(file.name)&&file.size<=8*1024*1024,".xlsx 파일(8MB 이하)만 허용");const candidate=await readXlsx(await file.arrayBuffer());req(candidate?.schema!=="atasst-full-reference-backup-v2","확장 백업은 전용 통합 복원 경로 검증 후 복원 가능합니다");await envelope(candidate);if(!active(e))return;
  if(restore){req(candidate.backup,"검증된 전체 백업 파일을 선택하세요");const server=await readState();if(!active(e))return;const plan=await prepareFullRestore(candidate,server);if(!active(e))return;base=server;knownBase={revision:server.revision,sha256:server.sha256};serverStatus="서버 연결 완료 · 현재 버전 "+server.revision;notice="백업 무결성 확인 · "+Object.entries(plan.counts).map(([k,v])=>SPECS.find(x=>x[1]===k)[0]+" "+v.before+"→"+v.after).join(" · ");}
  else{req(!candidate.backup,"전체 백업 파일은 전체자료 복원하기에서 선택하세요");}
  draft=candidate;origin=restore?"restore":"excel";approvedPayload=null;fileName=file.name;validation="PASS";tab=0;
