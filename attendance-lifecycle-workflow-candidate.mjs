@@ -1,3 +1,4 @@
+import {readPinnedAttendanceSource} from './attendance-pinned-source-candidate.mjs';
 // Disabled orchestration for smartphone attendance lifecycle. Not a new Rules
 // authority. A UI must supply a live session guard and unsaved-input guard.
 import './real-source-103.js';
@@ -68,7 +69,7 @@ export function createAttendanceLifecycleWorkflow({db,sdk,session,canMutate,enab
  }
  async function pinnedInput(selection){
   return run(async(g,n)=>{const s=await snapshot(g,n,selection.day);expected(s,selection,'OPEN');
-   const raw=await read(g,n,'sourceImportBatches',s.sourceSha);check(raw?.sha256===s.sourceSha,'LIFECYCLE_PINNED_SOURCE_MISSING');
+   const raw=await readPinnedAttendanceSource({db,doc:sdk.doc,digest:s.sourceSha,read:async ref=>{guard(g,n);const snap=await sdk.getDocFromServer(ref);guard(g,n);check(snap.metadata?.fromCache===false&&!snap.metadata.hasPendingWrites,'LIFECYCLE_UNVERIFIED_READ');return snap.exists()?snap.data():null;}});check(raw?.sha256===s.sourceSha,'LIFECYCLE_PINNED_SOURCE_MISSING');
    const source=await globalThis.AtRealSource103.decode(raw),binding=bindingFromSource(source,s.sourceSha,s.selectedModes);
    const v=await read(g,n,'attendanceMeetings',s.meetingId,'attendanceRevisions',s.revisionId);validateBinding(binding,v);
    const after=await snapshot(g,n,s.day);expected(after,s,'OPEN');return {source,sourceSha:s.sourceSha,selection:after};

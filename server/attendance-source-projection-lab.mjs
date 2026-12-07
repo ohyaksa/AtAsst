@@ -6,11 +6,10 @@ import {projectAttendanceSourceCandidate} from '../attendance-source-projection-
 const project='demo-atasst-draft-010',check=(x,c)=>{if(!x)throw Error(c)};
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const hash=s=>createHash('sha256').update(s).digest('hex');
-export async function stageAttendanceSourceProjectionLab({db,projectId,expectedSourceSha,expectedSourceRevision,meetingDate,meetingType,confirmed=false}){
+export async function readProjectionPlanLab({db,tx,projectId,expectedSourceSha,expectedSourceRevision,meetingDate,meetingType,confirmed=false}){
  check(db?.projectId===project&&projectId===project&&process.env.ATASST_DRAFT_CONFIRM===project&&process.env.FIRESTORE_EMULATOR_HOST==='127.0.0.1:8080','PROJECTION_LAB_ONLY');
  check(confirmed===true&&sha(expectedSourceSha)&&Number.isSafeInteger(expectedSourceRevision)&&expectedSourceRevision>0,'PROJECTION_CONFIRMATION');
  const stage=db.doc('excelReferenceLab/current');
- return db.runTransaction(async tx=>{
   const [headSnap,gateSnap,epochSnap,legacySnap]=await Promise.all([tx.get(stage),tx.get(db.doc('sparkSourceActivity/current')),tx.get(db.doc('sparkMembershipEpoch/current')),tx.get(db.doc('sourceImportState/current'))]);
   const h=headSnap.data(),gate=gateSnap.data(),epoch=epochSnap.data(),legacy=legacySnap.data();
   check(h?.sourceSha===expectedSourceSha&&h.sourceRevision===expectedSourceRevision&&sha(h.original)&&sha(h.manifest)&&sha(h.layout),'PROJECTION_REFERENCE_STALE');
@@ -37,10 +36,15 @@ export async function stageAttendanceSourceProjectionLab({db,projectId,expectedS
   // This is a separate candidate namespace. No live pointer is switched.
   // Different full reference versions or source epochs get independent receipts.
   const provenance={fullSourceSha:h.sourceSha,fullSourceRevision:h.sourceRevision,legacySourceSha:legacy.sha256,legacySourceRevision:legacy.revision,membershipEpoch:epoch.version,activityVersion:gate.version,meetingDate,meetingType,projectionSha:plan.raw.sha256};
-  const receiptId=hash(JSON.stringify(provenance)),ref=db.doc('attendanceSourceProjectionLab/'+receiptId),prior=await tx.get(ref);
-  const record={...plan,provenance,receiptId};
+  const receiptId=hash(JSON.stringify(provenance));
+  return {...plan,provenance,receiptId};
+}
+export async function stageAttendanceSourceProjectionLab(req){
+ const {db}=req;
+ return db.runTransaction(async tx=>{
+  const record=await readProjectionPlanLab({...req,tx}),{receiptId,provenance}=record,ref=db.doc('attendanceSourceProjectionLab/'+receiptId),prior=await tx.get(ref);
   if(prior.exists)check(isDeepStrictEqual(prior.data(),record),'PROJECTION_RECEIPT_COLLISION');
   else tx.create(ref,record);
-  return {receiptId,projectionSha:plan.raw.sha256,fullSourceSha:h.sourceSha,counts:plan.counts,bytes:plan.bytes,activationAllowed:false};
+  return {receiptId,projectionSha:record.raw.sha256,fullSourceSha:provenance.fullSourceSha,counts:record.counts,bytes:record.bytes,activationAllowed:false};
  });
 }

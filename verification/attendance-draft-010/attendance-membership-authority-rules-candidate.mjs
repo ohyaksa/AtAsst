@@ -24,6 +24,25 @@ export function attendanceMembershipAuthorityRulesCandidate(){
 `;
  attendance=once(attendance,'  function approvedDay(day){',a+'  function approvedDay(day){');
  attendance=once(attendance,'currentAnchorBinding(day,a) &&','currentAnchorBinding(day,a) && currentMembershipEpoch(day) && currentReferenceSource(a) &&');
+ const projectedHelper=`  // Protected projected first revision created by trusted isolated provisioner only.
+  function projectedInitial(meet,v){
+   let p=get(/databases/$(database)/documents/attendanceProjectedDays/$(meet.meeting_date)).data;
+   let legacy=get(statePath()).data;
+   return v.revision_no==1 && v.get('projected_source_receipt_id','')==p.receiptId &&
+    p.schema=='atasst-projected-meeting-lab-v1' && p.day==meet.meeting_date && p.meetingId==meet.meeting_id &&
+    p.revisionId==v.revision_id && p.projectionSha==v.source_sha256 && p.manifestSha==v.approved_manifest_sha256 &&
+    p.legacySourceSha==v.projected_legacy_source_sha256 && p.legacySourceRevision==v.projected_legacy_source_revision &&
+    legacy.sha256==p.legacySourceSha && legacy.revision==p.legacySourceRevision &&
+    held(get(activityPath()).data,meet.meeting_id,v.revision_id);
+  }
+  match /attendanceProjectedDays/{day}{allow get: if master();allow list,create,update,delete: if false;}
+  match /attendanceProjectedBatches/{h}{allow get: if master() && sha(h);allow list,create,update,delete: if false;}
+`;
+ attendance=once(attendance,'  function approvedDay(day){',projectedHelper+'  function approvedDay(day){');
+ attendance=once(attendance,'get(statePath()).data.sha256==v.source_sha256 || pinnedCorrection(meet,v)','get(statePath()).data.sha256==v.source_sha256 || pinnedCorrection(meet,v) || projectedInitial(meet,v)');
+ const projectedFence='get(statePath()).data.sha256==v.source_sha256 || correctionContext(meet,v,m,r)';
+ if(attendance.split(projectedFence).length!==3)throw Error('PROJECTED_FENCE_COUNT');
+ attendance=attendance.split(projectedFence).join(projectedFence+' || projectedInitial(meet,v)');
  let member=readFileSync(new URL('./firestore.membership-admin-lab.rules',import.meta.url),'utf8');
  const predicate="a.get('must_change_password', a.role == 'ADMIN') == false && ((a.role != 'ADMIN' && a.get('auth_not_before', null) == null) || (a.auth_not_before is int && a.auth_not_before > 0 && request.auth.token.get('auth_time',0) is int && request.auth.token.get('auth_time',0) > a.auth_not_before))";
  member=once(member,'return safe(a.person_id)','return safe(a.person_id) && '+predicate);

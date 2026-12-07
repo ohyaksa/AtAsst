@@ -12,6 +12,7 @@ import {createReferenceExcelLab} from '../../server/reference-excel-lab.mjs';
 import {assertCurrentReferenceLinkLab} from '../../server/reference-attendance-link-lab.mjs';
 import {stageAttendanceSourceProjectionLab} from '../../server/attendance-source-projection-lab.mjs';
 import {projectAttendanceSourceCandidate} from '../../attendance-source-projection-candidate.mjs';
+import {provisionProjectedMeetingLab} from '../../server/projected-meeting-provision-lab.mjs';
 import {publishManifestLab} from '../../server/manifest-publisher-lab.mjs';
 import {createAttendanceLifecycleWorkflow} from '../../attendance-lifecycle-workflow-candidate.mjs';
 import {createObservationStore,bindingFromSource} from '../../attendance-mode-store.mjs';
@@ -111,4 +112,39 @@ test('actual staged Work snapshot projection verifies partition, source version 
  try{await assert.rejects(stageAttendanceSourceProjectionLab(req),/ATTENDANCE_ACTIVE/);}finally{await gate.update({active_meeting_id:null,active_revision_id:null});}
  const head=(await db.doc('excelReferenceLab/current').get()).data(),original=db.doc('excelReferenceLab/current/originals/'+head.original),old=(await original.get()).data();
  await original.update({body:'{}'});try{await assert.rejects(stageAttendanceSourceProjectionLab(req),/OBJECT_INVALID/);}finally{await original.set(old);}
+});
+
+test('trusted projected-day provisioning, protected mode observations, closure and historical reopen keep full source unchanged',async()=>{
+ const x=await seed('projected-provision');await x.update();
+ const latest=(await x.api.load({token:x.token})).sourceState,req={db,types,projectId:project,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,meetingDate:x.day,meetingType:'WEEKEND',confirmed:true};
+ const staged=await stageAttendanceSourceProjectionLab(req);
+ const args={...req,auth:getAuth(app),token:x.token,receiptId:staged.receiptId,selectedModes:[1],enabled:true};
+ await assertFails(sdk.setDoc(sdk.doc(x.d,'attendanceProjectedDays',x.day),{receiptId:staged.receiptId}));
+ await assertFails(sdk.setDoc(sdk.doc(x.d,'attendanceProjectedBatches',staged.projectionSha),{sha256:staged.projectionSha}));
+ await assert.rejects(provisionProjectedMeetingLab({...args,enabled:false}),/LAB_ONLY/);
+ await assert.rejects(provisionProjectedMeetingLab({...args,receiptId:'0'.repeat(64)}),/STAGED_PLAN_STALE/);
+ const created=await provisionProjectedMeetingLab(args);
+ assert.equal(created.sourceSha,staged.projectionSha);
+ let s=await x.flow.inspect(x.day),p=await x.flow.pinnedInput(s);
+ assert.equal(s.state,'OPEN');assert.deepEqual(p.source.appointments,latest.data.appointments);
+ const store=createObservationStore({db:x.d,sdk,getUid:()=>x.uid,sessionValid:u=>u===x.uid});
+ const ctx=await store.connect(s.meetingId,s.revisionId,bindingFromSource(p.source,p.sourceSha,s.selectedModes));
+ await store.save(ctx,1,{counts:[0,1,0,0,0,0],expectedRevision:0,operationId:'projected-first'});
+ s=await x.flow.lock(s,{confirmed:true});let v=await x.flow.review(s),proof;
+ do{proof=await x.flow.advanceProof(s,{steps:4});}while(!proof.observationProofComplete);
+ assert.equal((await x.flow.close(s,{token:v.token,confirmed:true})).totals.total,1);
+ const original=(await db.doc('attendanceMeetings/'+s.meetingId+'/attendanceRevisions/rev-1').get()).data();
+ s=await x.flow.inspect(x.day);s=await x.flow.beginReopen(s,{confirmed:true});let copy;
+ do{copy=await x.flow.advanceCopy(s,{steps:4});}while(!copy.copyComplete);
+ s=await x.flow.activateCopy(s,{confirmed:true});p=await x.flow.pinnedInput(s);
+ assert.equal(p.sourceSha,created.sourceSha);
+ const c2=await store.connect(s.meetingId,s.revisionId,bindingFromSource(p.source,p.sourceSha,s.selectedModes));
+ await store.save(c2,1,{counts:[0,2,0,0,0,0],expectedRevision:1,operationId:'projected-second'});
+ s=await x.flow.lock(s,{confirmed:true});v=await x.flow.review(s);
+ do{proof=await x.flow.advanceProof(s,{steps:4});}while(!proof.observationProofComplete);
+ assert.equal((await x.flow.close(s,{token:v.token,confirmed:true})).totals.total,2);
+ assert.deepEqual((await db.doc('attendanceMeetings/'+s.meetingId+'/attendanceRevisions/rev-1').get()).data(),original);
+ assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
+ assert.deepEqual((await db.doc('sourceImportBatches/'+x.raw.sha256).get()).data(),x.raw);
+ assert.equal((await x.api.load({token:x.token})).sourceState.sha256,latest.sha256);
 });

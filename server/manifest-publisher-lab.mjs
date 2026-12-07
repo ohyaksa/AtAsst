@@ -10,7 +10,7 @@ const exact=(x,keys)=>x&&Object.keys(x).length===keys.length&&keys.every(k=>Obje
 const sameTime=(a,b)=>a===null||b===null?a===b:typeof a?.isEqual==='function'&&a.isEqual(b);
 // The new epoch-bound publisher requires complete canonical/read projection
 // equivalence. Never infer missing history from current group or name.
-async function verifyProjectionInventory({db,tx,source,people,history}){
+export async function verifyProjectionInventory({db,tx,source,people,history}){
  const ids=source.people.map(x=>x.person_id),byPerson=new Map(ids.map(p=>[p,new Map()]));
  for(const row of history){
   const map=byPerson.get(row.data?.person_id);
