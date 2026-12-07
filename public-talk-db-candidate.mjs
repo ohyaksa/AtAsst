@@ -60,7 +60,7 @@ export function planTalkChange(state,input,{meetingDates,people,expectedRevision
   kind='EXTERNAL';speakerId=speakerSelection?.id;
   check(id(speakerId),'EXPLICIT_SPEAKER_SELECTION_REQUIRED');
   const existing=state.speakers.find(s=>s.speaker_id===speakerId);
-  if(existing)check(speakerSelection.kind==='EXISTING'&&key(existing)===key({name,congregation}),'EXTERNAL_SPEAKER_MISMATCH');
+  if(existing)check((speakerSelection.kind==='EXISTING'||(speakerSelection.kind==='NEW'&&speakerSelection.confirmNew===true&&state.history.some(h=>h.operation_id===operationId&&h.speaker_id===speakerId)))&&key(existing)===key({name,congregation}),'EXTERNAL_SPEAKER_MISMATCH');
   else{check(speakerSelection.kind==='NEW'&&speakerSelection.confirmNew===true,'NEW_SPEAKER_CONFIRMATION_REQUIRED');next.speakers.push({speaker_id:speakerId,name,congregation});}
  }
  const fields={date:input.date,topic_number:topic.number,title:topic.title,speaker_kind:kind,speaker_id:speakerId,speaker_name:name,congregation,status};
