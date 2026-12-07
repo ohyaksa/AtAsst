@@ -48,13 +48,17 @@ async function readXlsx(buf,partId=null){
  for(const x of tags(book,"sheet")){const name=attr(x,"name"),rid=x.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships","id")||attr(x,"r:id");req(!sheets.has(name),"중복 시트");sheets.set(name,rel.get(rid)?.path);}
  async function table(name){
   req(sheets.get(name),"필수 시트 누락: "+name);const doc=xml(await get(sheets.get(name))),rows=new Map();
-  for(const c of tags(doc,"c")){const ref=attr(c,"r"),m=/^([A-Z]{1,2})([1-9][0-9]{0,4})$/.exec(ref||"");req(m,"셀 주소 오류");let col=0;for(const ch of m[1])col=col*26+ch.charCodeAt(0)-64;const row=Number(m[2]);req(row<=4000&&col<=40,"시트 범위 제한");req(!tags(c,"f").length,"수식 금지: "+name+" "+ref);const type=attr(c,"t"),v=tags(c,"v")[0]?.textContent??"";let value=v;
+  for(const c of tags(doc,"c")){const ref=attr(c,"r"),m=/^([A-Z]{1,3})([1-9][0-9]{0,4})$/.exec(ref||"");req(m,"셀 주소 오류");let col=0;for(const ch of m[1])col=col*26+ch.charCodeAt(0)-64;const row=Number(m[2]);req(row<=4000&&col<=(name==="공개 강연 제목"?512:40),"시트 범위 제한");req(!tags(c,"f").length,"수식 금지: "+name+" "+ref);const type=attr(c,"t"),v=tags(c,"v")[0]?.textContent??"";let value=v;
    if(type==="s"){req(/^\d+$/.test(v)&&Number(v)<shared.length,"공유 문자열 오류");value=shared[Number(v)];}else if(type==="inlineStr")value=tags(c,"t").map(x=>x.textContent).join("");else req(!type||["n","str","b"].includes(type),"지원하지 않는 셀: "+name+" "+ref);
    req(value.length<=8000,"셀 길이 초과");if(!rows.has(row))rows.set(row,[]);req(rows.get(row)[col-1]===undefined,"중복 셀");rows.get(row)[col-1]=value;}
   return [...rows].sort((a,b)=>a[0]-b[0]).map(([n,values])=>({n,values}));
  }
  const data={schema:SCHEMA,source_note:"AtAsst 엑셀 입력 후보"};
  const guide=await table("안내");const meta=Object.fromEntries(guide.map(r=>r.values.slice(0,2)));const part=partSpec(partId);
+ if(meta.schema==="atasst-excel-design-v2"){
+  const {readFinalDesign}=await import("./atasst-final-excel-candidate.mjs");
+  return readFinalDesign({meta,partId,sheetNames:[...sheets.keys()],table,SPECS});
+ }
  if(meta.schema==="atasst-horizontal-duty-v1"){
   req(["guides","sound"].includes(partId)&&meta.part===partId&&sheets.size===2&&sheets.has("임명표"),"가로형 임명표 종류 불일치");
   const {DUTIES}=await import("./public-talk-db-candidate.mjs"),cols=["집회일","집회 종류",...DUTIES[partId]],rows=await table("임명표"),head=rows.find(r=>r.n===1)?.values??[];
@@ -123,6 +127,7 @@ function partData(input,id){
 }
 async function digestPart(input,id){const data=partData(input,id),bytes=new TextEncoder().encode(JSON.stringify(data));return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");}
 async function mergePart(base,imported,id){
+ req(imported?.import_schema!=="atasst-excel-design-v2","최초 설계 양식은 현재 DB 수정용 백업이 아닙니다 · 통합 초기등록/검증 경로 필요");
  checkEditableSource(base);
  const p=partSpec(id);req(p&&imported.part===id,"파일 종류 불일치");
  req(await digestPart(base,id)===imported.part_sha256,"해당 자료가 백업 이후 변경됨 · 최신 파일에서 다시 편집하세요");
@@ -141,6 +146,15 @@ const weekdays=["일요일","월요일","화요일","수요일","목요일","금
 const appointmentKey=x=>JSON.stringify([x.date,x.meeting_type,x.person_id,root.AtRealSource103.appointmentRole(x.assignment_text)||root.AtRealSource103.soundRole(x.assignment_text)||x.assignment_text]);
 const sameRows=(a,b)=>JSON.stringify(a.map(appointmentKey).sort())===JSON.stringify(b.map(appointmentKey).sort());
 async function mergeAppointmentsByDate(base,imported,id,decide=()=>false,resolveName){
+ if(imported?.import_schema==="atasst-excel-design-v2"){
+  const {expandProgramRows}=await import("./atasst-final-excel-candidate.mjs");
+  if(["guides","sound"].includes(id))imported={...imported,import_schema:"atasst-horizontal-duty-v1"};
+  else{
+   req(imported.part===id&&["program_weekday","program_weekend"].includes(id),"임명표 종류 오류");
+   req(!imported.public_talk_rows?.length,"공개 강연 포함 자료는 통합 DB 저장 경로 검증 후 반영 가능합니다");
+   imported={...imported,appointments:expandProgramRows(imported.program_rows,id,{people:base.people,meetingDates:base.meeting_dates,resolveName})};
+  }
+ }
  if(imported?.import_schema==="atasst-horizontal-duty-v1"){
   req(imported.part===id&&["guides","sound"].includes(id),"가로형 임명표 종류 오류");
   const {expandDutyRows}=await import("./public-talk-db-candidate.mjs");
@@ -347,5 +361,5 @@ function create({make,button,authorized,refresh,readState,save,afterSave,restore
  const result=make("p",notice||"파일을 선택하거나 현재 DB를 불러오세요.","at-intake-status");result.setAttribute("role","status");box.append(result);parent.append(box);}
  return {clear,render,openSection,isBusy:()=>busy};
 }
-root.AtSourceIntake105=Object.freeze({readXlsx,canonical,envelope,create,SPECS,PARTS,partData,digestPart,mergePart,mergeAppointmentsByDate,exportPart,exportAppointmentImport,exportHorizontalDuty,exportFull,exportFullBackup,prepareFullRestore});
+root.AtSourceIntake105=Object.freeze({readXlsx,canonical,envelope,create,SPECS,PARTS,partData,digestPart,mergePart,mergeAppointmentsByDate,exportPart,exportAppointmentImport,exportHorizontalDuty,exportFull,exportFullBackup,prepareFullRestore,workbook});
 })(globalThis);

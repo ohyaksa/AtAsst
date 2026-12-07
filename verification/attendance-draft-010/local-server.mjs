@@ -19,7 +19,7 @@ export function serveCandidate(config,port=0){
    if(incoming.method==='GET'){
     const path=new URL(incoming.url,'http://'+host).pathname;
     const file=path==='/'?'index.html':path.slice(1);
-    const allowed=['index.html','theme-102.css','mode1-ui-100.css','mode1-ui-100.js','real-source-103.css','real-source-103.js','source-intake-105.js','public-talk-db-candidate.mjs','atasst-haptic.js','atasst-settings.js','attendance-mode-store.mjs','attendance-release-menu.mjs','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-comparison.mjs','closed-stats-ui.mjs','attendance-spark-statistics-candidate.mjs','server/closed-statistics.mjs','server/mode-summary.mjs','server/canonical-close.mjs'];
+    const allowed=['index.html','theme-102.css','mode1-ui-100.css','mode1-ui-100.js','real-source-103.css','real-source-103.js','source-intake-105.js','public-talk-db-candidate.mjs','atasst-final-excel-candidate.mjs','atasst-haptic.js','atasst-settings.js','attendance-mode-store.mjs','attendance-release-menu.mjs','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-comparison.mjs','closed-stats-ui.mjs','attendance-spark-statistics-candidate.mjs','server/closed-statistics.mjs','server/mode-summary.mjs','server/canonical-close.mjs'];
     if(!allowed.includes(file)){out.writeHead(404);out.end();return;}
     let content=await readFile(new URL('../../'+file,import.meta.url),'utf8');
     if(file==='index.html'){
