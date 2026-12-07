@@ -13,6 +13,7 @@ import {createDirectReferenceReaderCandidate} from '../../atasst-reference-direc
 import {assertCurrentReferenceLinkLab} from '../../server/reference-attendance-link-lab.mjs';
 import {stageAttendanceSourceProjectionLab} from '../../server/attendance-source-projection-lab.mjs';
 import {projectAttendanceSourceCandidate} from '../../attendance-source-projection-candidate.mjs';
+import {createProjectedHorizonLab} from '../../server/projected-horizon-lab.mjs';
 import {provisionProjectedMeetingLab,publishProjectedDayLab} from '../../server/projected-meeting-provision-lab.mjs';
 import {createSparkSeatCycleLab} from '../../server/spark-seat-cycle-lab.mjs';
 import {createCandidateHandler} from '../../server/candidate-handler.mjs';
@@ -29,12 +30,13 @@ before(async()=>{
  env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:attendanceMembershipAuthorityRulesCandidate()}});
 });
 after(async()=>{await env?.cleanup();await db?.terminate();if(app)await deleteApp(app);});
-async function seed(label,multiple=false){
+async function seed(label,multiple=false,futureDays=0){
  await env.clearFirestore();
  const email='link-'+label+'@example.invalid',res=await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=demo-only',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestUri:'http://localhost',postBody:new URLSearchParams({providerId:'google.com',id_token:JSON.stringify({sub:email,email,email_verified:true})}).toString(),returnSecureToken:true})});
  assert(res.ok);const {localId:uid,idToken:token}=await res.json();
  const day=new Date(Date.now()+9*3600000).toISOString().slice(0,10),period=day.slice(0,7),type='WEEKEND',p='p1',g='g1';
  const source={schema:'atasst-private-source-v1',people:[{person_id:p,display_name:'Synthetic member',gender:'남자',group_id:g,group_name:'Synthetic group'}],vehicles:[],meeting_dates:[{date:day,meeting_type:type}],appointments:[{date:day,meeting_type:type,person_id:p,assignment_text:'사회',source_row:1,source_column:1}],seats:['left','center','right'].map((kind,i)=>({seat_id:'s'+i,kind,label:'S'+i,source_row:1,source_col:i+1,source_col_span:1})),source_files:[]};
+ for(let i=1;i<=futureDays;i++){const d=new Date(Date.parse(day)+i*7*86400000).toISOString().slice(0,10);source.meeting_dates.push({date:d,meeting_type:type});}
  if(multiple)source.people.push({person_id:'p2',display_name:'Synthetic second',gender:'여자',group_id:g,group_name:'Synthetic group'});
  if(multiple===3)source.people.push({person_id:'p3',display_name:'Synthetic third',gender:'남자',group_id:g,group_name:'Synthetic group'});
  const payload_json=JSON.stringify(source),sha256=createHash('sha256').update(payload_json).digest('hex'),raw={schema:source.schema,sha256,payload_json};
@@ -311,5 +313,25 @@ test('direct protected monthly and complete reference reads without server endpo
  await assertFails(sdk.updateDoc(sdk.doc(x.d,'excelReferenceLab','current','manifests',head.manifest),{body:'{}'}));
  await manifestRef.update({body:'{}'});try{await assert.rejects(reader.month(period),/OBJECT_HASH/);}finally{await manifestRef.set(old);}
  same=false;await assert.rejects(reader.load(),/NOT_AUTHORIZED/);
+ assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
+});
+
+test('bounded trusted horizon prepares only actual dates, resumes by cursor and stops when source changes',async()=>{
+ const x=await seed('horizon',false,3),api=createProjectedHorizonLab({db,types,auth:getAuth(app),projectId:project,enabled:true}),latest=(await x.api.load({token:x.token})).sourceState;
+ const from=x.day,to=x.source.meeting_dates.at(-1).date,request={token:x.token,from,to,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision};
+ const p=await api.preview(request);assert.equal(p.plan.days.length,4);assert.deepEqual(p.plan.days.map(d=>d.day),x.source.meeting_dates.map(d=>d.date));
+ assert.equal((await db.collection('attendanceProjectedDays').get()).size,0);
+ const args={token:x.token,plan:p.plan,expectedDigest:p.digest,confirmed:true};
+ await assert.rejects(api.prepare({...args,count:9}),/HORIZON_CONFIRMATION/);
+ const first=await api.prepare({...args,count:2});assert.equal(first.nextIndex,2);assert.equal(first.completed.length,2);
+ const again=await api.prepare({...args,count:2});assert.deepEqual(again,first);
+ assert.equal((await db.collection('attendanceMeetingDays').get()).size,0);
+ const old=await db.doc('attendanceProjectedDays/'+from).get();await x.update();
+ await assert.rejects(api.prepare({...args,startIndex:2,count:2}),/HORIZON_SOURCE_STALE/);
+ const newer=(await x.api.load({token:x.token})).sourceState,next=await api.preview({...request,expectedSourceSha:newer.sha256,expectedSourceRevision:newer.revision});
+ const second=await api.prepare({token:x.token,plan:next.plan,expectedDigest:next.digest,startIndex:0,count:4,confirmed:true});
+ assert.equal(second.nextIndex,4);assert.equal((await db.collection('attendanceProjectedDays').get()).size,4);
+ assert.equal((await db.collection('attendanceMeetingDays').get()).size,0);
+ assert.equal((await db.doc('attendanceSourceProjectionLab/'+old.data().receiptId).get()).exists,true);
  assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
 });
