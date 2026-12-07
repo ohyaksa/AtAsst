@@ -13,6 +13,8 @@ on:
       - 'public-talk-db-candidate.mjs'
       - 'atasst-final-excel-candidate.mjs'
       - 'atasst-reference-backup-candidate.mjs'
+      - 'atasst-public-talk-ui-candidate.mjs'
+      - 'atasst-spark-weekend-commit-candidate.mjs'
       - 'atasst-*.js'
       - 'attendance-*.mjs'
       - 'closed-stats-ui.mjs'

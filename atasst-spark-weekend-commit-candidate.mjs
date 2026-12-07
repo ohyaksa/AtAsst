@@ -26,7 +26,7 @@ export async function talkBatchCandidate(state){
  check(enc.encode(payload_json).length<=262143,'TALK_BATCH_CAPACITY');
  return {schema:'atasst-public-talk-v1',sha256:await hash(payload_json),catalog_sha256:await shaState(state.topics),payload_json};
 }
-async function decodeTalk(raw){
+export async function decodeTalk(raw){
  check(raw?.schema==='atasst-public-talk-v1'&&sha(raw.sha256)&&sha(raw.catalog_sha256)&&typeof raw.payload_json==='string'&&enc.encode(raw.payload_json).length<=262143&&await hash(raw.payload_json)===raw.sha256,'TALK_BATCH_INVALID');
  const state=JSON.parse(raw.payload_json);strictTalk(state);
  check(await shaState(state.topics)===raw.catalog_sha256,'CATALOG_DIGEST_MISMATCH');return state;

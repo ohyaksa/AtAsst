@@ -294,7 +294,7 @@ function create({make,button,authorized,refresh,readState,save,afterSave,restore
 
  async function downloadAppointmentTemplate(id){
   if(!authorized()||busy||!dateMergeScope(id))return;
-  try{const blob=["guides","sound"].includes(id)?await exportHorizontalDuty(null,id):exportAppointmentImport(id);if(!authorized())return;const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=partSpec(id).filename.replace(/\.xlsx$/,"_신규입력양식.xlsx");document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);notice="신규 임명표 입력 양식 다운로드 요청 완료";refresh();}catch(err){notice="양식 생성 실패: "+String(err.message).slice(0,150);refresh();}
+  try{const blob=id==="program_weekend"?(await import("./atasst-final-excel-candidate.mjs")).exportWeekendNumberTemplate(workbook):["guides","sound"].includes(id)?await exportHorizontalDuty(null,id):exportAppointmentImport(id);if(!authorized())return;const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=partSpec(id).filename.replace(/\.xlsx$/,"_신규입력양식.xlsx");document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);notice="신규 임명표 입력 양식 다운로드 요청 완료";refresh();}catch(err){notice="양식 생성 실패: "+String(err.message).slice(0,150);refresh();}
  }
  async function backupFull(){
   if(!authorized()||busy)return;const e=epoch;busy=true;refresh();
