@@ -11,7 +11,7 @@ export function createLockProofCandidate({db,sdk,getUid,sessionValid,enabled=fal
  function validate(v,m,r,version,operationId){
   check(v?.state==='LOCKED_REVIEW'&&v.lock_contract==='spark-lock-v1'&&v.meeting_id===m&&v.revision_id===r&&v.version===version&&v.lock_operation_id===operationId&&/^[a-f0-9]{64}$/.test(v.source_sha256),'PROOF_LOCK_CHANGED');
   check(Array.isArray(v.selected_modes)&&v.selected_modes.length>0&&v.selected_modes.length<=3&&new Set(v.selected_modes).size===v.selected_modes.length&&v.selected_modes.every(n=>[1,2,3].includes(n))&&Array.isArray(v.roster_ids)&&v.roster_ids.length<=150&&new Set(v.roster_ids).size===v.roster_ids.length&&v.roster_ids.every(id),'PROOF_MANIFEST_INVALID');
-  return v.selected_modes.length+(v.selected_modes.some(n=>n!==1)?v.roster_ids.length:0);
+  return v.selected_modes.reduce((n,mode)=>n+(mode===1?1:3),0)+(v.selected_modes.some(n=>n!==1)?v.roster_ids.length:0);
  }
  function progress(p,v,total){
   if(!p)return null;
