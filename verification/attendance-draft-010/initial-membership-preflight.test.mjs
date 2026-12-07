@@ -1,7 +1,9 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {initializeApp,deleteApp} from 'firebase-admin/app';
-import {getFirestore} from 'firebase-admin/firestore';
+import {getFirestore,Timestamp} from 'firebase-admin/firestore';
+import {createInitialMembershipApplyLab} from '../../server/initial-membership-apply-lab.mjs';
+import {publishManifestLab} from '../../server/manifest-publisher-lab.mjs';
 import {createHash} from 'node:crypto';
 import {prepareInitialMembershipLab} from '../../server/initial-membership-preflight-lab.mjs';
 const project='demo-atasst-draft-010',day='2027-01-10',hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
@@ -36,4 +38,34 @@ test('reject missing evidence, changed digest, unverified date, overlap, mismatc
  const orphan=db.doc('attendanceParticipants/phantom/groupMemberships/orphan');await orphan.create({fixture:true});try{await assert.rejects(prepareInitialMembershipLab(req),/ORPHAN_PROJECTION_REVIEW/);}finally{await orphan.delete();}
  await db.doc('people/p0').update({user_account_uid:'other'});try{await assert.rejects(prepareInitialMembershipLab(req),/ACCOUNT_LINK_MISMATCH/);}finally{await db.doc('people/p0').update({user_account_uid:'master'});}
  assert.equal((await db.doc('sparkMembershipEpoch/current').get()).exists,false);
+});
+
+test('staged create-only registration resumes after interruption, blocks drift, checks inventory and publishes a separate trusted manifest',async()=>{
+ const make=()=>createInitialMembershipApplyLab({db,types:{Timestamp},enabled:true}),api=make(),op='synthetic-bootstrap';
+ await assert.rejects(api.stage(req,{operationId:op}),/STAGE_CONFIRMATION/);
+ let s=await api.stage(req,{operationId:op,confirmed:true});assert.equal(s.state,'STAGED');assert.equal(s.plannedCreates,752);assert.equal(s.totalChunks,8);
+ assert.equal((await db.collection('people').get()).size,1);
+ await assert.rejects(api.finalize({operationId:op,confirmed:true}),/APPLY_INCOMPLETE/);
+ await assert.rejects(api.stage(req,{operationId:'other',confirmed:true}),/STAGE_EXISTS/);
+ s=await api.applyNext({operationId:op,expectedIndex:0,confirmed:true});assert.equal(s.nextIndex,1);
+ const fresh=make();assert.equal((await fresh.inspect(op)).nextIndex,1);
+ await assert.rejects(fresh.applyNext({operationId:op,expectedIndex:0,confirmed:true}),/STALE_CURSOR/);
+ await db.doc('people/p0').update({display_name:'Tampered'});
+ try{await assert.rejects(fresh.applyNext({operationId:op,expectedIndex:1,confirmed:true}),/BASELINE_CHANGED/);}finally{await db.doc('people/p0').update({display_name:'Synthetic 0'});}
+ assert.equal((await fresh.inspect(op)).nextIndex,1);
+ const staged=db.doc('membershipBootstrapLab/current/chunks/1'),original=(await staged.get()).data();
+ await staged.update({body:'[]'});try{await assert.rejects(fresh.applyNext({operationId:op,expectedIndex:1,confirmed:true}),/CHUNK_INVALID/);}finally{await staged.set(original);}
+ const colliding=JSON.parse(original.body)[0],collision=db.doc(colliding.path);
+ await collision.create({syntheticCollision:true});try{await assert.rejects(fresh.applyNext({operationId:op,expectedIndex:1,confirmed:true}),/TARGET_COLLISION/);}finally{await collision.delete();}
+ while(s.nextIndex<s.totalChunks)s=await fresh.applyNext({operationId:op,expectedIndex:s.nextIndex,confirmed:true});
+ assert.equal((await db.doc('sparkMembershipEpoch/current').get()).exists,false);
+ const extra=db.doc('groups/extra');await extra.create({fixture:true});
+ try{await assert.rejects(fresh.finalize({operationId:op,confirmed:true}),/FINAL_INVENTORY_MISMATCH/);}finally{await extra.delete();}
+ const result=await fresh.finalize({operationId:op,confirmed:true});assert.equal(result.state,'APPLIED');assert.equal(result.activationAllowed,false);
+ assert.equal((await db.collection('people').get()).size,150);assert.equal((await db.collection('personGroupMemberships').get()).size,150);
+ assert.deepEqual((await db.doc('people/p0').get()).data(),{person_id:'p0',display_name:'Synthetic 0',is_active:true,user_account_uid:'master'});
+ assert.equal((await db.doc('sparkMembershipEpoch/current').get()).data().version,0);
+ assert.equal((await db.doc('sparkDayManifestPointers/'+day).get()).exists,false);
+ const published=await publishManifestLab({db,types:{Timestamp},projectId:project,meetingDate:day,meetingType:'WEEKEND',expectedSourceSha:req.expectedSourceSha,expectedSourceRevision:1,confirmed:true,requireMembershipEpoch:true});
+ assert.equal(published.manifestSha,result.manifestSha);assert.equal(published.personCount,150);
 });
