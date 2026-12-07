@@ -181,7 +181,7 @@ function render(){
 
  if(page!=="attendance"){
   const h=document.createElement("h2");h.textContent=({appointments:"임명관리",vehicles:"차량관리",statistics:"통계",settings:"설정"})[page];panel.append(h);
-  if(page==="settings"&&verified&&settingsMenu){settingsMenu.render(panel);}else if(page==="statistics"&&verified&&closedStats){closedStats.render(panel);}else if(ops)ops.renderPage(panel,page);else panel.append(make("p","실제 자료 연결 모듈을 불러오지 못했습니다.","hint"));if(page==="appointments"&&verified&&releaseMenu)releaseMenu.appointment(panel);return;
+  if(page==="settings"&&verified&&settingsMenu){settingsMenu.render(panel);}else if(page==="statistics"&&verified&&closedStats){closedStats.render(panel);}else if(ops)ops.renderPage(panel,page);else panel.append(make("p","실제 자료 연결 모듈을 불러오지 못했습니다.","hint"));if(localRelease&&page==="appointments"&&verified&&releaseMenu)releaseMenu.appointment(panel);return;
  }
  const selector=make("div",undefined,"modes at-direct-modes");
  for(const n of verified?[1,2,3]:[1]){const b=trialButton(({"1":"1 숫자","2":"2 명단","3":"3 좌석"})[n],()=>{if(!verified&&n!==1||n===mode||!canLeave("attendance",n))return;globalThis.AtHaptic?.play("select");if(!selectedModes.includes(n)){selectedModes=selectedModes.length>1?permittedModes(verified,[...selectedModes,n]):[n];}mode=n;render();});b.setAttribute("aria-pressed",String(mode===n));selector.append(b);}
@@ -338,16 +338,26 @@ try {
  // Hard release gate: production Rules and manifest are not yet verified.
  const DRAFT_CANDIDATE_UI_ENABLED=false;
  const CLOSED_STATS_ENABLED=false; // Only after published Rules and official data mapping verified.
+ const OPERATIONAL_ATTENDANCE_ENABLED=false; // Separate approval; do not infer an endpoint.
+ const OPERATIONAL_ATTENDANCE_ENDPOINT=null;
+ const operationalRelease=!localRelease&&OPERATIONAL_ATTENDANCE_ENABLED===true&&DRAFT_CANDIDATE_UI_ENABLED&&CLOSED_STATS_ENABLED;
+ if(OPERATIONAL_ATTENDANCE_ENABLED&&!localRelease&&!operationalRelease)throw Error("OPERATIONAL_GATES_INCOMPLETE");
  if(CLOSED_STATS_ENABLED||localRelease){const {createClosedStatsReader,createClosedStatsUI}=await import('./closed-stats-ui.mjs');const authorized=()=>verified&&auth.currentUser?.uid===approvedUid;closedStats=createClosedStatsUI({make,button:trialButton,authorized,reader:createClosedStatsReader({db,sdk:dbSdk,authorized}),today:kstDate});}
  if(DRAFT_CANDIDATE_UI_ENABLED||localRelease){
   const [{createObservationStore},{createAttendanceRuntime}]=await Promise.all([import("./attendance-mode-store.mjs"),import("./attendance-runtime.mjs")]);
-  const store=createObservationStore({db,sdk:dbSdk,getUid:()=>approvedUid,rotateSeats:localRelease?req=>releaseCall("/attendance/rotate",req):null,sessionValid:uid=>verified&&uid===approvedUid&&auth.currentUser?.uid===uid});
+  const store=createObservationStore({db,sdk:dbSdk,getUid:()=>approvedUid,rotateSeats:(localRelease||operationalRelease)?req=>releaseCall("/attendance/rotate",req):null,sessionValid:uid=>verified&&uid===approvedUid&&auth.currentUser?.uid===uid});
   let lastProjection=false;
   draftBridge=createAttendanceRuntime({store,source:()=>ops.draftSource(),today:()=>ops.todayMeeting(historical?.date??kstDate()),capture:n=>n===1?{mode:1,counts:[...counts]}:ops.captureDraft(n),restore:(n,b)=>{if(n===1){counts.splice(0,6,...b.counts);if(page==="attendance"&&mode===1){for(const [i,input] of [...panel.querySelectorAll(".at-count-value")].entries())input.value=String(counts[i]);const total=panel.querySelector(".at-mode1-total");if(total){const a=counts.slice(0,5).reduce((x,y)=>x+y,0);total.replaceChildren(make("strong","대면 "+a+"명"),make("strong","줌 "+counts[5]+"명"),make("strong","총 참석 "+(a+counts[5])+"명"));}}}else ops.restoreDraft(n,b);},isPending:n=>pendingModes.has(n),clearPending:n=>pendingModes.delete(n),authorized:()=>verified&&auth.currentUser?.uid===approvedUid,linkedModes:()=>selectedModes,notify:s=>{updateSaveStatus();if(!verified)return;const save=document.getElementById("at-draft-save");if(save)save.disabled=s.mode!==mode||s.busy||s.blocked||s.offline||s.dayChanged;const line=document.getElementById("at-draft-sync-status");if(line)line.textContent=draftSyncText(s);const projection=!s.serverAttempted||s.projectionReady&&s.mode===mode;if(projection!==lastProjection){lastProjection=projection;ops.refreshProjection();}}});
  }
- if(localRelease){
+ if(localRelease||operationalRelease){
   const {createReleaseMenu}=await import('./attendance-release-menu.mjs');
-  releaseCall=async(path,body)=>{const g=sessionGuard();if(!g.same())throw Error('STALE_SESSION');
+  if(operationalRelease){
+   const {createOperationalAttendanceClient}=await import('./attendance-operational-client.mjs');
+   const client=createOperationalAttendanceClient({enabled:true,endpointOrigin:OPERATIONAL_ATTENDANCE_ENDPOINT,
+    allowedPaths:['/attendance/provision','/attendance/preview','/attendance/freeze','/attendance/complete','/attendance/inspect','/attendance/recover','/attendance/rotate','/reopen/start','/reopen/copy','/reopen/activate'],
+    getSession:()=>{const guard=sessionGuard(),user=auth.currentUser;return {uid:guard.uid,same:()=>guard.same()&&auth.currentUser===user,getToken:()=>user.getIdToken()};}});
+   releaseCall=client.call;
+  }else releaseCall=async(path,body)=>{const g=sessionGuard();if(!g.same())throw Error('STALE_SESSION');
    const changesSource=path==='/source/appointment'||path==='/source/restore';
    if(changesSource&&unsavedInput())throw Error('미저장 참석 입력 확인 필요');
    const token=await auth.currentUser.getIdToken();if(!g.same())throw Error('STALE_SESSION');
