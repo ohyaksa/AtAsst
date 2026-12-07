@@ -1,7 +1,7 @@
 // Isolated improved-B provisioning experiment. Protected synthetic anchors only.
 // No client can create/update an anchor or authorize an alternate roster.
 import {lockRecoveryRulesCandidate} from './lock-recovery-rules-candidate.mjs';
-const once=(s,a,b)=>{if(s.indexOf(a)<0||s.indexOf(a)!==s.lastIndexOf(a))throw Error('PROVISION_BASELINE_CHANGED');return s.replace(a,b);};
+const once=(s,a,b)=>{if(s.indexOf(a)<0||s.indexOf(a)!==s.lastIndexOf(a))throw Error('PROVISION_BASELINE_CHANGED: '+a);return s.replace(a,()=>b);};
 export function sparkProvisionRulesCandidate(){
  let rules=lockRecoveryRulesCandidate();
  const anchor="  match /attendanceMeetings/{m}{allow get,list: if master();";
