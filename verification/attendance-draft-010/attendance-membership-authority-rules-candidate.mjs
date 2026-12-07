@@ -145,6 +145,26 @@ export function attendanceMembershipAuthorityRulesCandidate(){
     guestHalf(g,0,x.counts[0]) && guestHalf(g,1,x.counts[1]));
   }`;
  attendance=once(attendance,guestOld,guestNew);
+ // Keep complete authority predicates, bind repeated document fields once.
+ attendance=once(attendance,"function validPerson(id, uid) {return id is string && id.size() > 0 && id.matches('^[^/]+$') && exists(personPath(id)) && get(personPath(id)).data.user_account_uid == uid && get(personPath(id)).data.is_active == true;}","function validPerson(id, uid) {let p=get(personPath(id)).data;return id is string && id.size() > 0 && id.matches('^[^/]+$') && exists(personPath(id)) && p.user_account_uid == uid && p.is_active == true;}");
+ // Explicit revision dispatch prevents an OPEN failure from evaluating a
+ // nonexistent historical copy cursor. Copy creation has identical guards.
+ attendance=once(attendance,"(observationOpen(m,r,n) && sourceStillCurrent(m,r) && countsShape(request.resource.data,m,r,n) && request.resource.data.revision==1) || copyAggregateCreate(m,r,n)","(observationRevision(m,r).state=='COPY_IN_PROGRESS' ? copyAggregateCreate(m,r,n) : (observationOpen(m,r,n) && sourceStillCurrent(m,r) && countsShape(request.resource.data,m,r,n) && request.resource.data.revision==1))");
+ attendance=once(attendance,"(observationOpen(m,r,n) && sourceStillCurrent(m,r) && obsPerson(request.resource.data,m,r,n,p) && request.resource.data.revision==1 && obsLockAfter(m,r,p,request.resource.data.position_id)) || copyPersonCreate(m,r,n,p)","(observationRevision(m,r).state=='COPY_IN_PROGRESS' ? copyPersonCreate(m,r,n,p) : (observationOpen(m,r,n) && sourceStillCurrent(m,r) && obsPerson(request.resource.data,m,r,n,p) && request.resource.data.revision==1 && obsLockAfter(m,r,p,request.resource.data.position_id)))");
+ attendance=once(attendance,"copySeatCreate(m,r,n,s) || (observationOpen(m,r,n)","observationRevision(m,r).state=='COPY_IN_PROGRESS' ? copySeatCreate(m,r,n,s) : (observationOpen(m,r,n)");
+ // Dedicated aggregate validator has identical six/two counts, metadata and
+ // guest bounds, using literal mode branching and a single revision read.
+ const countsOld="  function countsShape(x,m,r,n){return x.keys().hasOnly(['counts','guest_counts','source_sha256','revision','operation_id','updated_by','updated_at']) && obsMeta(x,m,r) && x.counts is list && ((n=='mode1' && x.counts.size()==6 && countOK(x.counts[2]) && countOK(x.counts[3]) && countOK(x.counts[4]) && countOK(x.counts[5])) || (n in ['mode2','mode3'] && x.counts.size()==2)) && countOK(x.counts[0]) && countOK(x.counts[1]) && guestShape(x,n);}";
+ const countsNew=`  function countsShape(x,m,r,n){
+   let c=x.counts;
+   let v=observationRevision(m,r);
+   return x.keys().hasOnly(['counts','guest_counts','source_sha256','revision','operation_id','updated_by','updated_at']) &&
+    x.source_sha256==v.source_sha256 && x.revision is int && x.revision>=1 && safeId(x.operation_id) && x.updated_by==request.auth.uid && x.updated_at==request.time &&
+    c is list && countOK(c[0]) && countOK(c[1]) &&
+    (n=='mode1' ? (c.size()==6 && countOK(c[2]) && countOK(c[3]) && countOK(c[4]) && countOK(c[5]) && x.get('guest_counts',null)==null) :
+     (n in ['mode2','mode3'] && c.size()==2 && guestShape(x,n)));
+  }`;
+ attendance=once(attendance,countsOld,countsNew);
  let member=readFileSync(new URL('./firestore.membership-admin-lab.rules',import.meta.url),'utf8');
  const predicate="a.get('must_change_password', a.role == 'ADMIN') == false && ((a.role != 'ADMIN' && a.get('auth_not_before', null) == null) || (a.auth_not_before is int && a.auth_not_before > 0 && request.auth.token.get('auth_time',0) is int && request.auth.token.get('auth_time',0) > a.auth_not_before))";
  member=once(member,'return safe(a.person_id)','return safe(a.person_id) && '+predicate);
