@@ -10,6 +10,7 @@ import '../../source-intake-105.js';
 import {attendanceMembershipAuthorityRulesCandidate} from './attendance-membership-authority-rules-candidate.mjs';
 import {createReferenceExcelLab} from '../../server/reference-excel-lab.mjs';
 import {createDirectReferenceReaderCandidate} from '../../atasst-reference-direct-reader-candidate.mjs';
+import {createAppointmentEditRequestCandidate} from '../../atasst-appointment-edit-request-candidate.mjs';
 import {assertCurrentReferenceLinkLab} from '../../server/reference-attendance-link-lab.mjs';
 import {stageAttendanceSourceProjectionLab} from '../../server/attendance-source-projection-lab.mjs';
 import {projectAttendanceSourceCandidate} from '../../attendance-source-projection-candidate.mjs';
@@ -333,5 +334,26 @@ test('bounded trusted horizon prepares only actual dates, resumes by cursor and 
  assert.equal(second.nextIndex,4);assert.equal((await db.collection('attendanceProjectedDays').get()).size,4);
  assert.equal((await db.collection('attendanceMeetingDays').get()).size,0);
  assert.equal((await db.doc('attendanceSourceProjectionLab/'+old.data().receiptId).get()).exists,true);
+ assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
+});
+
+test('direct smartphone appointment request is staged only, exact-row trusted apply is atomic and immutable',async()=>{
+ const x=await seed('appointment-request',true),period=x.day.slice(0,7),current=(await x.api.load({token:x.token})).sourceState;
+ const session=()=>({uid:x.uid,same:()=>true}),api=createAppointmentEditRequestCandidate({db:x.d,sdk,session,enabled:true});
+ const input={period,index:0,sourceSha:current.sha256,sourceRevision:current.revision,before:current.data.appointments[0],personId:'p2',assignment:'합성 변경',reason:'시험 변경',operationId:'edit-request-one',confirmed:true};
+ const req=await api.submit(input);assert.deepEqual(req,{operationId:input.operationId,state:'STAGED_ONLY',applied:false});
+ assert.equal((await x.api.load({token:x.token})).sourceState.sha256,current.sha256);
+ const path='appointmentEditRequestsLab/'+input.operationId;
+ await assertFails(sdk.updateDoc(sdk.doc(x.d,path),{assignment:'forged'}));await assertFails(sdk.deleteDoc(sdk.doc(x.d,path)));
+ await assert.rejects(api.submit(input),/ALREADY_EXISTS/);
+ const apply={token:x.token,period,index:0,revision:current.revision,personId:input.personId,assignment:input.assignment,operationId:input.operationId,requestId:input.operationId,confirmed:true};
+ await assert.rejects(x.api.updateAppointment({...apply,assignment:'tampered'}),/EDIT_REQUEST_MISMATCH/);
+ const wrong={...input,before:{...input.before,assignment_text:'wrong'},operationId:'edit-wrong'};
+ await api.submit(wrong);await assert.rejects(x.api.updateAppointment({...apply,operationId:wrong.operationId,requestId:wrong.operationId}),/ROW_CHANGED/);
+ const result=await x.api.updateAppointment(apply);assert.deepEqual(await x.api.updateAppointment(apply),result);
+ const latest=(await x.api.load({token:x.token})).sourceState;
+ assert.equal(latest.data.appointments[0].person_id,'p2');assert.equal(latest.data.appointments[0].assignment_text,input.assignment);
+ assert.deepEqual({...latest.data.appointments[0],person_id:input.before.person_id,assignment_text:input.before.assignment_text},input.before);
+ await assert.rejects(api.submit({...input,operationId:'stale'}),/SOURCE_STALE/);
  assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
 });
