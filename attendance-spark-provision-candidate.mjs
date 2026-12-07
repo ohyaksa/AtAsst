@@ -25,7 +25,7 @@ export function createSparkProvisionCandidate({db,sdk,getUid,sessionValid,enable
   const h=v.manifest,meeting={meeting_id:m,meeting_date:day,meeting_type:meetingType,active_revision_id:r,pending_revision_id:null,latest_finalized_revision_id:null},
    revision={meeting_id:m,revision_id:r,revision_no:1,state:'OPEN',version:0,item_document_count:0,source_sha256:expectedSourceSha,roster_ids:[...h.roster_ids],seat_ids:[...h.seat_ids],selected_modes:modes,lock_contract:'spark-lock-v1',approved_manifest_sha256:a.manifest_sha256,approved_manifest_day:day},
    pointer={date:day,meeting_type:meetingType,source_sha256:expectedSourceSha,meeting_id:m,revision_id:r};
-  const state=await runTransaction(db,async tx=>{
+  let state;try{state=await runTransaction(db,async tx=>{
    guard(u);const [aa,pp,mm,vv,dd]=await Promise.all([ar,sr,mr,vr,dr].map(ref=>tx.get(ref)));
    check(aa.exists()&&aa.data().manifest_sha256===a.manifest_sha256&&same(aa.data().manifest,a.manifest)&&aa.data().source_revision===expectedSourceRevision&&aa.data().day_start.toMillis()===a.day_start.toMillis(),'APPROVED_DAY_CHANGED');
    check(pp.exists()&&pp.data().sha256===expectedSourceSha&&pp.data().revision===expectedSourceRevision,'STALE_SOURCE_POINTER');
@@ -33,7 +33,14 @@ export function createSparkProvisionCandidate({db,sdk,getUid,sessionValid,enable
     check(mm.exists()&&vv.exists()&&dd.exists()&&exact(mm.data(),meeting)&&exact(vv.data(),revision)&&exact(dd.data(),pointer),'EXISTING_MEETING_CONFLICT');return 'EXISTS';
    }
    guard(u);tx.set(mr,meeting);tx.set(vr,revision);tx.set(dr,pointer);return 'CREATED';
-  });
+  });}catch(err){
+   // A concurrent identical bundle can be committed before Rules evaluate the
+   // second transaction. Confirm from backend before returning EXISTS; never
+   // retry the mutation or accept a partial/conflicting bundle.
+   let matching=false;
+   try{guard(u);const fresh=await Promise.all([mr,vr,dr,sr,ar].map(ref=>getDocFromServer(ref)));guard(u);const [mm,vv,dd,pp,aa]=fresh.map(read);matching=exact(mm,meeting)&&exact(vv,revision)&&exact(dd,pointer)&&pp?.sha256===expectedSourceSha&&pp.revision===expectedSourceRevision&&aa?.manifest_sha256===a.manifest_sha256&&aa.source_revision===a.source_revision&&same(aa.manifest,a.manifest);}catch{}
+   if(!matching)throw err;state='EXISTS';
+  }
   try{const fresh=await Promise.all([mr,vr,dr].map(ref=>getDocFromServer(ref)));guard(u);check(fresh.map(read).every((x,i)=>exact(x,[meeting,revision,pointer][i])),'PROVISION_COMMIT_UNKNOWN');}
   catch{throw Object.assign(Error('PROVISION_COMMIT_UNKNOWN'),{code:'PROVISION_COMMIT_UNKNOWN'});}
   return {state,meetingId:m,revisionId:r,personCount:h.roster_ids.length,seatCount:h.seat_ids.length,official:false};
