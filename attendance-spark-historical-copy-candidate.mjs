@@ -38,7 +38,8 @@ export function createSparkHistoricalCopyCandidate({db,sdk,getUid,sessionValid,e
    if(vs.exists()||js.exists()){validate(m,r,op,meet,vs.data(),js.data(),gate);check(vs.data().source_revision_id===old,'REOPEN_REPLAY_CONFLICT');return;}
    check(closed?.revision_id===old&&closed.state==='CLOSED','OFFICIAL_CLOSED_REQUIRED');
    const [as,bs,ps]=await Promise.all([doc(db,'sparkDayManifests',meet.meeting_date),doc(db,'sourceImportBatches',closed.source_sha256),doc(db,...root(m,old),'reviewProof',closed.lock_operation_id)].map(ref=>tx.get(ref)));
-   const plan=await planSparkHistoricalReopen({meeting:meet,closed,anchor:as.data(),batch:bs.data(),proof:ps.data(),activity:gate,targetRevisionId:r,operationId:op,confirmed:true});
+   const previousId=meet.latest_attempt_revision_id??old,previousAttempt=previousId===old?null:(await tx.get(doc(db,...root(m,previousId)))).data();
+   const plan=await planSparkHistoricalReopen({meeting:meet,closed,anchor:as.data(),batch:bs.data(),proof:ps.data(),activity:gate,targetRevisionId:r,operationId:op,previousAttempt,confirmed:true});
    guard(u);tx.update(x.meeting,plan.meetingPatch);tx.update(x.gate,plan.activityPatch);tx.set(x.target,plan.target);
    tx.set(x.job,{schema:'spark-reopen-copy-v1',operation_id:op,source_revision_id:old,total:steps(plan.target).length,next_index:0,updated_by:u,updated_at:serverTimestamp()});
   });
@@ -83,5 +84,30 @@ export function createSparkHistoricalCopyCandidate({db,sdk,getUid,sessionValid,e
   }catch{throw Error('REOPEN_ACTIVATION_COMMIT_UNKNOWN')}
   return {state:'OPEN',version:1,revisionId:r,sourceRevisionId:result.old,replayed:result.replayed,official:false};
  }
- return Object.freeze({begin,inspect,advance,activate});
+ // Cancel a nonofficial correction without deleting any copied or edited
+ // evidence. The next attempt has a new revision ID; never reuse a draft.
+ async function abandon({meetingId:m,revisionId:r,operationId:op,abandonId,expectedVersion,reason,confirmed=false}){
+  const u=getUid?.();guard(u);check(confirmed===true&&id(m)&&id(r)&&id(op)&&id(abandonId)&&integer(expectedVersion)&&['USER_CANCELLED','RECOVERY_REQUIRED'].includes(reason),'ABANDON_CONFIRMATION_REQUIRED');
+  const x=refs(m,r);
+  const exact=(v,meet,g,day)=>v?.state==='ABANDONED'&&v.version===expectedVersion+1&&v.reopen_operation_id===op&&v.abandon_operation_id===abandonId&&v.abandoned_by===u&&v.abandon_reason===reason&&meet.active_revision_id===v.source_revision_id&&meet.latest_finalized_revision_id===v.source_revision_id&&meet.latest_attempt_revision_id===r&&meet.pending_revision_id===null&&g.active_meeting_id===null&&g.active_revision_id===null&&day.revision_id===v.source_revision_id;
+  const result=await runTransaction(db,async tx=>{
+   guard(u);const [ms,vs,gs]=await Promise.all([x.meeting,x.target,x.gate].map(ref=>tx.get(ref)));
+   const meet=ms.data(),v=vs.data(),g=gs.data(),dayRef=doc(db,'attendanceMeetingDays',meet.meeting_date),ds=await tx.get(dayRef),day=ds.data();
+   if(exact(v,meet,g,day))return {date:meet.meeting_date,old:v.source_revision_id,replayed:true};
+   check(v?.meeting_id===m&&v.revision_id===r&&v.revision_no>=2&&v.reopen_operation_id===op&&v.version===expectedVersion&&['COPY_IN_PROGRESS','OPEN','LOCKED_REVIEW'].includes(v.state)&&meet.latest_attempt_revision_id===r&&meet.latest_finalized_revision_id===v.source_revision_id,'ABANDON_STALE');
+   const pending=v.state==='COPY_IN_PROGRESS';
+   check(pending?meet.pending_revision_id===r&&meet.active_revision_id===v.source_revision_id:meet.pending_revision_id===null&&meet.active_revision_id===r,'ABANDON_POINTER_INVALID');
+   check(g?.schema==='spark-source-activity-v1'&&g.active_meeting_id===m&&g.active_revision_id===r&&integer(g.version),'ABANDON_ACTIVITY_INVALID');
+   check(day?.meeting_id===m&&day.date===meet.meeting_date&&day.source_sha256===v.source_sha256&&day.revision_id===(pending?v.source_revision_id:r),'ABANDON_DAY_INVALID');
+   const old=(await tx.get(doc(db,...root(m,v.source_revision_id)))).data();check(old?.state==='CLOSED'&&old.official_contract==='spark-locked-v1'&&old.source_sha256===v.source_sha256,'ABANDON_OFFICIAL_MISSING');
+   guard(u);tx.update(x.target,{state:'ABANDONED',version:expectedVersion+1,abandon_operation_id:abandonId,abandoned_by:u,abandoned_at:serverTimestamp(),abandon_reason:reason});
+   tx.update(x.meeting,{active_revision_id:v.source_revision_id,pending_revision_id:null});
+   if(!pending)tx.update(dayRef,{revision_id:v.source_revision_id});
+   tx.update(x.gate,{active_meeting_id:null,active_revision_id:null,version:g.version+1});
+   return {date:meet.meeting_date,old:v.source_revision_id,replayed:false};
+  });
+  try{const [meet,v,g,day]=await Promise.all([x.meeting,x.target,x.gate,doc(db,'attendanceMeetingDays',result.date)].map(ref=>read(u,ref)));check(exact(v,meet,g,day),'ABANDON_READBACK');}catch{throw Error('ABANDON_COMMIT_UNKNOWN')}
+  return {state:'ABANDONED',officialRevisionId:result.old,revisionId:r,replayed:result.replayed,official:false};
+ }
+ return Object.freeze({begin,inspect,advance,activate,abandon});
 }
