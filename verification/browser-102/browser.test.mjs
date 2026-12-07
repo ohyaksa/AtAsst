@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const {chromium}=await import(pathToFileURL(join(process.env.RUNNER_TEMP,'atasst-browser-102/node_modules/playwright/index.mjs')).href);
-const allowed=new Set(['attendance-release-menu.mjs','index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','public-talk-db-candidate.mjs','atasst-final-excel-candidate.mjs','atasst-haptic.js','atasst-settings.js','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-mode-store.mjs','attendance-comparison.mjs','closed-stats-ui.mjs','attendance-spark-statistics-candidate.mjs','server/closed-statistics.mjs','server/canonical-close.mjs','server/mode-summary.mjs']);
+const allowed=new Set(['attendance-release-menu.mjs','index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','public-talk-db-candidate.mjs','atasst-final-excel-candidate.mjs','atasst-reference-backup-candidate.mjs','atasst-haptic.js','atasst-settings.js','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-mode-store.mjs','attendance-comparison.mjs','closed-stats-ui.mjs','attendance-spark-statistics-candidate.mjs','server/closed-statistics.mjs','server/canonical-close.mjs','server/mode-summary.mjs']);
 const server=createServer(async(req,res)=>{const p=new URL(req.url,'http://localhost').pathname.slice(1)||'index.html';if(!allowed.has(p)){res.writeHead(404);res.end();return;}try{const file=await readFile(p);res.writeHead(200,{'Content-Type':p.endsWith('.css')?'text/css':/\.m?js$/.test(p)?'application/javascript':'text/html; charset=utf-8'});res.end(file);}catch{res.writeHead(500);res.end();}});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin='http://127.0.0.1:'+server.address().port;
@@ -294,6 +294,28 @@ try{
    try{planCatalogImport({...other,derived_talk_dates:other.derived_talk_dates.map((x,i)=>i?x:{number:1,dates:['2027-01-10']})},null,{confirmed:true});}catch{results.datesBlocked=true;}
    return results;
   });assert.deepEqual(finalDesign,{roster:true,other:true,weekday:true,weekend:true,views:true,history:true,guides:true,sound:true,partialBlocked:true,busyBlocked:true,inactiveBlocked:true,datesBlocked:true});pass('final v2 six workbook scopes, unified weekend plan and single-source public talk views');
+
+  const referenceBackup=await page.evaluate(async()=>{
+   const a=AtSourceIntake105,{emptyTalkState,planTalkChange}=await import('/public-talk-db-candidate.mjs'),{createReferenceBackup,planIsolatedReferenceRecovery}=await import('/atasst-reference-backup-candidate.mjs');
+   const raw=atTestOps.draftSource().source,source=a.canonical({...raw,source_note:'reference archive',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});
+   const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
+   const payload_json=JSON.stringify({...source,futureField:{kept:true}},null,1),sha256=await hash(payload_json),data=JSON.parse(payload_json);
+   const topics=Array.from({length:194},(_,i)=>({number:i+1,title:i>=162?'(사용하지 않음)':'Synthetic '+(i+1),active:i<162}));
+   const talkRow={date:'2027-01-10',topic_number:1,speaker_name:'Synthetic Speaker',congregation:'Synthetic Congregation'};
+   let talk=planTalkChange(emptyTalkState(topics),talkRow,{meetingDates:[{date:talkRow.date,meeting_type:'WEEKEND'}],operationId:'a1',speakerSelection:{kind:'NEW',id:'e1',confirmNew:true}}).state;
+   talk=planTalkChange(talk,{...talkRow,topic_number:2,status:'HELD'},{meetingDates:[{date:talkRow.date,meeting_type:'WEEKEND'}],expectedRevision:1,operationId:'a2',confirmed:true,speakerSelection:{kind:'EXISTING',id:'e1'}}).state;
+   const state={sourceState:{raw:{schema:source.schema,sha256,payload_json},revision:5,sha256,data},talkState:talk,talkRevision:2,readback:{sourceRevision:5,sourceSha:sha256,talkRevision:2,talkSha:await hash(JSON.stringify(talk))}};
+   let captured;const blob=await createReferenceBackup({...state,workbook:tabs=>{captured=tabs;return a.workbook(tabs)}});
+   const parsed=await a.readXlsx(await blob.arrayBuffer()),plan=await planIsolatedReferenceRecovery(parsed,{projectId:'demo-atasst-archive',inventory:[],confirmed:true});
+   const res={raw:parsed.sourceRaw.payload_json===payload_json&&parsed.source.futureField.kept===true,talk:JSON.stringify(parsed.talk)===JSON.stringify(talk)&&plan.counts.talkHistory===2&&plan.counts.topics===194,scope:plan.officialAttendanceIncluded===false&&plan.activationAllowed===false};
+   const tamper=JSON.parse(JSON.stringify(captured));tamper.find(x=>x[0]==='공개 강연 임명')[1][1][2]='edited';
+   try{await a.readXlsx(await a.workbook(tamper).arrayBuffer())}catch{res.visibleBlocked=true;}
+   try{await createReferenceBackup({...state,readback:{...state.readback,talkRevision:3}})}catch{res.driftBlocked=true;}
+   try{await planIsolatedReferenceRecovery(parsed,{projectId:'production-project',inventory:[],confirmed:true})}catch{res.liveBlocked=true;}
+   try{await planIsolatedReferenceRecovery(parsed,{projectId:'demo-atasst-archive',inventory:['existing'],confirmed:true})}catch{res.nonemptyBlocked=true;}
+   try{await planIsolatedReferenceRecovery({...parsed,talk:{...parsed.talk,history:[]}}, {projectId:'demo-atasst-archive',inventory:[],confirmed:true})}catch{res.editedBlocked=true;}
+   return res;
+  });assert.deepEqual(referenceBackup,{raw:true,talk:true,scope:true,visibleBlocked:true,driftBlocked:true,liveBlocked:true,nonemptyBlocked:true,editedBlocked:true});pass('expanded reference XLSX exact source, public talk history, integrity and isolated recovery guards');
   const fullBackup=await page.evaluate(async()=>{
    const a=AtSourceIntake105,raw=atTestOps.draftSource().source;
    const source=a.canonical({...raw,source_note:'한글 & <보존>',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});
