@@ -6,7 +6,9 @@ import {bindingFromSource} from './attendance-mode-store.mjs';
 const check=(ok,code)=>{if(!ok)throw Object.assign(Error(code),{code});};
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
-const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+// Firestore map field order is not a semantic property; preserve array order.
+const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
+const same=(a,b)=>JSON.stringify(stable(a))===JSON.stringify(stable(b));
 function date(x){
  if(typeof x!=='string'){
   check(typeof x?.toMillis==='function'&&x.nanoseconds===0,'INVALID_MEMBERSHIP_DATE');
