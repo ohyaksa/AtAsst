@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 if(process.env.ATASST_LIFECYCLE_LAB!=='1'||process.env.ATASST_COMBINATION_FIXTURE!=='1'||process.env.ATASST_DRAFT_CONFIRM!=='demo-atasst-draft-010'||process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099')throw Error('DEMO_ONLY');
 const {chromium}=await import(pathToFileURL(join(process.env.RUNNER_TEMP,'atasst-browser-102/node_modules/playwright/index.mjs')).href);
 const server=spawn(process.execPath,['local-server.mjs'],{stdio:['ignore','pipe','inherit']});
-const combos=[[1],[2],[3],[1,2],[1,3],[2,3],[1,2,3]],names={1:'1 숫자',2:'2 명단',3:'3 좌석'};
+const projected=process.env.ATASST_PROJECTED_FIXTURE==='1';
+const combos=projected?[[1,2,3]]:[[1],[2],[3],[1,2],[1,3],[2,3],[1,2,3]],names={1:'1 숫자',2:'2 명단',3:'3 좌석'};
 let browser;
 try{
  await new Promise((ok,fail)=>{server.stdout.once('data',ok);server.once('exit',code=>fail(Error('server exit '+code)));});
@@ -27,13 +28,18 @@ try{
   try{
    await page.goto('http://127.0.0.1:8788/');await page.locator('#login').click();
    await page.locator('.at-today').filter({hasText:'WEEKEND'}).waitFor();
+   if(projected){
+    await b('임명관리').click();await page.getByText('합성 갱신 임명 · 시험 성원',{exact:true}).waitFor();
+    assert.equal(await page.getByText('합성 원래 임명 · 시험 성원',{exact:true}).count(),0);
+    await b('참석관리').click();
+   }
    if(modes[0]!==2)await b(names[modes[0]]).click();
    if(modes.length>1){
     await page.locator('.at-mode-options summary').click();
     for(const n of modes.slice(1))await page.locator('.at-mode-options input').nth(n-1).check();
    }
    assert.equal(await page.locator('.at-mode-options summary').textContent(),'동시 사용 설정 · '+modes.join('+'));
-   await click('집회 상태 조회','미생성');await click('신규 집회 생성','신규 집회 생성 완료');await click('집회 입력 원본 연결','원본 연결 완료');
+   await click('집회 상태 조회','미생성');if(projected)await page.getByText('사전 승인 원본 · WEEKEND · 기초자료 버전 2',{exact:true}).waitFor();await click('신규 집회 생성','신규 집회 생성 완료');await click('집회 입력 원본 연결','원본 연결 완료');
    for(const n of modes){
     if(await b(names[n]).getAttribute('aria-pressed')!=='true')await b(names[n]).click();
     await b('선택 집회 기록 연결').click();await sync.filter({hasText:'서버 임시 기록 연결 · 모드 '+n}).waitFor();
@@ -65,5 +71,5 @@ try{
    if(res.status!==0)throw Error('FIXTURE_RESET_FAILED');
   }
  }
- console.log('SPARK COMBINATIONS 7/7 PASS');
+ console.log(projected?'SPARK PROJECTED UI 1+2+3 PASS':'SPARK COMBINATIONS 7/7 PASS');
 }finally{await browser?.close();server.kill();}
