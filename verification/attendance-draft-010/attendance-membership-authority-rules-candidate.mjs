@@ -43,7 +43,7 @@ export function attendanceMembershipAuthorityRulesCandidate(){
  const projectedFence='get(statePath()).data.sha256==v.source_sha256 || correctionContext(meet,v,m,r)';
  if(attendance.split(projectedFence).length!==3)throw Error('PROJECTED_FENCE_COUNT');
  attendance=attendance.split(projectedFence).join(projectedFence+' || projectedInitial(meet,v)');
- // A two-person occupied-seat swap is atomic. Each changed lock must
+ // An occupied-seat cycle is atomic. Each changed lock must
  // accompany both independent person updates; those item rules retain the
  // full MASTER/OPEN/source/day checks. No standalone lock grant.
  const swap=`  function swapOldLock(m,r,a,b){
@@ -64,8 +64,8 @@ export function attendanceMembershipAuthorityRulesCandidate(){
     a.position_id==s && b.position_id==s && sha(a.source_sha256) && b.source_sha256==a.source_sha256 &&
     b.diff(a).affectedKeys().hasOnly(['person_id','updated_by','updated_at']) &&
     b.updated_by==request.auth.uid && b.updated_at==request.time &&
-    safeId(y.position_id) && y.position_id!=s && safeId(xx.operation_id) &&
-    swapPerson(x,xx,p,s,y.position_id,xx.operation_id,a.source_sha256) &&
+    safeId(y.position_id) && y.position_id!=s && safeId(xx.position_id) && xx.position_id!=s && safeId(xx.operation_id) &&
+    swapPerson(x,xx,p,s,xx.position_id,xx.operation_id,a.source_sha256) &&
     swapPerson(y,yy,q,y.position_id,s,xx.operation_id,a.source_sha256);
   }
 `;
