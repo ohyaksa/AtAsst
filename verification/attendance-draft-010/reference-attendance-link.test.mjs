@@ -271,10 +271,13 @@ test('direct three-seat permutation is atomic on legacy and projected source, re
    const prepared=await publishProjectedDayLab({...q,auth:getAuth(app),token:x.token,receiptId:staged.receiptId,enabled:true});
    s=await f.provision({projectedApproval:true,meetingDate:x.day,meetingType:'WEEKEND',selectedModes:[3],expectedReceiptId:prepared.receiptId,expectedFullSourceSha:prepared.fullSourceSha,expectedFullSourceRevision:prepared.fullSourceRevision},{confirmed:true});
   }else s=await f.provision({meetingDate:x.day,meetingType:'WEEKEND',selectedModes:[3],expectedSourceSha:x.raw.sha256,expectedSourceRevision:1},{confirmed:true});
+  console.log('THREE_CYCLE_SOURCE',projected?'PROJECTED':'LEGACY','PROVISIONED');
   const pinned=await f.pinnedInput(s),store=createObservationStore({db:x.d,sdk,getUid:()=>x.uid,sessionValid:u=>u===x.uid,directSeatSwap:true}),c=await store.connect(s.meetingId,s.revisionId,bindingFromSource(pinned.source,pinned.sourceSha,s.selectedModes));
   await store.save(c,3,{counts:[0,0],guestCounts:Array(12).fill(0),expectedRevision:0,operationId:'guest-zero'});
+  console.log('THREE_CYCLE_GUEST_SAVED',projected);
   const moves=Array.from({length:3},(_,i)=>({personId:'p'+(i+1),fromSeat:'s'+i,toSeat:'s'+((i+1)%3),revision:1}));
   for(const x of moves)await store.save(c,3,{personId:x.personId,value:x.fromSeat,expectedRevision:0,operationId:'seed-'+x.personId});
+  console.log('THREE_CYCLE_SEATS_SAVED',projected);
   const path='attendanceMeetings/'+s.meetingId+'/attendanceRevisions/'+s.revisionId+'/modeObservations/mode3',ref=(kind,k)=>sdk.doc(x.d,path,kind,k);
   const partial=sdk.writeBatch(x.d);
   for(const m of moves.slice(0,2)){
@@ -284,6 +287,7 @@ test('direct three-seat permutation is atomic on legacy and projected source, re
   await assertFails(partial.commit());
   await assert.rejects(store.saveSeatCycle(c,[...moves.slice(0,2),{...moves[2],revision:99}],'stale'),/STALE_SEAT_MOVE/);
   assert.equal(await store.saveSeatCycle(c,moves,'three-cycle'),3);
+  console.log('THREE_CYCLE_ATOMIC_SWAP_SAVED',projected);
   const loaded=await store.load(c,3);for(const m of moves)assert.equal(loaded.values.get(m.personId),m.toSeat);
   s=await f.lock(s,{confirmed:true});const v=await f.review(s);let proof;do{proof=await f.advanceProof(s,{steps:4});}while(!proof.observationProofComplete);
   const official=await f.close(s,{token:v.token,confirmed:true});assert.equal(official.totals.total,3);
