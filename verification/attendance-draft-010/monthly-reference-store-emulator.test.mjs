@@ -10,11 +10,11 @@ test('monthly source and physical talk collections survive concurrent edits and 
  const db=getFirestore(app),store=createMonthlyReferenceStore({db,enabled:true});
  try{
   const source={schema:'atasst-private-source-v1',people:[{person_id:'p',display_name:'Synthetic'}],vehicles:[],seats:[],meeting_dates:[{date:'2026-12-01',meeting_type:'WEEKEND'}],appointments:[],source_files:[],extra:{untouched:true}};
-  const talk={schema:'atasst-public-talk-v1',topics:[{number:12,title:'Synthetic title',active:true}],speakers:[],assignments:[],history:[]};
-  assert.equal((await store.initialize(source,talk)).talkRows,1);
+  const talk={schema:'atasst-public-talk-v1',topics:Array.from({length:194},(_,i)=>({number:i+1,title:i===11?'Synthetic title':'Synthetic '+(i+1),active:true})),speakers:[],assignments:[],history:[]};
+  assert.equal((await store.initialize(source,talk)).talkRows,194);
   const before=await store.readMonth('2026-12');assert.deepEqual(before.meeting_dates,source.meeting_dates);
   const next={expectedVersion:1,meeting_dates:before.meeting_dates,appointments:[{date:'2026-12-01',meeting_type:'WEEKEND',person_id:'p',assignment_text:'안내',unknown:'kept'}]};
-  const attempts=await Promise.allSettled([store.saveMonth('2026-12',next),store.saveMonth('2026-12',{...next,appointments:[]})]);
+  const attempts=await Promise.allSettled([store.saveMonth('2026-12',next),store.saveMonth('2026-12',{...next,appointments:[{...next.appointments[0],assignment_text:'음향'}]})]);
   assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
   assert.equal(attempts.filter(x=>x.status==='rejected').length,1);
   const after=await store.readMonth('2026-12');assert.equal(after.version,2);
