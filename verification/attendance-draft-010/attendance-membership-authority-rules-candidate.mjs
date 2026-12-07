@@ -181,6 +181,38 @@ export function attendanceMembershipAuthorityRulesCandidate(){
   match /appointmentEditRequestsLab/{op}{allow get: if master();allow create: if validEditRequest(op,request.resource.data);allow list,update,delete: if false;}
 `;
  attendance=once(attendance,'  function approvedDay(day){',requests+'  function approvedDay(day){');
+ // Projected first-revision authority is established once by exact protected
+ // provisioning. Its receipt, roster, selected modes, source and day binding
+ // cannot change in OPEN or LOCKED_REVIEW. Recheck current actor, source fence,
+ // active revision, protected receipt and activity on each aggregate write.
+ const projectedAggregate=`  function projectedAggregateOpen(m,r,n,v){
+   let meet=get(mt(m)).data;
+   let p=get(projectedDayPath(meet.meeting_date)).data;
+   let legacy=get(statePath()).data;
+   let d=get(dayPath(meet.meeting_date)).data;
+   let g=get(activityPath()).data;
+   return master() && v.state=='OPEN' && v.revision_no==1 && v.revision_id==r &&
+    v.meeting_id==m && v.lock_contract=='spark-lock-v1' && meet.meeting_id==m &&
+    meet.active_revision_id==r && meet.pending_revision_id==null && meet.latest_finalized_revision_id==null &&
+    v.projected_source_receipt_id==p.receiptId && p.projectionSha==v.source_sha256 &&
+    p.manifestSha==v.approved_manifest_sha256 && p.legacySourceSha==v.projected_legacy_source_sha256 &&
+    p.legacySourceRevision==v.projected_legacy_source_revision && legacy.sha256==p.legacySourceSha &&
+    legacy.revision==p.legacySourceRevision && d.meeting_id==m && d.revision_id==r &&
+    d.date==meet.meeting_date && d.meeting_type==meet.meeting_type && d.source_sha256==v.source_sha256 &&
+    g.active_meeting_id==m && g.active_revision_id==r &&
+    ((n=='mode1' && 1 in v.selected_modes)||(n=='mode2' && 2 in v.selected_modes)||(n=='mode3' && 3 in v.selected_modes));
+  }
+  function aggregateOpen(m,r,n){
+   let v=observationRevision(m,r);
+   return v.get('projected_source_receipt_id','')!=''?projectedAggregateOpen(m,r,n,v):observationOpen(m,r,n);
+  }
+`;
+ attendance=once(attendance,'  function approvedDay(day){',projectedAggregate+'  function approvedDay(day){');
+ // This only changes aggregate create/update authority. No person or seat-lock
+ // rules changed, and sourceStillCurrent and countsShape remain mandatory.
+ const agg='observationOpen(m,r,n) && sourceStillCurrent(m,r) && countsShape(request.resource.data,m,r,n)';
+ if(attendance.split(agg).length!==3)throw Error('AGGREGATE_AUTHORITY_COUNT');
+ attendance=attendance.split(agg).join('aggregateOpen(m,r,n) && sourceStillCurrent(m,r) && countsShape(request.resource.data,m,r,n)');
  let member=readFileSync(new URL('./firestore.membership-admin-lab.rules',import.meta.url),'utf8');
  const predicate="a.get('must_change_password', a.role == 'ADMIN') == false && ((a.role != 'ADMIN' && a.get('auth_not_before', null) == null) || (a.auth_not_before is int && a.auth_not_before > 0 && request.auth.token.get('auth_time',0) is int && request.auth.token.get('auth_time',0) > a.auth_not_before))";
  member=once(member,'return safe(a.person_id)','return safe(a.person_id) && '+predicate);
