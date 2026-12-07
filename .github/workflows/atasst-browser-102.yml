@@ -29,7 +29,7 @@ permissions:
 jobs:
   browser-ui:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -54,3 +54,6 @@ jobs:
             curl --fail --retry 3 "https://www.gstatic.com/firebasejs/11.10.0/firebase-${module}.js" -o "$RUNNER_TEMP/firebase-${module}.js"
           done
           node release-lab.mjs --check
+      - name: Exercise protected Spark lifecycle in a separate isolated database
+        working-directory: verification/attendance-draft-010
+        run: node release-lab.mjs --spark-check
