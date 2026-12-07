@@ -16,7 +16,7 @@ export function lockProofRulesCandidate(){
     v.seat_ids is list && v.seat_ids.size()<=300 && v.seat_ids.toSet().size()==v.seat_ids.size();
   }
   function proofLimit(v){
-   return (2 in v.selected_modes || 3 in v.selected_modes) ? v.roster_ids.size()+1 : 1;
+   return v.selected_modes.size() + ((2 in v.selected_modes || 3 in v.selected_modes) ? v.roster_ids.size() : 0);
   }
   function proofShape(x,v){
    return x.keys().hasAll(['version','lock_operation_id','source_sha256','next_index','updated_by','updated_at']) &&
@@ -50,10 +50,11 @@ export function lockProofRulesCandidate(){
     safeId(l.updated_by) && l.updated_at is timestamp;
   }
   function proofRow(m,r,v,i){
-   let p=v.roster_ids[i-1];
+   let p=v.roster_ids[i-v.selected_modes.size()];
    return (!(2 in v.selected_modes) || proofPerson(m,r,'mode2',p,v)) &&
     (!(3 in v.selected_modes) || proofPerson(m,r,'mode3',p,v));
   }
+  function modeName(n){return n==1?'mode1':n==2?'mode2':'mode3';}
   function proofStep(m,r){
    let v=proofRevision(m,r);
    let a=resource.data;
@@ -61,10 +62,8 @@ export function lockProofRulesCandidate(){
    return proofEligible(v,m,r) && proofShape(x,v) &&
     a.version==v.version && a.lock_operation_id==v.lock_operation_id && a.source_sha256==v.source_sha256 &&
     a.next_index is int && a.next_index>=0 && a.next_index<proofLimit(v) && x.next_index==a.next_index+1 &&
-    (a.next_index==0 ?
-     (!(1 in v.selected_modes) || proofAggregate(m,r,'mode1',v)) &&
-     (!(2 in v.selected_modes) || proofAggregate(m,r,'mode2',v)) &&
-     (!(3 in v.selected_modes) || proofAggregate(m,r,'mode3',v)) :
+    (a.next_index<v.selected_modes.size() ?
+     proofAggregate(m,r,modeName(v.selected_modes[a.next_index]),v) :
      proofRow(m,r,v,a.next_index));
   }
   match /attendanceMeetings/{m}/attendanceRevisions/{r}/reviewProof/progress {
