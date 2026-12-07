@@ -202,3 +202,29 @@ test('trusted Spark seat cycle is atomic, checks stale CAS, rejects legacy endpo
  assert.equal((await store.load(c,3)).values.get('p1'),'s1');assert.equal(await store.saveSeatCycle(c,moves.map(z=>({...z,fromSeat:z.toSeat,toSeat:z.fromSeat,revision:2})),'cycle-second'),2);
  assert.equal((await store.load(c,3)).values.get('p1'),'s0');assert.equal((await x.flow.readOfficial(x.day)).rows.find(p=>p.person_id==='p1').seat_id,'s1');
 });
+
+test('two-seat client exchange works without a trusted server, denies incomplete and unauthorized writes',async()=>{
+ const x=await seed('direct-seat-swap',true),f=x.flow;
+ let s=await f.provision({meetingDate:x.day,meetingType:'WEEKEND',selectedModes:[3],expectedSourceSha:x.raw.sha256,expectedSourceRevision:1},{confirmed:true});
+ const p=await f.pinnedInput(s),binding=bindingFromSource(p.source,p.sourceSha,s.selectedModes);
+ const store=createObservationStore({db:x.d,sdk,getUid:()=>x.uid,sessionValid:u=>u===x.uid,directSeatSwap:true}),c=await store.connect(s.meetingId,s.revisionId,binding);
+ await store.save(c,3,{counts:[0,0],guestCounts:Array(12).fill(0),expectedRevision:0,operationId:'guest-zero'});
+ await store.save(c,3,{personId:'p1',value:'s0',expectedRevision:0,operationId:'person-one'});
+ await store.save(c,3,{personId:'p2',value:'s1',expectedRevision:0,operationId:'person-two'});
+ const path='attendanceMeetings/'+s.meetingId+'/attendanceRevisions/'+s.revisionId+'/modeObservations/mode3',doc=(kind,k)=>sdk.doc(x.d,path,kind,k),stamp=sdk.serverTimestamp();
+ await assertFails(sdk.updateDoc(doc('seatLocks','s0'),{person_id:'p2',updated_by:x.uid,updated_at:stamp}));
+ const incomplete=sdk.writeBatch(x.d);incomplete.update(doc('items','p1'),{position_id:'s1',revision:2,operation_id:'incomplete',updated_by:x.uid,updated_at:stamp});incomplete.update(doc('seatLocks','s1'),{person_id:'p1',updated_by:x.uid,updated_at:stamp});await assertFails(incomplete.commit());
+ const moves=[{personId:'p1',fromSeat:'s0',toSeat:'s1',revision:1},{personId:'p2',fromSeat:'s1',toSeat:'s0',revision:1}];
+ await assert.rejects(store.saveSeatCycle(c,[moves[0],{...moves[1],revision:5}],'stale'),/STALE_SEAT_MOVE/);
+ assert.equal(await store.saveSeatCycle(c,moves,'direct-swap'),2);
+ const loaded=await store.load(c,3);assert.equal(loaded.values.get('p1'),'s1');assert.equal(loaded.values.get('p2'),'s0');
+ const admin=env.authenticatedContext('unauthorized',{auth_time:Math.floor(Date.now()/1000),firebase:{sign_in_provider:'google.com'}}).firestore();
+ await assertFails(sdk.updateDoc(sdk.doc(admin,path,'seatLocks','s1'),{person_id:'p2',updated_by:'unauthorized',updated_at:sdk.serverTimestamp()}));
+ const revert=moves.map(z=>({...z,fromSeat:z.toSeat,toSeat:z.fromSeat,revision:2}));
+ s=await f.lock(s,{confirmed:true});await assert.rejects(store.saveSeatCycle(c,revert,'locked'));
+ const v=await f.review(s);let proof;do{proof=await f.advanceProof(s,{steps:4});}while(!proof.observationProofComplete);
+ const official=await f.close(s,{token:v.token,confirmed:true});assert.equal(official.totals.total,2);assert.equal(official.rows.find(x=>x.person_id==='p1').seat_id,'s1');
+ s=await f.inspect(x.day);s=await f.beginReopen(s,{confirmed:true});let copy;do{copy=await f.advanceCopy(s,{steps:4});}while(!copy.copyComplete);
+ s=await f.activateCopy(s,{confirmed:true});const pp=await f.pinnedInput(s),cc=await store.connect(s.meetingId,s.revisionId,bindingFromSource(pp.source,pp.sourceSha,s.selectedModes));
+ assert.equal(await store.saveSeatCycle(cc,revert,'direct-history'),2);assert.equal((await f.readOfficial(x.day)).rows.find(x=>x.person_id==='p1').seat_id,'s1');
+});
