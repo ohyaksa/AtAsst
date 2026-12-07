@@ -18,11 +18,11 @@ export function createAttendanceLifecycleWorkflow({db,sdk,session,canMutate,enab
  let generation=0,busy=false,reviewToken=null,uncertain=false;
  const current=()=>({busy,uncertain});
  function emit(){notify(current());}
- function clear(){generation++;reviewToken=null;uncertain=false;emit();}
+ function clear(){generation++;reviewToken=null;uncertain=busy;emit();}
  const guard=(g,n)=>check(enabled===true&&id(g?.uid)&&g.same()&&generation===n,'LIFECYCLE_SESSION_INVALID');
  const read=async(g,n,...parts)=>{guard(g,n);const s=await sdk.getDocFromServer(sdk.doc(db,...parts));guard(g,n);check(s.metadata?.fromCache===false&&!s.metadata.hasPendingWrites,'LIFECYCLE_UNVERIFIED_READ');return s.exists()?s.data():null;};
- function apis(g,n){
-  const o={db,sdk,enabled:true,getUid:()=>g.uid,sessionValid:u=>u===g.uid&&g.same()&&generation===n&&enabled===true};
+ function apis(g,n,write){
+  const o={db,sdk,enabled:true,getUid:()=>g.uid,sessionValid:u=>u===g.uid&&g.same()&&generation===n&&enabled===true&&(!write||canMutate?.()===true)};
   return {provision:createSparkProvisionCandidate({...o,activityGate:true,versionedAnchors:true,requireMembershipEpoch:true}),review:createLockedReviewCandidate(o),proof:createLockProofCandidate({...o,attemptScoped:true}),close:createSparkCloseCandidate({...o,activityGate:true,historicalCorrection:true,versionedAnchors:true}),recovery:createLockRecoveryCandidate(o),copy:createSparkHistoricalCopyCandidate({...o,attemptTracking:true,versionedAnchors:true})};
  }
  async function run(fn,{write=false,recover=false}={}){
@@ -30,7 +30,7 @@ export function createAttendanceLifecycleWorkflow({db,sdk,session,canMutate,enab
   if(write)check(!uncertain&&canMutate?.()===true,'LIFECYCLE_REFRESH_OR_SAVE_REQUIRED');
   busy=true;emit();
   const verify=()=>{guard(g,n);if(write)check(canMutate?.()===true,'LIFECYCLE_UNSAVED_INPUT');};
-  try{const result=await fn(g,n,apis(g,n),verify);guard(g,n);if(recover)uncertain=false;return result;}
+  try{const result=await fn(g,n,apis(g,n,write),verify);guard(g,n);if(recover)uncertain=false;return result;}
   catch(e){if(write&&n===generation){uncertain=true;reviewToken=null;}throw e;}
   finally{busy=false;emit();}
  }
@@ -46,6 +46,7 @@ export function createAttendanceLifecycleWorkflow({db,sdk,session,canMutate,enab
   check(id(r),'LIFECYCLE_REVISION_POINTER_INVALID');
   const v=await read(g,n,'attendanceMeetings',d.meeting_id,'attendanceRevisions',r);
   check(v?.meeting_id===d.meeting_id&&v.revision_id===r&&v.source_sha256===d.source_sha256&&integer(v.version)&&['COPY_IN_PROGRESS','OPEN','LOCKED_REVIEW','CLOSED'].includes(v.state)&&v.lock_contract==='spark-lock-v1','LIFECYCLE_REVISION_INVALID');
+  check(integer(v.revision_no)&&v.revision_no>=1&&Array.isArray(v.selected_modes)&&v.selected_modes.length>=1&&v.selected_modes.length<=3&&new Set(v.selected_modes).size===v.selected_modes.length&&v.selected_modes.every(x=>[1,2,3].includes(x)),'LIFECYCLE_MANIFEST_INVALID');
   check((v.state==='COPY_IN_PROGRESS')===(m.pending_revision_id===r),'LIFECYCLE_PENDING_INVALID');
   if(v.state==='CLOSED')check(m.latest_finalized_revision_id===r&&v.official_contract==='spark-locked-v1','LIFECYCLE_OFFICIAL_INVALID');
   else{

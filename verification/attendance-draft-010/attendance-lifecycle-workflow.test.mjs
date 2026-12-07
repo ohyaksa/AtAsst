@@ -103,3 +103,27 @@ test('explicit abandon of a partial copy keeps old official and next attempt get
  const restored=await f.abandon(pending,{confirmed:true});assert.equal(restored.revisionId,'rev-1');assert.equal(restored.state,'CLOSED');assert.equal((await get(d,mp+'/attendanceRevisions/rev-2')).state,'ABANDONED');
  const again=await f.beginReopen(restored,{confirmed:true});assert.equal(again.revisionId,'rev-3');assert.equal((await f.readOfficial(day)).totals.total,3);
 });
+
+test('new KST day: protected epoch provisioning through controller and guarded input selection',async()=>{
+ await env.clearFirestore();const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),type='WEEKEND',d=db();
+ const source={schema:'atasst-private-source-v1',people:[{person_id:'p1',display_name:'Synthetic member',gender:'남자',group_id:'g1',group_name:'Synthetic group'}],seats:['left','center','right'].map((kind,i)=>({seat_id:'s'+i,kind,label:'S'+i,source_row:1,source_col:i+1,source_col_span:1})),vehicles:[],appointments:[],meeting_dates:[{date:today,meeting_type:type}]};
+ const payload_json=JSON.stringify(source),sha=createHash('sha256').update(payload_json).digest('hex'),batch={schema:source.schema,sha256:sha,payload_json};
+ const h=await buildHistoricalManifestCandidate({batch,meetingDate:today,meetingType:type,inventoryComplete:true,groupDocs:[{id:'g1',data:{group_id:'g1'}}],membershipDocs:[{id:'h1',data:{membership_id:'h1',person_id:'p1',group_id:'g1',valid_from:'2020-01-01',valid_to:null,revision:1}}]});
+ const pointer={schema:'spark-day-manifest-pointer-v1',date:today,source_revision:1,source_sha256:sha,manifest_sha256:h.manifestSha,membership_epoch:0};
+ await env.withSecurityRulesDisabled(async c=>{const d=c.firestore(),b=sdk.writeBatch(d),add=(p,x)=>b.set(sdk.doc(d,p),x);
+  add('userAccounts/master',{role:'MASTER_ADMIN',account_status:'ACTIVE',person_id:'owner-master',auth_not_before:1000});add('people/owner-master',{is_active:true,user_account_uid:'master'});
+  add('sourceImportState/current',{sha256:sha,revision:1});add('sourceImportBatches/'+sha,batch);
+  add('sparkSourceActivity/current',{schema:'spark-source-activity-v1',version:0,active_meeting_id:null,active_revision_id:null});
+  add('sparkMembershipEpoch/current',{schema:'spark-membership-epoch-v1',version:1,last_correction_id:'correction'});
+  add('sparkManifestVersions/'+h.manifestSha,{schema:'spark-approved-day-lab-v1',date:today,day_start:sdk.Timestamp.fromMillis(Date.parse(today+'T00:00:00+09:00')),source_revision:1,manifest_sha256:h.manifestSha,manifest:h.manifest});
+  add('sparkDayManifestPointers/'+today,pointer);await b.commit();});
+ const f=flow(d),input={meetingDate:today,meetingType:type,selectedModes:[1,2,3],expectedSourceSha:sha,expectedSourceRevision:1};
+ assert.equal((await f.inspect(today)).state,'MISSING');
+ await assert.rejects(f.provision(input,{confirmed:false}),/CONFIRMATION_REQUIRED/);
+ await assert.rejects(f.provision(input,{confirmed:true}),/MEMBERSHIP_MANIFEST_STALE/);assert.equal((await f.inspect(today)).state,'MISSING');
+ await env.withSecurityRulesDisabled(async c=>sdk.setDoc(sdk.doc(c.firestore(),'sparkDayManifestPointers/'+today),{...pointer,membership_epoch:1}));
+ const s=await f.provision(input,{confirmed:true});assert.equal(s.state,'OPEN');assert.deepEqual(s.selectedModes,[1,2,3]);assert.equal(s.officialRevisionId,null);
+ const pinned=await f.pinnedInput(s);assert.equal(pinned.sourceSha,sha);assert.deepEqual(pinned.source,source);
+ await assert.rejects(f.provision(input,{confirmed:true}),/MEETING_EXISTS/);await f.inspect(today);
+ assert.equal((await get(d,'sparkSourceActivity/current')).active_revision_id,'rev-1');
+});
