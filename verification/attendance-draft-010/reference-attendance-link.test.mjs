@@ -37,7 +37,7 @@ before(async()=>{
  env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:attendanceMembershipAuthorityRulesCandidate()}});
 });
 after(async()=>{await env?.cleanup();await db?.terminate();if(app)await deleteApp(app);});
-async function seed(label,multiple=false,futureDays=0,appointmentCollision=false,rosterSize=0){
+async function seed(label,multiple=false,futureDays=0,appointmentCollision=false,rosterSize=0,twoDayAppointments=false){
  await env.clearFirestore();
  const email='link-'+label+'@example.invalid',res=await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=demo-only',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestUri:'http://localhost',postBody:new URLSearchParams({providerId:'google.com',id_token:JSON.stringify({sub:email,email,email_verified:true})}).toString(),returnSecureToken:true})});
  assert(res.ok);const {localId:uid,idToken:token}=await res.json();
@@ -51,6 +51,7 @@ async function seed(label,multiple=false,futureDays=0,appointmentCollision=false
   for(let i=4;i<=rosterSize;i++)source.people.push({person_id:'p'+i,display_name:'Synthetic '+i,gender:i%2?'남자':'여자',group_id:g,group_name:'Synthetic group'});
   source.seats=Array.from({length:300},(_,i)=>({seat_id:'s'+i,kind:['left','center','right'][i%3],label:'S'+i,source_row:1+Math.floor(i/30),source_col:1+i%30,source_col_span:1}));
  }
+ if(twoDayAppointments){assert(futureDays>=1);source.appointments.push({...source.appointments[0],date:source.meeting_dates[1].date});}
  if(appointmentCollision){source.appointments.push({...source.appointments[0],person_id:'p3',source_row:2});source.appointments.push({...source.appointments[0],person_id:'p2',assignment_text:'공개 강연 제1번',source_row:3});}
  const payload_json=JSON.stringify(source),sha256=createHash('sha256').update(payload_json).digest('hex'),raw={schema:source.schema,sha256,payload_json};
  const pointer={sha256,revision:1},t=types.Timestamp.fromMillis(Date.parse('2020-01-01T00:00:00+09:00')),membership={person_id:p,group_id:g,valid_from:t,valid_to:null};
@@ -626,4 +627,24 @@ test('independent rebind preserves edited days and immutable old history on non-
  assert.equal((await independent.month(x.day.slice(0,7))).appointments[0].person_id,'p1');
  assert.deepEqual(await typedReader.readHistoricalDay(edit),oldDay);
  assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
+});
+
+test('two distinct-day ordinary reassignments commit atomically; stale second day leaves first untouched',async()=>{
+ const x=await seed('typed-batch',3,1,false,0,true),latest=(await x.api.load({token:x.token})).sourceState,session=()=>({uid:x.uid,same:()=>true}),days=x.source.meeting_dates.map(d=>d.date);
+ for(const day of days)await prepareTypedAppointmentDayLab({db,auth:getAuth(app),projectId:project,token:x.token,day,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,confirmed:true,enabled:true});
+ const typed=createTypedAppointmentCandidate({db:x.d,sdk,session,enabled:true});
+ const edits=days.map((day,i)=>({day,sourceSha:latest.sha256,rowId:'r0',expectedRevision:0,expectedPersonId:'p1',personId:'p2',operationId:'batch-'+i}));
+ await assert.rejects(typed.reassignBatch({edits:[edits[0],{...edits[1],expectedRevision:1}],confirmed:true}),/TYPED_STALE_OR_REPLAY/);
+ for(const e of edits){assert.equal((await typed.inspect(e)).revision,0);assert.equal((await db.doc('typedAppointmentDaysLab/'+e.sourceSha+'_'+e.day+'/events/'+e.operationId).get()).exists,false);}
+ await assert.rejects(typed.reassignBatch({edits:[edits[0],{...edits[1],day:edits[0].day}],confirmed:true}),/TYPED_BATCH_SCOPE/);
+ const result=await typed.reassignBatch({edits,confirmed:true});assert.equal(result.results.length,2);
+ for(const e of edits){assert.equal((await typed.inspect(e)).rows.r0.person_id,'p2');assert.equal((await typed.readEvent(e)).revision,1);}
+ assert.equal((await x.api.load({token:x.token})).sourceState.sha256,latest.sha256);
+ const reader=createDirectReferenceReaderCandidate({db:x.d,sdk,session,enabled:true}),independent=createIndependentAppointmentReaderCandidate({reader,typedReader:typed,db:x.d,sdk,session,enabled:true}),excel=createIndependentExcelCandidate({reader:independent,session,enabled:true});
+ const period=days[0].slice(0,7);if(days[1].startsWith(period+'-')){
+  const scope='program_weekend',base=await independent.month(period),out=await excel.exportMonth(period,scope),name=base.people.find(p=>p.person_id==='p3').display_name+' [p3]';
+  const candidate={part:scope,import_schema:'atasst-excel-design-v2',independentBinding:{month:period,digest:out.digest},program_rows:base.appointments.map(a=>({date:a.date,name,assignment_text:a.assignment_text})),public_talk_rows:[]};
+  const preview=await excel.preview(period,scope,candidate);assert.equal(preview.changes.length,2);assert.equal((await excel.apply(preview.token,{confirmed:true})).count,2);
+  assert((await independent.month(period)).appointments.every(a=>a.person_id==='p3'));
+ }
 });

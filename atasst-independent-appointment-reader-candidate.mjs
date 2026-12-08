@@ -36,5 +36,6 @@ export function createIndependentAppointmentReaderCandidate({reader,typedReader,
   const again=await sdk.getDocFromServer(sdk.doc(db,'attendanceAppointmentPinsLab',day));guard(g);check(again.exists()&&!again.metadata.fromCache&&!again.metadata.hasPendingWrites&&eq(again.data(),pin),'INDEPENDENT_MEETING_PIN_CHANGED');
   return {pin,appointments:replay.candidate.appointments.filter(a=>a.date===day),people:replay.candidate.people,verified:true,labOnly:true};
  }
- return Object.freeze({month,load:()=>reader.load(),reassignAppointment,historical});
+ async function reassignAppointments(args){const g=session?.();guard(g);const result=await typedReader.reassignBatch(args);guard(g);return result;}
+ return Object.freeze({month,load:()=>reader.load(),reassignAppointment,reassignAppointments,historical});
 }
