@@ -648,3 +648,31 @@ test('two distinct-day ordinary reassignments commit atomically; stale second da
   assert((await independent.month(period)).appointments.every(a=>a.person_id==='p3'));
  }
 });
+
+test('additive roster and future schedule rebind validates canonical membership projection and preserves prior typed history',async()=>{
+ const x=await seed('rebind-additive',3),old=await x.api.load({token:x.token}),latest=old.sourceState,session=()=>({uid:x.uid,same:()=>true}),day=x.day;
+ await prepareTypedAppointmentDayLab({db,auth:getAuth(app),projectId:project,token:x.token,day,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,confirmed:true,enabled:true});
+ const typed=createTypedAppointmentCandidate({db:x.d,sdk,session,enabled:true}),reader=createDirectReferenceReaderCandidate({db:x.d,sdk,session,enabled:true}),independent=createIndependentAppointmentReaderCandidate({reader,typedReader:typed,db:x.d,sdk,session,enabled:true});
+ const edit={day,sourceSha:latest.sha256,rowId:'r0',expectedRevision:0,expectedPersonId:'p1',personId:'p2',operationId:'before-add',confirmed:true};
+ await typed.reassign(edit);const previous=await typed.readHistoricalDay(edit);
+ const candidate=structuredClone(old.source),p={person_id:'p4',display_name:'Synthetic fourth',gender:'여자',group_id:'g1',group_name:'Synthetic group'},nextDay=new Date(Date.parse(day)+7*86400000).toISOString().slice(0,10);
+ candidate.people.push(p);candidate.meeting_dates.push({date:nextDay,meeting_type:'WEEKEND'});
+ const rawFor=data=>{const payload_json=JSON.stringify(data);return {schema:data.schema,payload_json,sha256:createHash('sha256').update(payload_json).digest('hex')};};
+ const args={token:x.token,raw:rawFor(candidate),expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,scope:'ADDITIVE_ROSTER_SCHEDULE'};
+ await assert.rejects(x.api.previewIndependentRebind(args),/INDEPENDENT_REBIND_ROSTER/);
+ const m={person_id:p.person_id,group_id:p.group_id,valid_from:types.Timestamp.fromMillis(Date.parse(day+'T00:00:00+09:00')),valid_to:null};
+ const b=db.batch();b.create(db.doc('people/p4'),{person_id:'p4',display_name:p.display_name,is_active:true});b.create(db.doc('personMembershipControls/p4'),{person_id:'p4',membership_revision:0});b.create(db.doc('personGroupMemberships/h4'),{...m,membership_id:'h4',revision:1});b.create(db.doc('attendanceParticipants/p4'),{display_name:p.display_name,is_active:true});b.update(db.doc('sparkMembershipEpoch/current'),{version:1,last_correction_id:'synthetic-add'});await b.commit();
+ await assert.rejects(x.api.previewIndependentRebind(args),/MANIFEST_PROJECTION_INVENTORY_MISMATCH/);
+ await db.doc('attendanceParticipants/p4/groupMemberships/h4').create(m);
+ const bad=structuredClone(candidate);bad.people[0].group_name='Unapproved existing change';
+ await assert.rejects(x.api.previewIndependentRebind({...args,raw:rawFor(bad)}),/ADDITIVE_ONLY/);
+ const preview=await x.api.previewIndependentRebind(args);assert.equal(preview.plan.addedPeople,1);assert.deepEqual(preview.plan.addedDates,[nextDay]);
+ const result=await x.api.applyIndependentRebind({...args,operationId:'apply-additive',expectedDigest:preview.digest,confirmed:true});
+ assert.equal(result.state,'INDEPENDENT_REBOUND_LAB_ONLY');assert.deepEqual(await typed.readHistoricalDay(edit),previous);
+ const current=await typed.inspect({day,sourceSha:result.sourceSha});assert.equal(current.membershipEpoch,1);assert.equal(current.rows.r0.person_id,'p2');assert(current.rosterIds.includes('p4'));
+ const added=await typed.inspect({day:nextDay,sourceSha:result.sourceSha});assert.deepEqual(added.rows,{});assert.equal(added.revision,0);
+ const history=await reconstructTypedAppointmentAtPin({reader,typedReader:typed,pin:{day,sourceSha:latest.sha256,sourceRevision:latest.revision,talkRevision:old.talkRevision,revision:1,lastOperationId:'before-add'}});assert.equal(history.candidate.appointments[0].person_id,'p2');assert.equal(history.candidate.people.length,3);
+ await typed.reassign({...edit,sourceSha:result.sourceSha,expectedRevision:0,expectedPersonId:'p2',personId:'p4',operationId:'after-add'});
+ assert.equal((await independent.month(day.slice(0,7))).appointments[0].person_id,'p4');
+ assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
+});

@@ -5,6 +5,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {createHash} from 'node:crypto';
 import {requireCurrentSession} from './account-session.mjs';
 import {reconstructTypedAppointmentDay} from '../atasst-typed-appointment-replay-candidate.mjs';
+import {verifyProjectionInventory} from './manifest-publisher-lab.mjs';
 import {appointmentDayKey} from '../atasst-typed-appointment-candidate.mjs';
 import {appointmentRowDigest} from '../atasst-appointment-edit-request-candidate.mjs';
 import {layoutSourcePartition,reconstructSourcePartition} from '../source-partition-candidate.mjs';
@@ -181,23 +182,48 @@ export function createReferenceExcelLab({db,auth}){
  // Option A: changing non-appointment base data must not discard the
  // independent day view. Rebind is an explicit trusted lab operation, not a
  // hidden fallback from a failed standard Excel commit.
- async function buildIndependentRebind(tx,h,uid,activity,{raw,expectedSourceSha,expectedSourceRevision}){
+ async function buildIndependentRebind(tx,h,uid,activity,{raw,expectedSourceSha,expectedSourceRevision,scope='NON_APPOINTMENT'}){
   requireIdle(activity);
   check(h?.sourceSha===expectedSourceSha&&h.sourceRevision===expectedSourceRevision,'INDEPENDENT_REBIND_STALE');
   const old=await decode(tx,h,undefined,activity),candidate=await globalThis.AtRealSource103.decode(raw,2097152);
   check(raw.sha256!==h.sourceSha,'INDEPENDENT_REBIND_NO_CHANGE');
   // Narrow first candidate: seats/vehicles/source metadata only. A roster,
   // date or appointment change needs a separately verified reconciliation.
-  for(const k of ['people','meeting_dates','appointments'])check(isDeepStrictEqual(candidate[k],old.source[k]),'INDEPENDENT_REBIND_SCOPE');
+  const additive=scope==='ADDITIVE_ROSTER_SCHEDULE';
+  check(scope==='NON_APPOINTMENT'||additive,'INDEPENDENT_REBIND_SCOPE');
+  check(isDeepStrictEqual(candidate.appointments,old.source.appointments),'INDEPENDENT_REBIND_SCOPE');
+  const prefix=(a,b)=>a.length>=b.length&&isDeepStrictEqual(a.slice(0,b.length),b);
+  if(additive){
+   check(prefix(candidate.people,old.source.people)&&prefix(candidate.meeting_dates,old.source.meeting_dates)&&(candidate.people.length>old.source.people.length||candidate.meeting_dates.length>old.source.meeting_dates.length),'INDEPENDENT_REBIND_ADDITIVE_ONLY');
+  }else for(const k of ['people','meeting_dates'])check(isDeepStrictEqual(candidate[k],old.source[k]),'INDEPENDENT_REBIND_SCOPE');
+  const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),dates=candidate.meeting_dates;
+  const addedDates=additive?dates.slice(old.source.meeting_dates.length):[];
+  check(new Set(dates.map(d=>d.date)).size===dates.length&&dates.every(d=>typeof d.date==='string'&&Number.isFinite(Date.parse(d.date))&&new Date(d.date).toISOString().slice(0,10)===d.date&&typeof d.meeting_type==='string'&&d.meeting_type.trim()===d.meeting_type&&d.meeting_type.length>0)&&addedDates.every(d=>d.date>=today),'INDEPENDENT_REBIND_SCHEDULE');
+  if(addedDates.length)check((await tx.getAll(...addedDates.map(d=>db.doc('attendanceMeetingDays/'+d.date)))).every(d=>!d.exists),'INDEPENDENT_REBIND_DAY_EXISTS');
   preserveReferenceSource(old.source,candidate);preserveExtendedRows(old.source,candidate);
   const epoch=(await tx.get(db.doc('sparkMembershipEpoch/current'))).data();
   check(epoch?.schema==='spark-membership-epoch-v1'&&Number.isSafeInteger(epoch.version)&&epoch.version>=0,'INDEPENDENT_REBIND_EPOCH');
-  const roster=old.source.people.map(p=>p.person_id),people=await tx.getAll(...roster.map(p=>db.doc('people/'+p)));
-  check(people.every((d,i)=>d.exists&&d.data().person_id===roster[i]&&d.data().is_active===true&&d.data().display_name===old.source.people[i].display_name),'INDEPENDENT_REBIND_ROSTER');
+  const roster=candidate.people.map(p=>p.person_id),people=await tx.getAll(...roster.map(p=>db.doc('people/'+p)));
+  check(people.every((d,i)=>d.exists&&d.data().person_id===roster[i]&&d.data().is_active===true&&d.data().display_name===candidate.people[i].display_name),'INDEPENDENT_REBIND_ROSTER');
   const docs=await tx.get(db.collection('typedAppointmentDaysLab').where('sourceSha','==',h.sourceSha).limit(126));
   check(docs.size>=1&&docs.size<=125,'INDEPENDENT_REBIND_DAY_LIMIT');
   const entries=docs.docs.map(d=>({ref:d.ref,data:d.data()})).sort((a,b)=>a.data.day.localeCompare(b.data.day));
-  check(entries.every(({ref,data:d})=>d?.schema==='atasst-typed-appointment-day-lab-v1'&&ref.id===appointmentDayKey(h.sourceSha,d.day)&&d.sourceRevision===h.sourceRevision&&d.membershipEpoch===epoch.version&&Number.isSafeInteger(d.revision)&&d.revision>=0&&d.revision<=300&&Number.isSafeInteger(d.appliedRevision??0)&&(d.appliedRevision??0)>=0&&(d.appliedRevision??0)<=d.revision)&&entries.reduce((n,{data:d})=>n+d.revision,0)<=600,'INDEPENDENT_REBIND_INVENTORY');
+  check(entries.every(({ref,data:d})=>d?.schema==='atasst-typed-appointment-day-lab-v1'&&ref.id===appointmentDayKey(h.sourceSha,d.day)&&d.sourceRevision===h.sourceRevision&&(additive?Number.isSafeInteger(d.membershipEpoch)&&d.membershipEpoch>=0&&d.membershipEpoch<=epoch.version:d.membershipEpoch===epoch.version)&&Number.isSafeInteger(d.revision)&&d.revision>=0&&d.revision<=300&&Number.isSafeInteger(d.appliedRevision??0)&&(d.appliedRevision??0)>=0&&(d.appliedRevision??0)<=d.revision)&&entries.reduce((n,{data:d})=>n+d.revision,0)<=600,'INDEPENDENT_REBIND_INVENTORY');
+  if(additive){
+   // Canonical identities, controls, groups and exact protected projections,
+   // not workbook-supplied membership. Prior pins are never rewritten.
+   const [gs,hs]=await Promise.all([tx.get(db.collection('groups').limit(151)),tx.get(db.collection('personGroupMemberships').limit(2001))]);
+   check(gs.size<=150&&hs.size<=2000,'INDEPENDENT_REBIND_MEMBERSHIP_LIMIT');
+   const groups=new Set(gs.docs.filter(g=>g.data().group_id===g.id).map(g=>g.id)),history=hs.docs.map(d=>({id:d.id,data:d.data()}));
+   const controls=await tx.getAll(...roster.map(p=>db.doc('personMembershipControls/'+p)));
+   check(controls.every((d,i)=>d.exists&&d.data().person_id===roster[i]&&Number.isSafeInteger(d.data().membership_revision)&&d.data().membership_revision>=0),'INDEPENDENT_REBIND_CONTROL');
+   await verifyProjectionInventory({db,tx,source:candidate,people,history});
+   const dayMs=day=>Date.parse(day+'T00:00:00+09:00'),asMs=v=>typeof v?.toMillis==='function'?v.toMillis():NaN;
+   const histories=new Map(roster.map(p=>[p,[]]));
+   for(const {id:hid,data:v} of history){if(!histories.has(v.person_id))continue;const start=asMs(v.valid_from),end=v.valid_to===null?Infinity:asMs(v.valid_to);check(hid===v.membership_id&&groups.has(v.group_id)&&Number.isFinite(start)&&end>start&&Number.isSafeInteger(v.revision)&&v.revision>=0,'INDEPENDENT_REBIND_MEMBERSHIP_ROW');histories.get(v.person_id).push({group:v.group_id,start,end});}
+   const selected=new Set([today,...entries.map(x=>x.data.day).filter(day=>day>=today),...addedDates.map(d=>d.date)]);
+   for(const p of candidate.people){const hs=histories.get(p.person_id);for(const day of selected){const active=hs.filter(v=>v.start<=dayMs(day)&&dayMs(day)<v.end);check(active.length===1&&(day!==today||active[0].group===p.group_id),'INDEPENDENT_REBIND_MEMBERSHIP_AT_DAY');}}
+  }
   const byDay=new Map();
   for(const entry of entries){
    const d=entry.data;
@@ -217,12 +243,13 @@ export function createReferenceExcelLab({db,auth}){
   const records=entries.map(({data:d})=>{
    const ref=db.doc('typedAppointmentDaysLab/'+appointmentDayKey(effective.sha256,d.day));
    const reboundFrom={sourceSha:d.sourceSha,sourceRevision:d.sourceRevision,revision:d.revision,lastOperationId:d.lastOperationId};
-   const data={...d,sourceSha:effective.sha256,sourceRevision:h.sourceRevision+1,revision:0,lastOperationId:null,appliedRevision:0,reboundFrom};
+   const data={...d,sourceSha:effective.sha256,sourceRevision:h.sourceRevision+1,membershipEpoch:epoch.version,rosterIds:roster,revision:0,lastOperationId:null,appliedRevision:0,reboundFrom};
    return {ref,data};
   });
-  check(records.reduce((n,{data})=>n+Buffer.byteLength(json(data)),0)<=5*1024*1024,'INDEPENDENT_REBIND_WRITE_BYTES');
+  for(const d of addedDates){const ref=db.doc('typedAppointmentDaysLab/'+appointmentDayKey(effective.sha256,d.date));records.push({ref,data:{schema:'atasst-typed-appointment-day-lab-v1',day:d.date,meetingType:d.meeting_type,sourceSha:effective.sha256,sourceRevision:h.sourceRevision+1,membershipEpoch:epoch.version,rosterIds:roster,editableIds:[],rows:{},claims:{},revision:0,lastOperationId:null,appliedRevision:0}});}
+  check(records.length<=125&&records.reduce((n,{data})=>n+Buffer.byteLength(json(data)),0)<=5*1024*1024,'INDEPENDENT_REBIND_WRITE_BYTES');
   for(let i=0;i<records.length;i+=40)check((await tx.getAll(...records.slice(i,i+40).map(x=>x.ref))).every(d=>!d.exists),'INDEPENDENT_REBIND_TARGET_EXISTS');
-  const plan={schema:'atasst-independent-rebind-plan-lab-v1',actor:uid,sourceSha:h.sourceSha,sourceRevision:h.sourceRevision,talkSha:h.talkSha,talkRevision:h.talkRevision,activityVersion:activity.version,membershipEpoch:epoch.version,inputSha:raw.sha256,newSourceSha:effective.sha256,days:entries.map(({data:d})=>({day:d.day,revision:d.revision,lastOperationId:d.lastOperationId}))};
+  const plan={schema:'atasst-independent-rebind-plan-lab-v1',scope,addedPeople:candidate.people.length-old.source.people.length,addedDates:addedDates.map(d=>d.date),actor:uid,sourceSha:h.sourceSha,sourceRevision:h.sourceRevision,talkSha:h.talkSha,talkRevision:h.talkRevision,activityVersion:activity.version,membershipEpoch:epoch.version,inputSha:raw.sha256,newSourceSha:effective.sha256,days:entries.map(({data:d})=>({day:d.day,revision:d.revision,lastOperationId:d.lastOperationId}))};
   return {plan,digest:hash(json(plan)),effective,records,old,next};
  }
  async function previewIndependentRebind({token,...request}){
@@ -231,7 +258,7 @@ export function createReferenceExcelLab({db,auth}){
  async function applyIndependentRebind({token,operationId,expectedDigest,confirmed=false,...request}){
   check(confirmed===true&&id(operationId)&&/^[a-f0-9]{64}$/.test(expectedDigest),'INDEPENDENT_REBIND_CONFIRMATION');
   return transact(token,async(tx,h,uid,activity)=>{
-   const receipt=obj('receipts',operationId),prior=(await tx.get(receipt)).data(),fingerprint=hash(json(['independent-rebind-v1',expectedDigest,request.expectedSourceSha,request.expectedSourceRevision,request.raw]));
+   const receipt=obj('receipts',operationId),prior=(await tx.get(receipt)).data(),fingerprint=hash(json(['independent-rebind-v1',expectedDigest,request.expectedSourceSha,request.expectedSourceRevision,request.scope??'NON_APPOINTMENT',request.raw]));
    if(prior){check(prior.uid===uid&&prior.fingerprint===fingerprint,'REFERENCE_REPLAY_CONFLICT');return prior.result;}
    const b=await buildIndependentRebind(tx,h,uid,activity,request);check(b.digest===expectedDigest,'INDEPENDENT_REBIND_PLAN_CHANGED');
    preserveTalk(b.old.talk,b.old.talk,b.next,operationId);
