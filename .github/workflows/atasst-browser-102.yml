@@ -7,6 +7,9 @@ on:
       - 'integrated-demo-099.html'
       - 'mode1-ui-100.*'
       - 'theme-102.css'
+      - 'source-intake-105.js'
+      - 'atasst-settings.js'
+      - 'real-source-103.*'
       - 'verification/browser-102/**'
       - '.github/workflows/atasst-browser-102.yml'
 permissions:
