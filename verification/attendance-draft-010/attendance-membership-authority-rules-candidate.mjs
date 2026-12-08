@@ -42,7 +42,7 @@ export function attendanceMembershipAuthorityRulesCandidate(){
  attendance=once(attendance,'get(statePath()).data.sha256==v.source_sha256 || pinnedCorrection(meet,v)',"(v.get('projected_source_receipt_id','')!='' ? projectedInitial(meet,v) : (get(statePath()).data.sha256==v.source_sha256 || pinnedCorrection(meet,v)))");
  const projectedFence='get(statePath()).data.sha256==v.source_sha256 || correctionContext(meet,v,m,r)';
  if(attendance.split(projectedFence).length!==3)throw Error('PROJECTED_FENCE_COUNT');
- attendance=attendance.split(projectedFence).join(projectedFence+' || projectedInitial(meet,v)');
+ attendance=attendance.split(projectedFence).join("v.revision_no==1 && v.get('projected_source_receipt_id','')!='' ? projectedInitial(meet,v) : ("+projectedFence+")");
  // An occupied-seat cycle is atomic. Each changed lock must
  // accompany both independent person updates; those item rules retain the
  // full MASTER/OPEN/source/day checks. No standalone lock grant.
