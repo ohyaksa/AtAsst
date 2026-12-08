@@ -109,7 +109,9 @@ export function createPublicTalkUICandidate({reader,authorized,make,button,today
        });
        editor.append(select,field,save,feedback);out.append(editor);
       }
-      const talk=x.talks.find(t=>t.date===day.date);if(talk)out.append(make("p",heading(talk)+" · "+talk.speaker_name));}
+      const talk=x.talks.find(t=>t.date===day.date);if(talk)out.append(make("p",heading(talk)+" · "+talk.speaker_name));
+      if(independent&&reader.historical){const history=make('div'),open=button('당시 임명자료 조회',async()=>{if(open.disabled||!authorized())return;open.disabled=true;history.textContent='서버 확인 중';try{const result=await reader.historical(day.date);if(e!==epoch||!authorized()||!history.isConnected)return;history.replaceChildren(make('p','집회 당시 임명자료 버전 '+result.pin.revision));const historicalNames=new Map(result.people.map(p=>[p.person_id,p.display_name]));for(const a of result.appointments)history.append(make('p','당시: '+a.assignment_text+' · '+historicalNames.get(a.person_id)));}catch{if(e===epoch&&authorized()&&history.isConnected)history.textContent='집회 당시 임명자료 확인 불가 · 기존 기록을 변경하지 않았습니다.';}finally{open.disabled=false;}});out.append(open,history);}
+     }
      if(!x.meeting_dates.length)out.textContent="조회 결과 없음";
     }catch{if(e===epoch)out.textContent="월별 자료 조회 실패";}
    }
