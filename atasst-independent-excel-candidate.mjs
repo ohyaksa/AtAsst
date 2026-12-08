@@ -28,7 +28,7 @@ export function createIndependentExcelCandidate({reader,session,enabled=false,in
   const after=await snapshot(g,period,scope);guard(g);check(n===generation&&after.sha===sha,'INDEPENDENT_EXCEL_STALE');
   return {blob,month:period,scope,digest:sha,filename:'AtAsst_'+period+'_'+scope+'.xlsx'};
  }
- async function preview(period,scope,input){
+ async function preview(period,scope,input,{structuralOnly=false}={}){
   const g=session();guard(g);check(!busy,'INDEPENDENT_EXCEL_BUSY');clear();const n=generation;busy=true;
   try{
    const {x,sha}=await snapshot(g,period,scope);
@@ -45,6 +45,13 @@ export function createIndependentExcelCandidate({reader,session,enabled=false,in
    const removed=[...a].filter(([k])=>!b.has(k)).map(([,v])=>v),added=[...b].filter(([k])=>!a.has(k)).map(([,v])=>v);
    const again=await snapshot(g,period,scope);guard(g);check(n===generation&&again.sha===sha,'INDEPENDENT_EXCEL_STALE');
    if(!removed.length&&!added.length)return {state:'UNCHANGED',writes:0};
+   if(structuralOnly===true){
+    check(removed.length+added.length<=200,'INDEPENDENT_EXCEL_STRUCTURE_LIMIT');
+    const names=new Map(x.people.map(p=>[p.person_id,p.display_name])),today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),removedSet=new Set(removed),next=[...x.appointments.filter(a=>!removedSet.has(a)),...added];
+    // The structure preview does not infer deletion permission or issue a write token.
+    const multiple=globalThis.AtRealSource103.multipleAppointments(next),describe=(a,action)=>({action,day:a.date,assignment:a.assignment_text,name:names.get(a.person_id)??'확인 필요',past:a.date<today,legacy:isLegacyPublicTalkAssignment(a.assignment_text),multipleCount:multiple.get(JSON.stringify([a.date,a.person_id]))?.size??0});
+    return {state:'STRUCTURAL_REVIEW_ONLY',writes:0,saveAllowed:false,month:period,scope,sourceSha:x.binding.sourceSha,digest:sha,added:added.map(a=>describe(a,'ADD')),removed:removed.map(a=>describe(a,'REMOVE')),affectedDates:[...new Set([...removed,...added].map(a=>a.date))].sort(),emptyReplacement:incoming.length===0};
+   }
    check(removed.length===added.length&&removed.length>=1&&removed.length<=100,'INDEPENDENT_EXCEL_SINGLE_REASSIGN_ONLY');
    const names=new Map(x.people.map(p=>[p.person_id,p.display_name])),token=operationId(),edits=[],changes=[];
    const used=new Set(),planned=structuredClone(x.appointments),revisions=new Map();
@@ -94,5 +101,5 @@ export function createIndependentExcelCandidate({reader,session,enabled=false,in
    return {state:'REASSIGNED_LAB_ONLY',revision:results[0].revision,operationId:results[0].operationId,count:results.length,results};
   }finally{busy=false}
  }
- return Object.freeze({exportMonth,preview,apply,clear});
+ return Object.freeze({exportMonth,preview,previewStructural:(period,scope,input)=>preview(period,scope,input,{structuralOnly:true}),apply,clear});
 }
