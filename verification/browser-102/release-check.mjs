@@ -19,7 +19,7 @@ try{
  page.on('pageerror',e=>console.error(e.message));
  try{
  // Fail explicitly on an incomplete local module allowlist before login.
- for(const path of ['/closed-stats-ui.mjs','/attendance-spark-statistics-candidate.mjs','/server/mode-summary.mjs']){
+ for(const path of ['/closed-stats-ui.mjs','/attendance-spark-statistics-candidate.mjs','/server/mode-summary.mjs','/atasst-official-input-candidate.mjs','/atasst-operational-archive-xlsx-candidate.mjs']){
   const response=await page.request.get('http://127.0.0.1:8788'+path);
   if(!response.ok()||!(response.headers()['content-type']??'').includes('javascript'))throw Error('RELEASE_MODULE_UNAVAILABLE '+path+' '+response.status());
  }

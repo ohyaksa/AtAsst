@@ -25,7 +25,8 @@ export function createIndependentExcelCandidate({reader,session,enabled=false,in
  }
  async function exportMonth(period,scope){
   const g=session();guard(g);const n=generation,{x,sha}=await snapshot(g,period,scope);
-  const blob=await intake.exportReferencePart({source:x,talk:{assignments:x.talks}},scope,[['independent_month',period],['independent_digest',sha],['주의','월별 현재 임명자료 · 비공개 보관 · 월 단위 담당자 교체 · 동일 날짜는 1건씩 순차 저장 · 백업/전체복원 파일 아님']]);
+  const spec=intake.SPECS.find(([,k])=>k==='appointments'),rows=intake.partData(x,scope).appointments;
+  const blob=intake.workbook([['안내',[['schema','atasst-initial-part-xlsx-v1'],['part',scope],['spec_version','1.0'],['independent_month',period],['independent_digest',sha],['주의','공식 ID 기반 월별 임명표 · 기준 해시 변경 금지 · 누락은 자동 삭제하지 않음 · 공개 강연은 05 파일에서 별도 관리']]], [spec[0],[spec[2],...rows.map(row=>spec[2].map(k=>String(row[k]??'')))]]]);
   const after=await snapshot(g,period,scope);guard(g);check(n===generation&&after.sha===sha,'INDEPENDENT_EXCEL_STALE');
   return {blob,month:period,scope,digest:sha,filename:'AtAsst_'+period+'_'+scope+'.xlsx'};
  }
@@ -34,11 +35,19 @@ export function createIndependentExcelCandidate({reader,session,enabled=false,in
   try{
    const {x,sha}=await snapshot(g,period,scope);
    const c=input instanceof ArrayBuffer?await intake.readXlsx(input,scope,{independent:true}):input;
-   check(c?.part===scope&&c.import_schema==='atasst-excel-design-v2'&&c.independentBinding?.month===period&&c.independentBinding.digest===sha,'INDEPENDENT_EXCEL_STALE_OR_NOT_MONTH_EXPORT');
+   const official=c?.import_schema==='atasst-initial-part-xlsx-v1';
+   check(c?.part===scope&&(official||c.import_schema==='atasst-excel-design-v2')&&c.independentBinding?.month===period&&c.independentBinding.digest===sha,'INDEPENDENT_EXCEL_STALE_OR_NOT_MONTH_EXPORT');
    const old=intake.partData(x,scope).appointments,ctx={people:x.people,meetingDates:x.meeting_dates};
-   const incoming=['guides','sound'].includes(scope)?expandDutyRows(c.horizontal_rows,scope,ctx):expandProgramRows(c.program_rows,scope,ctx);
+   let incoming;
+   if(official){
+    check(Array.isArray(c.appointments)&&c.appointments.length<=1500,'OFFICIAL_APPOINTMENT_ROWS');
+    const allowed=new Set(x.people.map(p=>p.person_id)),normalize=(row)=>{check(allowed.has(row.person_id)&&typeof row.assignment_text==='string'&&row.assignment_text.trim()===row.assignment_text&&row.assignment_text.length>0&&row.assignment_text.length<=2000&&!isLegacyPublicTalkAssignment(row.assignment_text),'OFFICIAL_APPOINTMENT_ID');const a=Number(row.source_row),b=Number(row.source_column);check(Number.isSafeInteger(a)&&a>0&&Number.isSafeInteger(b)&&b>0,'OFFICIAL_APPOINTMENT_POSITION');return {...row,source_row:a,source_column:b};};
+    incoming=c.appointments.map(normalize);
+    const filtered=intake.partData({...x,appointments:incoming},scope).appointments;
+    check(filtered.length===incoming.length,'OFFICIAL_APPOINTMENT_SCOPE');
+   }else incoming=['guides','sound'].includes(scope)?expandDutyRows(c.horizontal_rows,scope,ctx):expandProgramRows(c.program_rows,scope,ctx);
    check(incoming.every(a=>x.meeting_dates.some(d=>d.date===a.date&&d.meeting_type===a.meeting_type)),'INDEPENDENT_EXCEL_NEW_DATE');
-   if(scope==='program_weekend'){
+   if(scope==='program_weekend'&&!official){
     const talks=x.talks.filter(a=>a.status!=='CANCELLED'),v=c.public_talk_rows;
     check(Array.isArray(v)&&v.length===talks.length&&eq(v.map(talkKey).sort(),talks.map(talkKey).sort())&&v.every(a=>a.legacy_title===undefined||talks.some(t=>t.date===a.date&&t.title===a.legacy_title)),'INDEPENDENT_EXCEL_PUBLIC_TALK_CHANGE');
    }
