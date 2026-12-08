@@ -357,3 +357,28 @@ test('direct smartphone appointment request is staged only, exact-row trusted ap
  await assert.rejects(api.submit({...input,operationId:'stale'}),/SOURCE_STALE/);
  assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
 });
+
+test('all reference mutation paths share the real activity fence; pinned attendance is preserved',async()=>{
+ const x=await seed('reference-gate'),f=x.flow,old=await x.api.load({token:x.token}),period=x.day.slice(0,7),gate=db.doc('sparkSourceActivity/current');
+ const raw=structuredClone(old.sourceState.raw),source=structuredClone(old.source);
+ source.appointments[0].assignment_text='gate test';raw.payload_json=JSON.stringify(source);raw.sha256=createHash('sha256').update(raw.payload_json).digest('hex');
+ const plan={schema:'atasst-reference-rebind-plan-v1',operationId:'gated-commit',expected:{source_sha256:old.sourceState.sha256,source_revision:old.sourceState.revision,talk_sha256:old.talkSha,talk_revision:old.talkRevision,activity_version:old.activity.version},raw,talkState:old.talk};
+ let s=await x.provision();assert.equal((await x.api.activity({token:x.token})).active_meeting_id,s.meetingId);
+ const edit={token:x.token,period,index:0,revision:old.sourceState.revision,personId:'p1',assignment:'gate test',operationId:'gated-edit',confirmed:true};
+ await assert.rejects(x.api.updateAppointment(edit),/REFERENCE_ATTENDANCE_ACTIVE/);
+ await assert.rejects(x.api.commit({token:x.token,plan,confirmed:true}),/REFERENCE_ATTENDANCE_ACTIVE/);
+ await assert.rejects(x.api.initialize({token:x.token,confirmed:true}),/REFERENCE_ATTENDANCE_ACTIVE/);
+ await assert.rejects(x.api.restore({token:x.token,confirmed:true}),/REFERENCE_ATTENDANCE_ACTIVE/);
+ assert.equal((await x.api.load({token:x.token})).sourceState.sha256,old.sourceState.sha256);
+ const pinned=await f.pinnedInput(s),store=createObservationStore({db:x.d,sdk,getUid:()=>x.uid,sessionValid:u=>u===x.uid}),ctx=await store.connect(s.meetingId,s.revisionId,bindingFromSource(pinned.source,pinned.sourceSha,s.selectedModes));
+ await store.save(ctx,1,{counts:[1,0,0,0,0,0],expectedRevision:0,operationId:'gate-count'});
+ s=await f.lock(s,{confirmed:true});await assert.rejects(x.api.updateAppointment(edit),/REFERENCE_ATTENDANCE_ACTIVE/);
+ const v=await f.review(s);let proof;do{proof=await f.advanceProof(s,{steps:4});}while(!proof.observationProofComplete);
+ await f.close(s,{token:v.token,confirmed:true});const closed=(await db.doc('attendanceMeetings/'+s.meetingId+'/attendanceRevisions/rev-1').get()).data();
+ await assert.rejects(x.api.commit({token:x.token,plan,confirmed:true}),/STALE_REFERENCE_BASE/);
+ const activity=await x.api.activity({token:x.token});assert.equal(activity.active_meeting_id,null);assert(activity.version>old.activity.version);
+ const actual=await x.api.commit({token:x.token,plan:{...plan,expected:{...plan.expected,activity_version:activity.version}},confirmed:true});
+ assert.equal(actual.sourceSha,raw.sha256);
+ assert.deepEqual((await db.doc('attendanceMeetings/'+s.meetingId+'/attendanceRevisions/rev-1').get()).data(),closed);
+ const saved=(await gate.get()).data();await gate.delete();try{await assert.rejects(x.api.load({token:x.token}),/REFERENCE_ACTIVITY_MISSING/);}finally{await gate.create(saved);}
+});

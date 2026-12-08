@@ -415,7 +415,7 @@ try {
   if(referenceExcelLab||UNIFIED_REFERENCE_WRITE_ENABLED&&!localRelease){
    const [{createUnifiedReferenceWorkflow},{createSparkWeekendCommitCandidate}]=await Promise.all([import('./atasst-unified-reference-workflow-candidate.mjs'),import('./atasst-spark-weekend-commit-candidate.mjs')]);
    const writer=referenceExcelLab?{commit:(plan,options)=>releaseCall("/reference/commit",{plan,...options})}:createSparkWeekendCommitCandidate({db,sdk:dbSdk,getUid:()=>auth.currentUser?.uid,sessionValid:u=>authorized()&&u===approvedUid,enabled:true});
-   unifiedReferenceWorkflow=createUnifiedReferenceWorkflow({reader,writer,readActivity:async()=>{if(referenceExcelLab)return {schema:"spark-source-activity-v1",active_meeting_id:null,active_revision_id:null,version:0};const g=await checkedServer(dbSdk.doc(db,'sparkSourceActivity','current'));return g.exists()?g.data():null;},session:sessionGuard,canWrite:()=>authorized()&&!unsavedInput()&&!draftBridge?.current().connected,enabled:true});
+   unifiedReferenceWorkflow=createUnifiedReferenceWorkflow({reader,writer,readActivity:async()=>{if(referenceExcelLab)return releaseCall("/reference/activity",{});const g=await checkedServer(dbSdk.doc(db,'sparkSourceActivity','current'));return g.exists()?g.data():null;},session:sessionGuard,canWrite:()=>authorized()&&!unsavedInput()&&!draftBridge?.current().connected,enabled:true});
   }
  }
  sourceRead=async()=>{if(historical)return historical.raw;const state=await sourceStateRead();if(!state.raw)throw Error("SOURCE_MISSING");return state.raw;};

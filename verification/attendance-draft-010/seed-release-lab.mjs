@@ -25,9 +25,9 @@ try{
  b.create(db.doc('userAccounts/lab-admin'),{role:'ADMIN',account_status:'ACTIVE',person_id:'operator',must_change_password:false,auth_not_before:1,admin_status_version:0});
  b.create(db.doc('people/operator'),{is_active:true,user_account_uid:'lab-admin'});
  for(const [path,row] of [['sourceImportState/current',{revision:1,sha256}],['sourceImportBatches/'+sha256,{schema,payload_json,sha256}],['userAccounts/'+uid,{person_id:'lab',role:'MASTER_ADMIN',account_status:'ACTIVE'}],['people/lab',{...people[0],is_active:true,user_account_uid:uid}],['groups/g',{group_id:'g'}],['personGroupMemberships/lab',{membership_id:'lab',person_id:'lab',group_id:'g',valid_from:projected?Timestamp.fromMillis(Date.parse(date+'T00:00:00+09:00')):date,valid_to:null,...(projected?{revision:1}:{})}]])b.create(db.doc(path),row);
+ b.create(db.doc('sparkSourceActivity/current'),{schema:'spark-source-activity-v1',version:0,active_meeting_id:null,active_revision_id:null});
  if(process.env.ATASST_LIFECYCLE_LAB==='1'){
   const batch={schema,payload_json,sha256},h=await buildHistoricalManifestCandidate({batch,meetingDate:date,meetingType:'WEEKEND',inventoryComplete:true,groupDocs:[{id:'g',data:{group_id:'g'}}],membershipDocs:[{id:'lab',data:{membership_id:'lab',person_id:'lab',group_id:'g',valid_from:date,valid_to:null,revision:1}}]});
-  b.create(db.doc('sparkSourceActivity/current'),{schema:'spark-source-activity-v1',version:0,active_meeting_id:null,active_revision_id:null});
   b.create(db.doc('sparkMembershipEpoch/current'),{schema:'spark-membership-epoch-v1',version:0,last_correction_id:null});
   b.create(db.doc('sparkManifestVersions/'+h.manifestSha),{schema:'spark-approved-day-lab-v1',date,day_start:Timestamp.fromMillis(Date.parse(date+'T00:00:00+09:00')),source_revision:1,manifest_sha256:h.manifestSha,manifest:h.manifest});
   b.create(db.doc('sparkDayManifestPointers/'+date),{schema:'spark-day-manifest-pointer-v1',date,source_revision:1,source_sha256:sha256,manifest_sha256:h.manifestSha,membership_epoch:0});
