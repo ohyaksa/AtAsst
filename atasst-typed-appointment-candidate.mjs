@@ -49,6 +49,6 @@ export function createTypedAppointmentCandidate({db,sdk,session,enabled=false}={
   }catch{throw Error('TYPED_COMMIT_UNKNOWN');}
   return {state:'TYPED_BATCH_SAVED',authoritative:false,results:entries.map(({x},i)=>({day:x.day,revision:results[i].revision,operationId:x.operationId,state:'TYPED_CANDIDATE_SAVED',authoritative:false}))};
  }
- async function reassign(args){return (await reassignBatch({edits:[args],confirmed:args.confirmed})).results[0];}
+ async function reassign(args){const {day,...originalContract}=(await reassignBatch({edits:[args],confirmed:args.confirmed})).results[0];return originalContract;}
  return Object.freeze({inspect,inspectOptional,reassign,reassignBatch,readEvent,readHistoricalDay});
 }

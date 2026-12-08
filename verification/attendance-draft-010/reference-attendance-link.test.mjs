@@ -676,3 +676,31 @@ test('additive roster and future schedule rebind validates canonical membership 
  assert.equal((await independent.month(day.slice(0,7))).appointments[0].person_id,'p4');
  assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
 });
+
+test('same-hash membership epoch refresh preserves all typed event revisions and rejects legacy source replacement',async()=>{
+ const x=await seed('independent-epoch',3),old=await x.api.load({token:x.token}),latest=old.sourceState,session=()=>({uid:x.uid,same:()=>true}),day=x.day;
+ await prepareTypedAppointmentDayLab({db,auth:getAuth(app),projectId:project,token:x.token,day,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,confirmed:true,enabled:true});
+ await assert.rejects(x.update(),/INDEPENDENT_REBIND_REQUIRED/);
+ const typed=createTypedAppointmentCandidate({db:x.d,sdk,session,enabled:true}),reader=createDirectReferenceReaderCandidate({db:x.d,sdk,session,enabled:true});
+ const edit={day,sourceSha:latest.sha256,rowId:'r0',expectedRevision:0,expectedPersonId:'p1',personId:'p2',operationId:'epoch-first',confirmed:true};
+ await typed.reassign(edit);const before=await typed.readHistoricalDay(edit),event=await typed.readEvent(edit);
+ const pin={day,sourceSha:latest.sha256,sourceRevision:latest.revision,talkRevision:old.talkRevision,revision:1,lastOperationId:'epoch-first'};
+ const epoch=db.doc('sparkMembershipEpoch/current'),history=db.doc('personGroupMemberships/h1'),projection=db.doc('attendanceParticipants/p1/groupMemberships/h1');
+ const from=types.Timestamp.fromMillis(Date.parse('2021-01-01T00:00:00+09:00'));
+ const b=db.batch();b.update(history,{valid_from:from,revision:2});b.update(epoch,{version:1,last_correction_id:'epoch-one'});await b.commit();
+ const req={token:x.token,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision};
+ await assert.rejects(typed.inspect(edit),/TYPED_SOURCE_STALE/);
+ await assert.rejects(x.api.previewIndependentEpoch(req),/MANIFEST_PROJECTION_ROW_MISMATCH/);
+ await projection.update({valid_from:from});
+ const p=await x.api.previewIndependentEpoch(req);assert.equal(p.plan.membershipEpoch,1);
+ await epoch.update({version:2,last_correction_id:'epoch-two'});
+ await assert.rejects(x.api.applyIndependentEpoch({...req,operationId:'stale-epoch',expectedDigest:p.digest,confirmed:true}),/INDEPENDENT_EPOCH_PLAN_CHANGED/);
+ const p2=await x.api.previewIndependentEpoch(req),args={...req,operationId:'refresh-epoch',expectedDigest:p2.digest,confirmed:true};
+ const result=await x.api.applyIndependentEpoch(args);assert.deepEqual(await x.api.applyIndependentEpoch(args),result);
+ assert.deepEqual(await typed.inspect(edit),{...before,membershipEpoch:2});assert.deepEqual(await typed.readEvent(edit),event);
+ assert.equal((await reader.load()).sourceState.sha256,latest.sha256);
+ assert.equal((await reconstructTypedAppointmentAtPin({reader,typedReader:typed,pin})).candidate.appointments[0].person_id,'p2');
+ await typed.reassign({...edit,expectedRevision:1,expectedPersonId:'p2',personId:'p3',operationId:'epoch-second'});
+ assert.equal((await typed.inspect(edit)).revision,2);assert.equal((await reconstructTypedAppointmentAtPin({reader,typedReader:typed,pin})).candidate.appointments[0].person_id,'p2');
+ assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
+});

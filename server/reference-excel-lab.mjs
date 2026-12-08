@@ -128,6 +128,9 @@ export function createReferenceExcelLab({db,auth}){
   return pending.sort((a,b)=>a.data.day.localeCompare(b.data.day));
  }
  async function requireNoPendingTyped(tx,h){check((await pendingTyped(tx,h)).length===0,'TYPED_PENDING_MATERIALIZATION');}
+ async function requireNoPreparedTyped(tx,h){
+  check((await tx.get(db.collection('typedAppointmentDaysLab').where('sourceSha','==',h.sourceSha).limit(1))).empty,'INDEPENDENT_REBIND_REQUIRED');
+ }
  async function commit({token,plan,confirmed}){
   check(confirmed===true&&id(plan?.operationId),'REFERENCE_CONFIRMATION_REQUIRED');
   const result=await transact(token,async(tx,h,uid,activity)=>{
@@ -137,6 +140,7 @@ export function createReferenceExcelLab({db,auth}){
    requireIdle(activity);await requireNoPendingTyped(tx,h);
    const old=await decode(tx,h,undefined,activity),ex=plan.expected;
    check(ex?.source_sha256===h.sourceSha&&ex.source_revision===h.sourceRevision&&ex.talk_sha256===h.talkSha&&ex.talk_revision===h.talkRevision&&ex.activity_version===activity.version,'STALE_REFERENCE_BASE');
+   if(plan.raw.sha256!==h.sourceSha)await requireNoPreparedTyped(tx,h);
    const next=JSON.parse(plan.raw.payload_json),talk=plan.talkState;
    if(plan.schema==='atasst-reference-rebind-plan-v1'){preserveReferenceSource(old.source,next);check(json(talk)===json(old.talk),'REFERENCE_TALK_MUTATION_FORBIDDEN')}
    else{check(plan.schema==='atasst-unified-weekend-plan-v1','INVALID_WEEKEND_PLAN');preserveSource(old.source,next)}
@@ -179,6 +183,22 @@ export function createReferenceExcelLab({db,auth}){
    tx.create(receipt,{uid,fingerprint,result:value});return value;
   });
  }
+ async function verifyIndependentMembership(tx,candidate,people,days,today){
+   const roster=candidate.people.map(p=>p.person_id);
+   // Canonical identities, controls, groups and exact protected projections,
+   // not workbook-supplied membership. Prior pins are never rewritten.
+   const [gs,hs]=await Promise.all([tx.get(db.collection('groups').limit(151)),tx.get(db.collection('personGroupMemberships').limit(2001))]);
+   check(gs.size<=150&&hs.size<=2000,'INDEPENDENT_REBIND_MEMBERSHIP_LIMIT');
+   const groups=new Set(gs.docs.filter(g=>g.data().group_id===g.id).map(g=>g.id)),history=hs.docs.map(d=>({id:d.id,data:d.data()}));
+   const controls=await tx.getAll(...roster.map(p=>db.doc('personMembershipControls/'+p)));
+   check(controls.every((d,i)=>d.exists&&d.data().person_id===roster[i]&&Number.isSafeInteger(d.data().membership_revision)&&d.data().membership_revision>=0),'INDEPENDENT_REBIND_CONTROL');
+   await verifyProjectionInventory({db,tx,source:candidate,people,history});
+   const dayMs=day=>Date.parse(day+'T00:00:00+09:00'),asMs=v=>typeof v?.toMillis==='function'?v.toMillis():NaN;
+   const histories=new Map(roster.map(p=>[p,[]]));
+   for(const {id:hid,data:v} of history){if(!histories.has(v.person_id))continue;const start=asMs(v.valid_from),end=v.valid_to===null?Infinity:asMs(v.valid_to);check(hid===v.membership_id&&groups.has(v.group_id)&&Number.isFinite(start)&&end>start&&Number.isSafeInteger(v.revision)&&v.revision>=0,'INDEPENDENT_REBIND_MEMBERSHIP_ROW');histories.get(v.person_id).push({group:v.group_id,start,end});}
+   const selected=new Set([today,...days.filter(day=>day>=today)]);
+   for(const p of candidate.people){const hs=histories.get(p.person_id);for(const day of selected){const active=hs.filter(v=>v.start<=dayMs(day)&&dayMs(day)<v.end);check(active.length===1&&(day!==today||active[0].group===p.group_id),'INDEPENDENT_REBIND_MEMBERSHIP_AT_DAY');}}
+ }
  // Option A: changing non-appointment base data must not discard the
  // independent day view. Rebind is an explicit trusted lab operation, not a
  // hidden fallback from a failed standard Excel commit.
@@ -199,6 +219,7 @@ export function createReferenceExcelLab({db,auth}){
   const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),dates=candidate.meeting_dates;
   const addedDates=additive?dates.slice(old.source.meeting_dates.length):[];
   check(new Set(dates.map(d=>d.date)).size===dates.length&&dates.every(d=>typeof d.date==='string'&&Number.isFinite(Date.parse(d.date))&&new Date(d.date).toISOString().slice(0,10)===d.date&&typeof d.meeting_type==='string'&&d.meeting_type.trim()===d.meeting_type&&d.meeting_type.length>0)&&addedDates.every(d=>d.date>=today),'INDEPENDENT_REBIND_SCHEDULE');
+  check(addedDates.length<=125,'INDEPENDENT_REBIND_DAY_LIMIT');
   if(addedDates.length)check((await tx.getAll(...addedDates.map(d=>db.doc('attendanceMeetingDays/'+d.date)))).every(d=>!d.exists),'INDEPENDENT_REBIND_DAY_EXISTS');
   preserveReferenceSource(old.source,candidate);preserveExtendedRows(old.source,candidate);
   const epoch=(await tx.get(db.doc('sparkMembershipEpoch/current'))).data();
@@ -209,21 +230,7 @@ export function createReferenceExcelLab({db,auth}){
   check(docs.size>=1&&docs.size<=125,'INDEPENDENT_REBIND_DAY_LIMIT');
   const entries=docs.docs.map(d=>({ref:d.ref,data:d.data()})).sort((a,b)=>a.data.day.localeCompare(b.data.day));
   check(entries.every(({ref,data:d})=>d?.schema==='atasst-typed-appointment-day-lab-v1'&&ref.id===appointmentDayKey(h.sourceSha,d.day)&&d.sourceRevision===h.sourceRevision&&(additive?Number.isSafeInteger(d.membershipEpoch)&&d.membershipEpoch>=0&&d.membershipEpoch<=epoch.version:d.membershipEpoch===epoch.version)&&Number.isSafeInteger(d.revision)&&d.revision>=0&&d.revision<=300&&Number.isSafeInteger(d.appliedRevision??0)&&(d.appliedRevision??0)>=0&&(d.appliedRevision??0)<=d.revision)&&entries.reduce((n,{data:d})=>n+d.revision,0)<=600,'INDEPENDENT_REBIND_INVENTORY');
-  if(additive){
-   // Canonical identities, controls, groups and exact protected projections,
-   // not workbook-supplied membership. Prior pins are never rewritten.
-   const [gs,hs]=await Promise.all([tx.get(db.collection('groups').limit(151)),tx.get(db.collection('personGroupMemberships').limit(2001))]);
-   check(gs.size<=150&&hs.size<=2000,'INDEPENDENT_REBIND_MEMBERSHIP_LIMIT');
-   const groups=new Set(gs.docs.filter(g=>g.data().group_id===g.id).map(g=>g.id)),history=hs.docs.map(d=>({id:d.id,data:d.data()}));
-   const controls=await tx.getAll(...roster.map(p=>db.doc('personMembershipControls/'+p)));
-   check(controls.every((d,i)=>d.exists&&d.data().person_id===roster[i]&&Number.isSafeInteger(d.data().membership_revision)&&d.data().membership_revision>=0),'INDEPENDENT_REBIND_CONTROL');
-   await verifyProjectionInventory({db,tx,source:candidate,people,history});
-   const dayMs=day=>Date.parse(day+'T00:00:00+09:00'),asMs=v=>typeof v?.toMillis==='function'?v.toMillis():NaN;
-   const histories=new Map(roster.map(p=>[p,[]]));
-   for(const {id:hid,data:v} of history){if(!histories.has(v.person_id))continue;const start=asMs(v.valid_from),end=v.valid_to===null?Infinity:asMs(v.valid_to);check(hid===v.membership_id&&groups.has(v.group_id)&&Number.isFinite(start)&&end>start&&Number.isSafeInteger(v.revision)&&v.revision>=0,'INDEPENDENT_REBIND_MEMBERSHIP_ROW');histories.get(v.person_id).push({group:v.group_id,start,end});}
-   const selected=new Set([today,...entries.map(x=>x.data.day).filter(day=>day>=today),...addedDates.map(d=>d.date)]);
-   for(const p of candidate.people){const hs=histories.get(p.person_id);for(const day of selected){const active=hs.filter(v=>v.start<=dayMs(day)&&dayMs(day)<v.end);check(active.length===1&&(day!==today||active[0].group===p.group_id),'INDEPENDENT_REBIND_MEMBERSHIP_AT_DAY');}}
-  }
+  if(additive)await verifyIndependentMembership(tx,candidate,people,[...entries.map(x=>x.data.day),...addedDates.map(d=>d.date)],today);
   const byDay=new Map();
   for(const entry of entries){
    const d=entry.data;
@@ -269,8 +276,43 @@ export function createReferenceExcelLab({db,auth}){
    tx.create(receipt,{uid,fingerprint,result:value});return value;
   });
  }
+ // Membership history can be corrected without changing source bytes.
+ // Revalidate the same roster and update ONLY the current eligibility fence.
+ // Historical pins, rows, revision chain and old events remain untouched.
+ async function buildIndependentEpoch(tx,h,uid,activity,{expectedSourceSha,expectedSourceRevision}){
+  requireIdle(activity);check(h?.sourceSha===expectedSourceSha&&h.sourceRevision===expectedSourceRevision,'INDEPENDENT_EPOCH_STALE');
+  const old=await decode(tx,h,undefined,activity),epoch=(await tx.get(db.doc('sparkMembershipEpoch/current'))).data();
+  check(epoch?.schema==='spark-membership-epoch-v1'&&Number.isSafeInteger(epoch.version)&&epoch.version>=0,'INDEPENDENT_EPOCH_INVALID');
+  const q=await tx.get(db.collection('typedAppointmentDaysLab').where('sourceSha','==',h.sourceSha).limit(126));
+  check(q.size>=1&&q.size<=125,'INDEPENDENT_EPOCH_DAY_LIMIT');
+  const entries=q.docs.map(d=>({ref:d.ref,data:d.data()})).sort((a,b)=>a.data.day.localeCompare(b.data.day));
+  check(entries.every(({ref,data:d})=>ref.id===appointmentDayKey(h.sourceSha,d.day)&&d.sourceRevision===h.sourceRevision&&Number.isSafeInteger(d.membershipEpoch)&&d.membershipEpoch>=0&&d.membershipEpoch<=epoch.version&&Number.isSafeInteger(d.revision)&&d.revision>=0&&d.revision<=300)&&entries.reduce((n,{data:d})=>n+d.revision,0)<=600,'INDEPENDENT_EPOCH_INVENTORY');
+  const changed=entries.filter(({data:d})=>d.membershipEpoch!==epoch.version);check(changed.length>0,'INDEPENDENT_EPOCH_NO_CHANGE');
+  const roster=old.source.people.map(p=>p.person_id),people=await tx.getAll(...roster.map(p=>db.doc('people/'+p)));
+  check(people.every((d,i)=>d.exists&&d.data().person_id===roster[i]&&d.data().is_active===true&&d.data().display_name===old.source.people[i].display_name),'INDEPENDENT_EPOCH_ROSTER');
+  const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+  await verifyIndependentMembership(tx,old.source,people,entries.map(x=>x.data.day),today);
+  for(const entry of entries){
+   const d=entry.data,replay=await reconstructTypedAppointmentDay({reader:{load:async()=>old},typedReader:{inspect:async()=>d,readEvent:async({operationId})=>(await tx.get(entry.ref.collection('events').doc(operationId))).data()},day:d.day,sourceSha:h.sourceSha,expectedRevision:d.revision,maxEvents:300});
+   check(replay.verified===true,'INDEPENDENT_EPOCH_REPLAY');
+  }
+  const plan={schema:'atasst-independent-epoch-plan-lab-v1',actor:uid,sourceSha:h.sourceSha,sourceRevision:h.sourceRevision,talkRevision:h.talkRevision,activityVersion:activity.version,membershipEpoch:epoch.version,days:entries.map(({data:d})=>({day:d.day,previousEpoch:d.membershipEpoch,revision:d.revision,lastOperationId:d.lastOperationId}))};
+  return {plan,digest:hash(json(plan)),changed};
+ }
+ async function previewIndependentEpoch({token,...request}){return transact(token,async(tx,h,uid,activity)=>{const b=await buildIndependentEpoch(tx,h,uid,activity,request);return {plan:b.plan,digest:b.digest,activationAllowed:false};});}
+ async function applyIndependentEpoch({token,operationId,expectedDigest,confirmed=false,...request}){
+  check(confirmed===true&&id(operationId)&&/^[a-f0-9]{64}$/.test(expectedDigest),'INDEPENDENT_EPOCH_CONFIRMATION');
+  return transact(token,async(tx,h,uid,activity)=>{
+   const receipt=obj('receipts',operationId),prior=(await tx.get(receipt)).data(),fingerprint=hash(json(['independent-epoch-v1',expectedDigest,request.expectedSourceSha,request.expectedSourceRevision]));
+   if(prior){check(prior.uid===uid&&prior.fingerprint===fingerprint,'REFERENCE_REPLAY_CONFLICT');return prior.result;}
+   const b=await buildIndependentEpoch(tx,h,uid,activity,request);check(b.digest===expectedDigest,'INDEPENDENT_EPOCH_PLAN_CHANGED');
+   for(const x of b.changed)tx.update(x.ref,{membershipEpoch:b.plan.membershipEpoch});
+   const result={state:'INDEPENDENT_EPOCH_REFRESHED_LAB_ONLY',sourceSha:h.sourceSha,sourceRevision:h.sourceRevision,membershipEpoch:b.plan.membershipEpoch,days:b.plan.days};
+   tx.create(receipt,{uid,fingerprint,result});return result;
+  });
+ }
  return {
-  commit,materializeTyped,previewIndependentRebind,applyIndependentRebind,
+  commit,materializeTyped,previewIndependentRebind,applyIndependentRebind,previewIndependentEpoch,applyIndependentEpoch,
   updateAppointment:({token,period,index,revision,personId,assignment,operationId,requestId=null,confirmed})=>{
    check(confirmed===true&&id(operationId)&&id(personId)&&typeof assignment==='string'&&assignment.trim()&&assignment.length<=2000&&Number.isSafeInteger(index)&&index>=0&&/^\d{4}-(0[1-9]|1[0-2])$/.test(period),'INVALID_MONTH_SAVE');
    return transact(token,async(tx,h,uid,activity)=>{
@@ -296,6 +338,7 @@ export function createReferenceExcelLab({db,auth}){
      const {sourceSha,talkSha,sourceRevision,talkRevision}=h,result={sourceSha,talkSha,sourceRevision,talkRevision};
      tx.create(receipt,{uid,fingerprint,result});return result;
     }
+    await requireNoPreparedTyped(tx,h);
     row.person_id=personId;row.assignment_text=assignment.trim();
     const payload_json=json(source);
     const result=await publish(tx,h,{schema:source.schema,sha256:hash(payload_json),payload_json},talk);
