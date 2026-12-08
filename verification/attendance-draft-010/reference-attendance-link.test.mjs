@@ -814,8 +814,13 @@ if(process.env.ATASST_PHONE_PREP==='1')test('phone preparation: reviewed bootstr
  await db.doc('phonePreparationReviewers/'+reviewerUid).create({enabled:true,personId:'p2'});
  const rd=env.authenticatedContext(reviewerUid,{auth_time:Math.floor(Date.now()/1000),firebase:{sign_in_provider:'google.com'}}).firestore(),reviewer=client(rd);
  const h=createProjectedHorizonLab({db,types,auth:getAuth(app),projectId:project,enabled:true}),future=x.source.meeting_dates[1].date;
+ const standalone=await reviewer.buildDayCandidate({day:future,uid:reviewerUid});assert.equal(standalone.publicationAllowed,false);assert.equal(standalone.typed.revision,0);
+ assert.equal((await db.doc('phonePreparationDays/'+future).get()).exists,false);assert.equal((await db.doc('typedAppointmentDaysLab/'+x.raw.sha256+'_'+future).get()).exists,false);
  const review=await h.preview({token:x.token,from:x.day,to:future,expectedSourceSha:x.raw.sha256,expectedSourceRevision:1,includeIndependentAppointments:true});
  await h.prepare({token:x.token,plan:review.plan,expectedDigest:review.digest,phoneEnvelopeOnly:true,confirmed:true});
+ assert.equal(standalone.receiptId,(await db.doc('phonePreparationDays/'+future).get()).data().binding.receiptId);
+ assert.equal(standalone.manifestSha,(await db.doc('phonePreparationDays/'+future).get()).data().binding.manifestSha);
+ assert.equal(standalone.projectionSha,(await db.doc('phonePreparationDays/'+future).get()).data().binding.projectionSha);
  assert.equal((await db.doc('attendanceProjectedDays/'+x.day).get()).exists,false);
  const a=(await sdk.getDocFromServer(sdk.doc(x.d,'phonePreparationDays',future))).data();
  const dest=sdk.doc(x.d,'attendanceProjectedDays',future);

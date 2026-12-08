@@ -1,3 +1,4 @@
+import {assertBootstrapMutationAllowed} from './bootstrap-mutation-fence.mjs';
 import {requireCurrentSession} from './account-session.mjs';
 /* Existing ADMIN status management candidate only. No Auth account creation/password access.
  * New audit collection is proposed, not a deployed schema. All writes disabled by default. */
@@ -17,7 +18,7 @@ export function createAdminStatusCandidate({repository,verifyToken,clock=()=>new
    if(event){check(Object.entries(intent).every(([k,v])=>event[k]===v),'OPERATION_ID_CONFLICT');return {account_status:a.account_status,version:a.admin_status_version??0,replayed:true,applied_status:nextStatus};}
    check(a.account_status===expectedStatus&&(a.admin_status_version??0)===expectedVersion,'STALE_ADMIN_STATUS');
    check(nextStatus!=='ACTIVE'||p.is_active===true,'ADMIN_PERSON_INACTIVE');
-   if(nextStatus==='ACTIVE'){const [enrollment,reset]=await Promise.all([tx.get('adminPersonReservations/'+a.person_id),tx.get('adminResetReservations/'+targetUid)]);check((!enrollment||enrollment.state==='COMPLETED')&&!reset&&!a.must_change_password,'ADMIN_AUTH_REVIEW_PENDING');}
+   if(nextStatus==='ACTIVE'){await assertBootstrapMutationAllowed(tx);const [enrollment,reset]=await Promise.all([tx.get('adminPersonReservations/'+a.person_id),tx.get('adminResetReservations/'+targetUid)]);check((!enrollment||enrollment.state==='COMPLETED')&&!reset&&!a.must_change_password,'ADMIN_AUTH_REVIEW_PENDING');}
    const now=clock(),at=now.toISOString();
    const cutoff=enforceSessionCutoff?{auth_not_before:Math.max(a.auth_not_before??0,Math.floor(now.getTime()/1000))}:{};
    tx.update('userAccounts/'+targetUid,{account_status:nextStatus,admin_status_version:expectedVersion+1,...cutoff});tx.create(auditPath,{...intent,operation_id:operationId,at,to_version:expectedVersion+1});return {account_status:nextStatus,version:expectedVersion+1,replayed:false};

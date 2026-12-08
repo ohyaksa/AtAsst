@@ -1,3 +1,4 @@
+import {assertBootstrapMutationAllowed} from './bootstrap-mutation-fence.mjs';
 import {requireCurrentSession} from './account-session.mjs';
 /* PC-only ADMIN onboarding/reset preparation candidate.
  * No passwords, Auth mutations, public signup, or automatic activation.
@@ -25,7 +26,7 @@ export function createAdminEnrollmentCandidate({project,repository,authReader,ve
   check(id(personId)&&id(operationId)&&reason.length>0&&reason.length<=300,'INVALID_ENROLLMENT_REQUEST');
   check(typeof readNameMatches==='function','NAME_INVENTORY_REQUIRED');
   return repository.transaction(async tx=>{
-   await master(tx,uid,authTime);const person=await tx.get('people/'+personId),existing=await tx.get(opPath(operationId)),reserved=await tx.get(aliasPath(alias));
+   await master(tx,uid,authTime);await assertBootstrapMutationAllowed(tx);const person=await tx.get('people/'+personId),existing=await tx.get(opPath(operationId)),reserved=await tx.get(aliasPath(alias));
    const intent={kind:'ENROLL',person_id:personId,alias,actor_uid:uid,reason};
    if(existing){check(Object.entries(intent).every(([k,v])=>existing[k]===v)&&reserved?.operation_id===operationId,'OPERATION_ID_CONFLICT');return {state:existing.state,operationId,alias,replayed:true};}
    check(person?.is_active===true&&!person.user_account_uid,'PERSON_ALREADY_LINKED_OR_INACTIVE');
@@ -46,7 +47,7 @@ export function createAdminEnrollmentCandidate({project,repository,authReader,ve
   check(a?.uid===targetUid&&a.disabled===true&&typeof a.email==='string'&&a.providerData?.length===1&&a.providerData[0].providerId==='password','DISABLED_PASSWORD_ACCOUNT_REQUIRED');
   const byEmail=await authReader.getUserByEmail(a.email);check(byEmail?.uid===targetUid&&byEmail.disabled===true,'AUTH_ALIAS_MISMATCH');
   return repository.transaction(async tx=>{
-   await master(tx,uid,authTime);const j=await tx.get(opPath(operationId));check(j?.kind==='ENROLL'&&j.actor_uid===uid&&id(j.person_id)&&j.alias===a.email,'ENROLLMENT_JOB_MISMATCH');
+   await master(tx,uid,authTime);await assertBootstrapMutationAllowed(tx);const j=await tx.get(opPath(operationId));check(j?.kind==='ENROLL'&&j.actor_uid===uid&&id(j.person_id)&&j.alias===a.email,'ENROLLMENT_JOB_MISMATCH');
    const personPath='people/'+j.person_id,ap='userAccounts/'+targetUid,ar=aliasPath(j.alias),pr='adminPersonReservations/'+j.person_id;
    const [person,account,alias,personRes]=await tx.getMany([personPath,ap,ar,pr]);
    check(alias?.operation_id===operationId&&personRes?.operation_id===operationId,'RESERVATION_MISMATCH');
@@ -61,7 +62,7 @@ export function createAdminEnrollmentCandidate({project,repository,authReader,ve
   const {uid,auth_time:authTime}=await actor(req.token),{targetUid,operationId,expectedVersion}=req,reason=normal(req.reason);
   check(id(targetUid)&&targetUid!==uid&&id(operationId)&&Number.isSafeInteger(expectedVersion)&&expectedVersion>=0&&reason.length>0&&reason.length<=300,'INVALID_RESET_REQUEST');
   return repository.transaction(async tx=>{
-   await master(tx,uid,authTime);const ap='userAccounts/'+targetUid,account=await tx.get(ap),old=await tx.get(opPath(operationId));
+   await master(tx,uid,authTime);await assertBootstrapMutationAllowed(tx);const ap='userAccounts/'+targetUid,account=await tx.get(ap),old=await tx.get(opPath(operationId));
    check(account?.role==='ADMIN'&&id(account.person_id)&&['ACTIVE','SUSPENDED'].includes(account.account_status),'EXISTING_ADMIN_REQUIRED');
    const person=await tx.get('people/'+account.person_id);check(person?.user_account_uid===targetUid,'ADMIN_LINK_INVALID');
    const intent={kind:'RESET',target_uid:targetUid,person_id:account.person_id,actor_uid:uid,from_version:expectedVersion,reason};
