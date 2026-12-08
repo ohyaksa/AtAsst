@@ -1,5 +1,5 @@
 // Additional grants for a demo-only Rules composition. Reviewed instructions,
-// source pointers and approval packages are never writable through this adapter.
+// source pointers are not writable here; initial approval has a separate reviewer grant.
 import {phoneRowFields,phoneEnd} from '../../attendance-phone-plan-format.mjs';
 import {attendanceMembershipAuthorityRulesCandidate} from './attendance-membership-authority-rules-candidate.mjs';
 
@@ -70,7 +70,30 @@ export function phonePreparationRules(){
    getAfter(ppEpoch()).data=={'schema':'spark-membership-epoch-v1','version':0,'last_correction_id':null} &&
    getAfter(ppGate()).data=={'schema':'spark-source-activity-v1','version':0,'active_meeting_id':null,'active_revision_id':null};
  }
- match /phonePreparationAuthority/current {allow get: if ppMaster();}
+ // Independently designated reviewer, not the applying actor. This protected
+ // designation is provisioned ONLY by the isolated test fixture.
+ function ppApproval(a){
+  let reviewer=get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data;
+  let designation=get(/databases/$(database)/documents/phonePreparationReviewers/$(request.auth.uid)).data;
+  let actor=get(/databases/$(database)/documents/userAccounts/$(a.actorUid)).data;
+  let person=get(/databases/$(database)/documents/people/$(actor.person_id)).data;
+  let source=get(/databases/$(database)/documents/sourceImportState/current).data;
+  return ppMaster() && designation.enabled==true && designation.personId==reviewer.person_id &&
+   a.keys().hasOnly(['job','actorUid','count','rootHash','sourceSha','sourceRevision','reviewerUid','approvedAt']) &&
+   a.reviewerUid==request.auth.uid && a.actorUid!=request.auth.uid && actor.person_id!=reviewer.person_id &&
+   safeId(a.actorUid) && safeId(a.job) && actor.role=='MASTER_ADMIN' && actor.account_status=='ACTIVE' &&
+   actor.get('must_change_password',false)==false && person.is_active==true && person.user_account_uid==a.actorUid &&
+   a.count is int && a.count>0 && a.count<=4600 && sha(a.rootHash) && sha(a.sourceSha) &&
+   a.sourceRevision is int && a.sourceRevision>0 && a.sourceSha==source.sha256 && a.sourceRevision==source.revision &&
+   getAfter(/databases/$(database)/documents/sourceImportState/current).data==source &&
+   a.approvedAt==request.time && !exists(ppCursor()) && !exists(ppEpoch()) && !exists(ppGate());
+ }
+ match /phonePreparationAuthority/current {
+  allow get: if ppMaster();
+  allow create: if ppApproval(request.resource.data);
+  allow update,delete,list: if false;
+ }
+ match /phonePreparationReviewers/{uid}{allow read,write: if false;}
  function ppHash(s){return hashing.sha256(s.toUtf8()).toHexString().lower();}
  ${checks.join('\n')}
  ${digests.join('\n')}

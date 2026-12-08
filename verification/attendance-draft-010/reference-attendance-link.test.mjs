@@ -835,3 +835,45 @@ if(process.env.ATASST_PHONE_PREP==='1')test('phone preparation: reviewed bootstr
  assert.deepEqual(refresh.plan.days.map(d=>d.day),[future]);
  assert.deepEqual((await original.get()).data(),closed);
 });
+
+// Independent reviewer approval is exercised through the browser SDK, not an
+// Admin SDK approval writer. Only designation and account fixtures are seeded.
+if(process.env.ATASST_PHONE_PREP==='1')test('phone preparation: separate designated reviewer issues immutable initial approval',async()=>{
+ const x=await seed('phone-review',3,1,false,0,false,true),reviewerUid='reviewer-phone',job='reviewed-bootstrap';
+ const person={person_id:'p2',display_name:x.source.people[1].display_name,is_active:true,user_account_uid:reviewerUid};
+ await db.doc('people/p2').create(person);
+ await db.doc('userAccounts/'+reviewerUid).create({role:'MASTER_ADMIN',account_status:'ACTIVE',person_id:'p2'});
+ const authClaims={auth_time:Math.floor(Date.now()/1000),firebase:{sign_in_provider:'google.com'}};
+ const rd=env.authenticatedContext(reviewerUid,authClaims).firestore();
+ const {preparePhonePacket}=await import('../../attendance-phone-inventory-candidate.mjs');
+ const {createPhonePreparationCandidate}=await import('../../attendance-phone-preparation-candidate.mjs');
+ const evidence={people:x.source.people.map(p=>({person_id:p.person_id,display_name:p.display_name,is_active:true})),
+  groups:[{group_id:'g1',group_name:'Synthetic group',active_state:'ACTIVE'}],
+  memberships:x.source.people.map(p=>({membership_id:'h'+p.person_id.slice(1),person_id:p.person_id,group_id:'g1',valid_from:'2020-01-01',valid_to:null,evidence_sha256:'a'.repeat(64)}))};
+ evidence.digest=createHash('sha256').update(JSON.stringify(evidence)).digest('hex');
+ const inventory={job,raw:x.raw,sourceRevision:1,actorUid:x.uid,registeredAt:new Date().toISOString(),referenceDay:x.day,meetingType:'WEEKEND',evidence,
+  existingPeople:(await db.collection('people').get()).docs.map(d=>d.data()),existingAccounts:(await db.collection('userAccounts').get()).docs.map(d=>({uid:d.id,data:d.data()}))};
+ const packet=await preparePhonePacket(inventory);
+ const reviewer=createPhonePreparationCandidate({db:rd,sdk,enabled:true}),actor=createPhonePreparationCandidate({db:x.d,sdk,enabled:true});
+ const req={inventory,reviewerUid,confirmed:true};
+ const approval={job,actorUid:x.uid,count:packet.steps.length,rootHash:packet.rootHash,sourceSha:packet.sourceSha,sourceRevision:1,reviewerUid,approvedAt:sdk.serverTimestamp()};
+ const reviewerDest=sdk.doc(rd,'phonePreparationAuthority/current');
+ await assertFails(sdk.setDoc(sdk.doc(rd,'phonePreparationReviewers',reviewerUid),{enabled:true,personId:'p2'}));
+ await assert.rejects(reviewer.approveInitial(req));
+ await db.doc('phonePreparationReviewers/'+reviewerUid).create({enabled:true,personId:'p2'});
+ await db.doc('phonePreparationReviewers/'+x.uid).create({enabled:true,personId:'p1'});
+ await assertFails(sdk.setDoc(sdk.doc(x.d,'phonePreparationAuthority/current'),{...approval,reviewerUid:x.uid}));
+ await assertFails(sdk.setDoc(reviewerDest,{...approval,sourceRevision:2}));
+ await assertFails(sdk.setDoc(reviewerDest,{...approval,actorUid:reviewerUid}));
+ await assertFails(sdk.setDoc(reviewerDest,{...approval,reviewerUid:x.uid}));
+ const result=await reviewer.approveInitial(req);assert.equal(result.rootHash,packet.rootHash);
+ assert.equal((await db.doc('phonePreparationAuthority/current').get()).data().reviewerUid,reviewerUid);
+ await assertFails(sdk.updateDoc(reviewerDest,{rootHash:'1'.repeat(64)}));
+ await assertFails(sdk.deleteDoc(reviewerDest));
+ await assert.rejects(reviewer.stagePlan(packet));
+ await actor.stagePlan(packet);
+ while(!(await actor.resume({job,confirmed:true,limit:8})).ready){}
+ assert.equal((await db.doc('phonePreparationState/bootstrap').get()).data().ready,true);
+ assert.equal((await db.collection('people').get()).size,3);
+ assert.deepEqual((await db.doc('people/p2').get()).data(),person);
+});

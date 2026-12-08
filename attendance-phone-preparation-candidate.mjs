@@ -81,7 +81,20 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
   if((await server(dst))?.receiptId!==result)throw Error('PHONE_DAY_READBACK_REQUIRED');
   return result;
  }
- return Object.freeze({preview,stagePlan,resume,prepareDay});
+ // The reviewer must obtain and compare the inventory independently. This
+ // helper cannot establish its completeness or enroll a reviewer.
+ async function approveInitial({inventory,reviewerUid,confirmed=false}){
+  if(confirmed!==true||typeof reviewerUid!=='string'||reviewerUid===inventory?.actorUid)throw Error('PHONE_INDEPENDENT_REVIEW_REQUIRED');
+  const {preparePhonePacket}=await import('./attendance-phone-inventory-candidate.mjs');
+  const p=await preparePhonePacket(inventory);
+  await verifyPrivatePlan(p);
+  const approval={job:p.job,actorUid:inventory.actorUid,count:p.steps.length,rootHash:p.rootHash,sourceSha:p.sourceSha,sourceRevision:p.sourceRevision,reviewerUid};
+  await sdk.setDoc(authority,{...approval,approvedAt:sdk.serverTimestamp()});
+  const actual=await server(authority);
+  if(!actual||Object.entries(approval).some(([k,v])=>actual[k]!==v))throw Error('PHONE_APPROVAL_READBACK_REQUIRED');
+  return {job:p.job,count:p.steps.length,rootHash:p.rootHash};
+ }
+ return Object.freeze({preview,stagePlan,resume,prepareDay,approveInitial});
 }
 
 export function renderPhonePreparation(parent,client,session){
