@@ -816,7 +816,13 @@ if(process.env.ATASST_PHONE_PREP==='1')test('phone preparation: reviewed bootstr
  await t.delete();await assert.rejects(phone.prepareDay(future));await t.create(old);
  await t.update({revision:old.revision+1});await assert.rejects(phone.prepareDay(future));await t.set(old);
  const sourceHead=db.doc('sourceImportState/current');await sourceHead.update({revision:2});await assert.rejects(phone.prepareDay(future));await sourceHead.update({revision:1});
- await Promise.all([phone.prepareDay(future),peer.prepareDay(future)]);await phone.prepareDay(x.day);
+ const missing='2099-01-01';
+ await assert.rejects(phone.prepareDays({days:[future,future],confirmed:true}),/PHONE_DAY_SELECTION/);
+ const partial=await phone.prepareDays({days:[future,missing,x.day],confirmed:true});
+ assert.equal(partial.state,'STOPPED_UNCONFIRMED');assert.deepEqual(partial.completed.map(x=>x.day),[future]);assert.deepEqual(partial.remaining,[missing,x.day]);
+ assert.equal((await db.doc('attendanceProjectedDays/'+x.day).get()).exists,false);
+ const done=await peer.prepareDays({days:[future,x.day],confirmed:true});
+ assert.equal(done.state,'COMPLETE');assert.equal(done.completed.length,2);
  const f=x.flow;await f.inspect(x.day);const pin=await f.inspectProjectedApproval(x.day);
  let s=await f.provision({projectedApproval:true,meetingDate:x.day,meetingType:'WEEKEND',selectedModes:[1],expectedReceiptId:pin.receiptId,expectedFullSourceSha:pin.fullSourceSha,expectedFullSourceRevision:pin.fullSourceRevision,expectedAppointmentPin:pin.appointmentPin},{confirmed:true});
  async function inputAndClose(count,revision){
@@ -859,9 +865,13 @@ if(process.env.ATASST_PHONE_PREP==='1')test('phone preparation: separate designa
  const approval={job,actorUid:x.uid,count:packet.steps.length,rootHash:packet.rootHash,sourceSha:packet.sourceSha,sourceRevision:1,reviewerUid,approvedAt:sdk.serverTimestamp()};
  const reviewerDest=sdk.doc(rd,'phonePreparationAuthority/current');
  await assertFails(sdk.setDoc(sdk.doc(rd,'phonePreparationReviewers',reviewerUid),{enabled:true,personId:'p2'}));
+ assert.equal(await reviewer.reviewerStatus(reviewerUid),false);
  await assert.rejects(reviewer.approveInitial(req));
  await db.doc('phonePreparationReviewers/'+reviewerUid).create({enabled:true,personId:'p2'});
  await db.doc('phonePreparationReviewers/'+x.uid).create({enabled:true,personId:'p1'});
+ assert.equal(await reviewer.reviewerStatus(reviewerUid),true);
+ await assertFails(sdk.getDocFromServer(sdk.doc(x.d,'phonePreparationReviewers',reviewerUid)));
+ await assert.rejects(reviewer.approveInitial({...req,stillCurrent:()=>false}),/PHONE_SESSION_CHANGED/);
  await assertFails(sdk.setDoc(sdk.doc(x.d,'phonePreparationAuthority/current'),{...approval,reviewerUid:x.uid}));
  await assertFails(sdk.setDoc(reviewerDest,{...approval,sourceRevision:2}));
  await assertFails(sdk.setDoc(reviewerDest,{...approval,actorUid:reviewerUid}));

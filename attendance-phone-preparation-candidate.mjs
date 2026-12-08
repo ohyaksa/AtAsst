@@ -83,22 +83,39 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
  }
  // The reviewer must obtain and compare the inventory independently. This
  // helper cannot establish its completeness or enroll a reviewer.
- async function approveInitial({inventory,reviewerUid,confirmed=false}){
+ async function approveInitial({inventory,reviewerUid,confirmed=false,stillCurrent=()=>true}){
   if(confirmed!==true||typeof reviewerUid!=='string'||reviewerUid===inventory?.actorUid)throw Error('PHONE_INDEPENDENT_REVIEW_REQUIRED');
   const {preparePhonePacket}=await import('./attendance-phone-inventory-candidate.mjs');
   const p=await preparePhonePacket(inventory);
   await verifyPrivatePlan(p);
   const approval={job:p.job,actorUid:inventory.actorUid,count:p.steps.length,rootHash:p.rootHash,sourceSha:p.sourceSha,sourceRevision:p.sourceRevision,reviewerUid};
+  if(!stillCurrent())throw Error('PHONE_SESSION_CHANGED');
   await sdk.setDoc(authority,{...approval,approvedAt:sdk.serverTimestamp()});
   const actual=await server(authority);
   if(!actual||Object.entries(approval).some(([k,v])=>actual[k]!==v))throw Error('PHONE_APPROVAL_READBACK_REQUIRED');
   return {job:p.job,count:p.steps.length,rootHash:p.rootHash};
  }
- return Object.freeze({preview,stagePlan,resume,prepareDay,approveInitial});
+ async function reviewerStatus(uid){
+  if(typeof uid!=='string'||!uid)return false;
+  return (await server(ref('phonePreparationReviewers',uid)))?.enabled===true;
+ }
+ // Explicit bounded selection. Each day is checked against its protected
+ // envelope at commit, with no automatic retry after an ambiguous failure.
+ async function prepareDays({days,confirmed=false,stillCurrent=()=>true}){
+  if(confirmed!==true||!Array.isArray(days)||days.length<1||days.length>8||
+   new Set(days).size!==days.length||days.some(d=>typeof d!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d)||!Number.isFinite(Date.parse(d))||new Date(d).toISOString().slice(0,10)!==d))throw Error('PHONE_DAY_SELECTION');
+  const completed=[];
+  for(const day of days){
+   try{if(!stillCurrent())throw Error('PHONE_SESSION_CHANGED');const receiptId=await prepareDay(day);completed.push({day,receiptId});}
+   catch(cause){return {state:'STOPPED_UNCONFIRMED',completed,stoppedDay:day,remaining:days.slice(completed.length),code:cause?.code||'PHONE_DAY_BLOCKED'};}
+  }
+  return {state:'COMPLETE',completed,remaining:[]};
+ }
+ return Object.freeze({preview,stagePlan,resume,prepareDay,approveInitial,reviewerStatus,prepareDays});
 }
 
 export function renderPhonePreparation(parent,client,session){
- const same=session().same,box=document.createElement('details'),title=document.createElement('summary');
+ const {uid,same}=session(),box=document.createElement('details'),title=document.createElement('summary');
  box.className='at-phone-preparation';
  title.textContent='기초자료 등록 및 집회 준비';box.append(title);
  parent.querySelector('.at-settings-menu')?.before(box);
@@ -110,22 +127,36 @@ export function renderPhonePreparation(parent,client,session){
   const b=document.createElement('button');b.type='button';b.textContent=label;box.append(b);
   b.onclick=async()=>{if(busy||!same())return;busy=true;
    try{const message=await fn();if(same())status.textContent=message;}
-   catch{reviewed=null;packet=null;if(same())status.textContent='승인 원본·연결 상태를 확인한 뒤 진행 상황을 다시 조회하세요.';}
+   catch{reviewed=null;packet=null;inventory=null;if(same())status.textContent='승인 원본·연결 상태를 확인한 뒤 진행 상황을 다시 조회하세요.';}
    finally{busy=false;}
   };
  }
  const progress=p=>'등록 '+p.next+' / '+p.total+(p.ready?' · 검증 완료':' · 준비 중');
  const file=document.createElement('input');file.type='file';file.accept='.json';file.setAttribute('aria-label','검토한 비공개 등록 계획');box.append(file);
- let packet=null;
- file.onchange=()=>{packet=null;reviewed=null;};
+ let packet=null,inventory=null;
+ file.onchange=()=>{packet=null;inventory=null;reviewed=null;};
  action('원본과 등록 계획 사전 검토',async()=>{
   const chosen=file.files?.[0];if(!chosen||chosen.size>8*1024*1024)return '8MiB 이하의 비공개 자료를 선택하세요.';
   const input=JSON.parse(await chosen.text());
   const {preparePhonePacket}=await import('./attendance-phone-inventory-candidate.mjs');
-  packet=input.schema==='phone-private-inventory-v1'?await preparePhonePacket(input):input;
-  await verifyPrivatePlan(packet);
+  const candidate=input.schema==='phone-private-inventory-v1'?await preparePhonePacket(input):input;
+  await verifyPrivatePlan(candidate);
+  if(!same()||file.files?.[0]!==chosen)throw Error('PHONE_REVIEW_CHANGED');
+  packet=candidate;inventory=input.schema==='phone-private-inventory-v1'?input:null;
   return '등록 대상 '+packet.steps.length+'건 · 대조할 SHA-256 '+packet.rootHash;
  });
+ const reviewStatus=document.createElement('p');reviewStatus.textContent='독립 검토자 권한 확인 중';box.append(reviewStatus);
+ const approve=document.createElement('button');approve.type='button';approve.textContent='독립 검토 승인';approve.hidden=true;box.append(approve);
+ approve.onclick=async()=>{
+  if(busy||!same()||approve.hidden)return;
+  if(!inventory||!packet||inventory.actorUid===uid){status.textContent='등록 담당자와 다른 검토자가 비공개 원본을 먼저 대조해야 합니다.';return;}
+  if(!confirm('실제 원본·기존 성원과 계정·소속 증빙의 전체 범위를 독립적으로 대조했습니까? '+packet.steps.length+'건, SHA-256 '+packet.rootHash))return;
+  busy=true;file.disabled=true;
+  try{const result=await client.approveInitial({inventory,reviewerUid:uid,confirmed:true,stillCurrent:same});if(same())status.textContent='독립 승인 완료 · '+result.count+'건 · '+result.rootHash;}
+  catch{if(same())status.textContent='승인하지 못했습니다. 보호 승인 정보와 현재 원본을 다시 확인하세요.';}
+  finally{busy=false;file.disabled=false;}
+ };
+ client.reviewerStatus(uid).then(ok=>{if(same()&&box.isConnected){approve.hidden=!ok;reviewStatus.textContent=ok?'독립 검토자 확인 · 원본 대조 필요':'독립 검토자 권한 없음';}}).catch(()=>{if(same())reviewStatus.textContent='독립 검토자 권한 미확인';});
  action('등록 계획 대조 및 적재',async()=>{
   const chosen=file.files?.[0];if(!chosen||chosen.size>8*1024*1024)return '8MiB 이하의 비공개 등록 계획을 선택하세요.';
   if(!confirm('선택한 계획을 보호된 승인값과 대조하여 적재할까요?'))return '취소';
@@ -142,6 +173,13 @@ export function renderPhonePreparation(parent,client,session){
  action('선택한 집회일 준비',async()=>{
   if(!date.value)return '집회일을 선택하세요.';
   await client.prepareDay(date.value);return date.value+' · 승인 자료 서버 재조회 완료';
+ });
+ const dates=document.createElement('textarea');dates.rows=3;dates.placeholder='YYYY-MM-DD (한 줄에 한 날짜, 최대 8일)';dates.setAttribute('aria-label','준비할 승인 집회일 목록');box.append(dates);
+ action('승인된 집회일 일괄 연결',async()=>{
+  const days=dates.value.split(/\s+/).filter(Boolean);
+  if(!confirm('이미 독립 승인된 집회일 '+days.length+'개를 순서대로 연결할까요?'))return '취소';
+  const result=await client.prepareDays({days,confirmed:true,stillCurrent:same});
+  return result.state==='COMPLETE'?'집회일 '+result.completed.length+'개 연결 확인':'완료 '+result.completed.length+'개 · '+result.stoppedDay+'에서 중단 · 서버 상태 확인 후 남은 날짜만 진행';
  });
  box.append(status);
 }

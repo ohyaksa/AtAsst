@@ -28,6 +28,8 @@ try{
  const button=name=>page.getByRole('button',{name,exact:true});
  if(process.env.ATASST_PHONE_PREP==='1'){
   await button('설정').click();await page.getByText('기초자료 등록 및 집회 준비',{exact:true}).click();
+  await page.getByText('독립 검토자 권한 없음',{exact:true}).waitFor();
+  if(await button('독립 검토 승인').isVisible())throw Error('UNASSIGNED_REVIEWER_BUTTON_VISIBLE');
   await button('등록 이어서 진행').click();await page.getByText('먼저 승인된 등록 범위를 조회하세요.',{exact:true}).waitFor();
   const packet=await page.evaluate(async()=>{
    const {sealPhoneSteps}=await import('/attendance-phone-plan-format.mjs');

@@ -93,7 +93,7 @@ export function phonePreparationRules(){
   allow create: if ppApproval(request.resource.data);
   allow update,delete,list: if false;
  }
- match /phonePreparationReviewers/{uid}{allow read,write: if false;}
+ match /phonePreparationReviewers/{uid}{allow get: if ppMaster() && request.auth.uid==uid;allow list,create,update,delete: if false;}
  function ppHash(s){return hashing.sha256(s.toUtf8()).toHexString().lower();}
  ${checks.join('\n')}
  ${digests.join('\n')}
