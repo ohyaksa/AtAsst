@@ -32,20 +32,21 @@ const text=(v)=>v===null||v===undefined?"":typeof v==="object"?JSON.stringify(v)
 const xml=(s)=>{req(!/<!DOCTYPE|<!ENTITY/i.test(s),"XML 선언 제한");const x=new DOMParser().parseFromString(s,"application/xml");req(!x.getElementsByTagName("parsererror").length,"XML 형식 오류");return x;};
 const tags=(x,n)=>Array.from(x.getElementsByTagNameNS("*",n));
 const attr=(x,n)=>x.getAttribute(n);
-async function unzipXlsx(buf){
- req(buf.byteLength<=8*1024*1024,"파일 최대 8MB");const d=new DataView(buf),b=new Uint8Array(buf),u16=o=>d.getUint16(o,true),u32=o=>d.getUint32(o,true);
+async function unzipXlsx(buf,{operationalArchive=false}={}){
+ const maxFile=(operationalArchive?80:8)*1024*1024,maxInflated=(operationalArchive?100:24)*1024*1024;
+ req(buf.byteLength<=maxFile,"XLSX 파일 크기 제한");const d=new DataView(buf),b=new Uint8Array(buf),u16=o=>d.getUint16(o,true),u32=o=>d.getUint32(o,true);
  let e=-1;for(let i=b.length-22;i>=Math.max(0,b.length-65557);i--)if(u32(i)===0x06054b50&&i+22+u16(i+20)===b.length){e=i;break;}
  req(e>=0&&u16(e+4)===0&&u16(e+6)===0&&u16(e+8)===u16(e+10),"지원하지 않는 XLSX ZIP 형식");
  const count=u16(e+10),size=u32(e+12),start=u32(e+16);req(count<=300&&start+size===e,"ZIP 크기 제한");
  const entries=new Map();let p=start,total=0;
- for(let i=0;i<count;i++){req(p+46<=e&&u32(p)===0x02014b50,"ZIP 디렉터리 오류");const flag=u16(p+8),method=u16(p+10),compressed=u32(p+20),plain=u32(p+24),nl=u16(p+28),ex=u16(p+30),cl=u16(p+32),off=u32(p+42);req(p+46+nl+ex+cl<=e&&!(flag&1)&&[0,8].includes(method)&&plain<=4*1024*1024,"암호화 또는 크기 초과");const name=utf.decode(b.subarray(p+46,p+46+nl));req(!entries.has(name)&&!name.includes("..")&&!name.startsWith("/")&&!name.includes("\\")&&!/vbaProject|externalLinks|embeddings/i.test(name),"외부 연결/매크로/중복 ZIP 금지");total+=plain;req(total<=24*1024*1024,"압축 해제 크기 제한");entries.set(name,{off,method,compressed,plain});p+=46+nl+ex+cl;}
+ for(let i=0;i<count;i++){req(p+46<=e&&u32(p)===0x02014b50,"ZIP 디렉터리 오류");const flag=u16(p+8),method=u16(p+10),compressed=u32(p+20),plain=u32(p+24),nl=u16(p+28),ex=u16(p+30),cl=u16(p+32),off=u32(p+42);req(p+46+nl+ex+cl<=e&&!(flag&1)&&[0,8].includes(method)&&plain<=4*1024*1024,"암호화 또는 크기 초과");const name=utf.decode(b.subarray(p+46,p+46+nl));req(!entries.has(name)&&!name.includes("..")&&!name.startsWith("/")&&!name.includes("\\")&&!/vbaProject|externalLinks|embeddings/i.test(name),"외부 연결/매크로/중복 ZIP 금지");total+=plain;req(total<=maxInflated,"압축 해제 크기 제한");entries.set(name,{off,method,compressed,plain});p+=46+nl+ex+cl;}
  req(p===e,"ZIP 종료 오류");
  return async name=>{const z=entries.get(name);req(z,"필수 XLSX 파일 없음");const o=z.off;req(o+30<=start&&u32(o)===0x04034b50&&u16(o+8)===z.method,"ZIP 헤더 오류");const at=o+30+u16(o+26)+u16(o+28);req(at+z.compressed<=start,"ZIP 범위 오류");let raw=b.subarray(at,at+z.compressed);
  if(z.method===8){req(typeof DecompressionStream==="function","이 브라우저의 XLSX 압축 해제 미지원");const reader=new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();const parts=[];let n=0;try{for(;;){const a=await reader.read();if(a.done)break;n+=a.value.length;req(n<=z.plain,"압축 해제 크기 오류");parts.push(a.value);}}finally{await reader.cancel().catch(()=>{});}raw=new Uint8Array(n);let at=0;for(const a of parts){raw.set(a,at);at+=a.length;}}
  req(raw.length===z.plain,"ZIP 데이터 길이 오류");return utf.decode(raw);};
 }
 async function readXlsx(buf,partId=null,{independent=false,initialOnly=false,membershipEvidence=false,operationalArchive=false,officialTalk=false,officialSourcePart=false}={}){
- const get=await unzipXlsx(buf),book=xml(await get("xl/workbook.xml")),rels=xml(await get("xl/_rels/workbook.xml.rels"));const rel=new Map();
+ const get=await unzipXlsx(buf,{operationalArchive}),book=xml(await get("xl/workbook.xml")),rels=xml(await get("xl/_rels/workbook.xml.rels"));const rel=new Map();
  for(const x of tags(rels,"Relationship")){req(attr(x,"TargetMode")!=="External","외부 연결 금지");let path=attr(x,"Target");req(path,"관계 오류");path=path.startsWith("/")?path.slice(1):"xl/"+path;req(!path.includes(".."),"관계 경로 오류");rel.set(attr(x,"Id"),{path,type:attr(x,"Type")});}
  const sharedRel=[...rel.values()].find(x=>x.type?.endsWith("/sharedStrings"));
  const shared=sharedRel?tags(xml(await get(sharedRel.path)),"si").map(x=>tags(x,"t").map(t=>t.textContent).join("")):[];
@@ -79,11 +80,11 @@ async function readXlsx(buf,partId=null,{independent=false,initialOnly=false,mem
   return {schema:"atasst-membership-evidence-xlsx-v1",evidence};
  }
  const initialFull=meta.schema==="atasst-initial-source-xlsx-v1",initialPart=meta.schema==="atasst-initial-part-xlsx-v1",initial=initialFull||initialPart;
+ const annotated=meta.independent_month!==undefined||meta.independent_digest!==undefined;
+ req(!annotated||independent===true&&(meta.schema==="atasst-excel-design-v2"||initialPart),"독립 임명 Excel은 월별 임명관리 메뉴에서만 불러오세요");
  req(initial===initialOnly||officialSourcePart===true&&initialPart&&!initialOnly&&!independent||independent&&initialPart,"최초 등록 전용 양식은 최초 등록 메뉴에서만 불러오세요");
  if(initialFull)req(!partId&&!independent&&!meta.part&&meta.spec_version==="1.0"&&sheets.size===SPECS.length+1&&[...sheets.keys()].every(n=>n==="안내"||SPECS.some(([name])=>name===n)),"최초 등록 양식 구조 오류");
  if(initialPart)req(PARTS.includes(part)&&(!independent||dateMergeScope(partId))&&meta.part===partId&&meta.spec_version==="1.0"&&sheets.size===part.keys.length+1&&[...sheets.keys()].every(n=>n==="안내"||SPECS.some(([name,key])=>name===n&&part.keys.includes(key))),"최초 분리 양식 구조 오류");
- const annotated=meta.independent_month!==undefined||meta.independent_digest!==undefined;
- req(!annotated||independent===true&&(meta.schema==='atasst-excel-design-v2'||initialPart),'독립 임명 Excel은 월별 임명관리 메뉴에서만 불러오세요');
  req(!independent||annotated,'최신 월별 독립 임명 Excel 필요');
  if(meta.schema==="atasst-full-reference-backup-v2"){
   const {readReferenceBackup}=await import("./atasst-reference-backup-candidate.mjs");
@@ -236,10 +237,10 @@ async function mergeAppointmentsByDate(base,imported,id,decide=()=>false,resolve
 const enc=new TextEncoder(),escapeXml=v=>String(v??"").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("\r","&#13;");
 const crcTable=Array.from({length:256},(_,n)=>{let c=n;for(let i=0;i<8;i++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0;});
 function crc32(a){let c=0xffffffff;for(const v of a)c=crcTable[(c^v)&255]^(c>>>8);return (c^0xffffffff)>>>0;}
-function zipStore(files){
+function zipStore(files,prepared=null){
  const local=[],central=[];let offset=0,centralLen=0;
- for(const [name,value] of files){const n=enc.encode(name),data=enc.encode(value),crc=crc32(data),a=new Uint8Array(30+n.length),v=new DataView(a.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,0x800,true);v.setUint16(12,33,true);v.setUint32(14,crc,true);v.setUint32(18,data.length,true);v.setUint32(22,data.length,true);v.setUint16(26,n.length,true);a.set(n,30);local.push(a,data);
- const z=new Uint8Array(46+n.length),w=new DataView(z.buffer);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,0x800,true);w.setUint16(14,33,true);w.setUint32(16,crc,true);w.setUint32(20,data.length,true);w.setUint32(24,data.length,true);w.setUint16(28,n.length,true);w.setUint32(42,offset,true);z.set(n,46);central.push(z);centralLen+=z.length;offset+=a.length+data.length;}
+ for(const [i,[name,value]] of files.entries()){const n=enc.encode(name),raw=prepared?.[i]?.raw??enc.encode(value),data=prepared?.[i]?.data??raw,method=prepared?.[i]?.method??0,crc=crc32(raw),a=new Uint8Array(30+n.length),v=new DataView(a.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,0x800,true);v.setUint16(8,method,true);v.setUint16(12,33,true);v.setUint32(14,crc,true);v.setUint32(18,data.length,true);v.setUint32(22,raw.length,true);v.setUint16(26,n.length,true);a.set(n,30);local.push(a,data);
+ const z=new Uint8Array(46+n.length),w=new DataView(z.buffer);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,0x800,true);w.setUint16(10,method,true);w.setUint16(14,33,true);w.setUint32(16,crc,true);w.setUint32(20,data.length,true);w.setUint32(24,raw.length,true);w.setUint16(28,n.length,true);w.setUint32(42,offset,true);z.set(n,46);central.push(z);centralLen+=z.length;offset+=a.length+data.length;}
  const end=new Uint8Array(22),e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,centralLen,true);e.setUint32(16,offset,true);return new Blob([...local,...central,end],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
 }
 function colLetter(i){let s="";for(i++;i;i=Math.floor((i-1)/26))s=String.fromCharCode(65+(i-1)%26)+s;return s;}
@@ -353,14 +354,23 @@ async function prepareFullRestore(candidate,current){
  const counts=Object.fromEntries(SPECS.map(([,key])=>[key,{before:current.data[key]?.length??0,after:original[key]?.length??0}]));
  return {raw,counts,expectedSha:current.sha256,expectedRevision:current.revision,unchanged:raw.sha256===current.sha256};
 }
-function workbook(sheets){
+function workbookFiles(sheets){
  const ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main",rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships",pkg="http://schemas.openxmlformats.org/package/2006/relationships";
  const files=[["[Content_Types].xml",'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'+sheets.map((_,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join("")+'</Types>'],
  ["_rels/.rels",'<Relationships xmlns="'+pkg+'"><Relationship Id="rId1" Type="'+rel+'/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
  ["xl/workbook.xml",'<workbook xmlns="'+ns+'" xmlns:r="'+rel+'"><sheets>'+sheets.map(([name],i)=>'<sheet name="'+escapeXml(name)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join("")+'</sheets></workbook>'],
  ["xl/_rels/workbook.xml.rels",'<Relationships xmlns="'+pkg+'">'+sheets.map((_,i)=>'<Relationship Id="rId'+(i+1)+'" Type="'+rel+'/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join("")+'</Relationships>']];
  for(const [i,[name,rows]] of sheets.entries())files.push(["xl/worksheets/sheet"+(i+1)+".xml",'<worksheet xmlns="'+ns+'"><sheetData>'+rows.map((row,r)=>'<row r="'+(r+1)+'">'+row.map((value,c)=>'<c r="'+colLetter(c)+(r+1)+'" t="inlineStr"><is><t xml:space="preserve">'+escapeXml(value)+'</t></is></c>').join("")+'</row>').join("")+'</sheetData></worksheet>']);
- return zipStore(files);
+ return files;
+}
+function workbook(sheets){return zipStore(workbookFiles(sheets));}
+async function compressedArchiveWorkbook(sheets){
+ req(sheets.length<=290,"전체 백업 시트 제한");const files=workbookFiles(sheets),prepared=[];let total=0;
+ for(const [,value] of files){const raw=enc.encode(value);total+=raw.length;req(raw.length<=4*1024*1024&&total<=100*1024*1024,"전체 백업 압축 해제 크기 제한");let data=raw,method=0;
+  if(typeof CompressionStream==="function"){try{const compressed=new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer());if(compressed.length<raw.length){data=compressed;method=8;}}catch{/* standard stored ZIP remains valid */}}
+  prepared.push({raw,data,method});
+ }
+ const blob=zipStore(files,prepared);req(blob.size<=80*1024*1024,"전체 백업 파일 용량 제한");return blob;
 }
 function create({make,button,authorized,refresh,readState,save,afterSave,restoreSource=null,referenceLab=null,unifiedWorkflow=()=>null}){
  let draft=null,base=null,notice="",busy=false,tab=0,epoch=0,fileName="",validation="대기",serverStatus="서버 확인 대기",knownBase=null,origin="",approvedPayload=null,pendingUnified=null;
@@ -551,5 +561,5 @@ function create({make,button,authorized,refresh,readState,save,afterSave,restore
  const result=make("p",notice||"파일을 선택하거나 현재 DB를 불러오세요.","at-intake-status");result.setAttribute("role","status");box.append(result);parent.append(box);}
  return {clear,render,openSection,isBusy:()=>busy};
 }
-root.AtSourceIntake105=Object.freeze({readXlsx,canonical,envelope,create,SPECS,PARTS,partData,digestPart,mergePart,mergeAppointmentsByDate,exportPart,exportAppointmentImport,exportHorizontalDuty,exportReferencePart,exportInitialTemplate,exportMembershipEvidenceTemplate,blankInitialSource,mergeInitialPart,exportFull,exportFullBackup,prepareFullRestore,workbook});
+root.AtSourceIntake105=Object.freeze({readXlsx,canonical,envelope,create,SPECS,PARTS,partData,digestPart,mergePart,mergeAppointmentsByDate,exportPart,exportAppointmentImport,exportHorizontalDuty,exportReferencePart,exportInitialTemplate,exportMembershipEvidenceTemplate,blankInitialSource,mergeInitialPart,exportFull,exportFullBackup,prepareFullRestore,workbook,compressedArchiveWorkbook});
 })(globalThis);
