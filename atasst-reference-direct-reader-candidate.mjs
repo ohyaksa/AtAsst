@@ -48,7 +48,7 @@ export function createDirectReferenceReaderCandidate({db,sdk,session,enabled=fal
   return c;
  }
  async function talkDoc(x,e){return {path:e.path,data:await object(x.g,e.path.split('/')[0],e.object)};}
- async function month(period){
+ async function month(period,withBinding=false){
   check(typeof period==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(period),'REFERENCE_DIRECT_MONTH');
   const x=await start(),entries=x.m.index.filter(e=>e.key==='people'||dated.has(e.key)&&e.period===period),chunks=await many(entries,e=>chunk(x,e)),rows=new Map(['people','meeting_dates','appointments'].map(k=>[k,new Map()]));
   for(let i=0;i<entries.length;i++){
@@ -62,7 +62,7 @@ export function createDirectReferenceReaderCandidate({db,sdk,session,enabled=fal
   const chosen=x.inventory.filter(e=>e.path.startsWith('publicTalkAssignments/'+period+'-')),docs=await many(chosen,e=>talkDoc(x,e)),talks=docs.map(d=>{const t=d.data.row;check(d.data.schema==='atasst-public-talk-row-v1'&&Number.isSafeInteger(d.data.sequence)&&d.data.sequence>=0&&date(t?.date)&&d.path==='publicTalkAssignments/'+t.date&&days.has(t.date)&&Number.isSafeInteger(t.topic_number)&&t.topic_number>=1&&t.topic_number<=194&&typeof t.title==='string'&&t.title.trim()&&typeof t.speaker_name==='string'&&t.speaker_name.trim()&&['SCHEDULED','HELD','CANCELLED'].includes(t.status)&&rev(t.revision),'REFERENCE_DIRECT_TALK_ROW');return t;});
   const catalog=new Map(x.inventory.map(e=>[e.path,e]));
   for(const t of talks){const entry=catalog.get('publicTalkTopics/'+t.topic_number);check(entry,'REFERENCE_DIRECT_TOPIC_MISSING');const d=(await talkDoc(x,entry)).data;check(d.schema==='atasst-public-talk-row-v1'&&d.row?.active===true&&d.row.number===t.topic_number&&d.row.title===t.title,'REFERENCE_DIRECT_TOPIC_MISMATCH');}
-  await end(x);return {month:period,revision:x.h.sourceRevision,people,meeting_dates,appointments,talks};
+  await end(x);return {month:period,revision:x.h.sourceRevision,people,meeting_dates,appointments,talks,...(withBinding?{binding:{sourceSha:x.h.sourceSha,sourceRevision:x.h.sourceRevision,talkRevision:x.h.talkRevision,talkSha:x.h.talkSha}}:{})};
  }
  async function loadSnapshot(pin=null){
   const x=await start(pin),chunks=await many(x.m.index,e=>chunk(x,e)),source=await reconstructSourcePartition({manifest:x.manifest,manifest_sha256:x.h.layout,chunks}),original=await object(x.g,'originals',x.h.original);
@@ -74,5 +74,5 @@ export function createDirectReferenceReaderCandidate({db,sdk,session,enabled=fal
   check(await hash(JSON.stringify(talk))===x.h.talkSha,'REFERENCE_DIRECT_TALK_HASH');await end(x);
   return {source:decoded,talk,sourceState:{data:decoded,raw,revision:x.h.sourceRevision,sha256:x.h.sourceSha},talkRevision:x.h.talkRevision,talkSha:x.h.talkSha};
  }
- return Object.freeze({month,load:()=>loadSnapshot(),loadPinned:pin=>{check(pin!==null&&typeof pin==='object','REFERENCE_DIRECT_PIN');return loadSnapshot(pin);}});
+ return Object.freeze({month,monthWithBinding:period=>month(period,true),load:()=>loadSnapshot(),loadPinned:pin=>{check(pin!==null&&typeof pin==='object','REFERENCE_DIRECT_PIN');return loadSnapshot(pin);}});
 }
