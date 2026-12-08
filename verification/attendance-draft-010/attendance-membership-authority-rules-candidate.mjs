@@ -123,6 +123,33 @@ export function attendanceMembershipAuthorityRulesCandidate(){
  attendance=once(attendance,"provisionBundle(request.resource.data.meeting_date,'meeting') && acquireActivity(m,'rev-1')","(exists(projectedDayPath(request.resource.data.meeting_date)) ? preparedMeeting(request.resource.data.meeting_date,m,request.resource.data) : provisionBundle(request.resource.data.meeting_date,'meeting')) && acquireActivity(m,'rev-1')");
  attendance=once(attendance,"provisionBundle(request.resource.data.approved_manifest_day,'revision')) || startCopyTarget(m,r)","(exists(projectedDayPath(request.resource.data.approved_manifest_day)) ? preparedRevision(request.resource.data.approved_manifest_day,m,r,request.resource.data) : provisionBundle(request.resource.data.approved_manifest_day,'revision'))) || startCopyTarget(m,r)");
  attendance=once(attendance,"allow create: if provisionBundle(date,'day');","allow create: if exists(projectedDayPath(date)) ? preparedDay(date,request.resource.data) : provisionBundle(date,'day');");
+ // The three legacy writes previously repeated the full source, membership,
+ // account and epoch predicates. Only a fresh revision can authorize the
+ // bundle; its own rule retains all those checks and the companion presence.
+ // Companion rules still require the same immutable anchor-derived shape,
+ // no pre-existing revision, and the meeting's activity acquisition.
+ const legacyStart=attendance.indexOf('  function provisionBundle(day,part){'),legacyEnd=attendance.indexOf('  match /sparkDayManifests/',legacyStart);
+ if(legacyStart<0||legacyEnd<0)throw Error('LEGACY_PROVISION_ANCHOR');
+ const legacy=attendance.slice(legacyStart,legacyEnd);
+ if(!legacy.includes('return master() && approvedDay(day) &&')||!legacy.includes("part=='revision' ? initialRevision"))throw Error('LEGACY_PROVISION_SHAPE');
+ attendance=attendance.slice(0,legacyStart)+`  function provisionBundle(day,part){
+   let m='meeting-'+day;
+   let a=currentApprovedAnchor(day);
+   return master() && approvedDay(day) &&
+    part=='revision' && !exists(mt(m)) && existsAfter(mt(m)) &&
+    !exists(dayPath(day)) && existsAfter(dayPath(day)) &&
+    initialRevision(m,'rev-1',a,request.resource.data);
+  }
+  function legacyCompanion(day,part){
+   let m='meeting-'+day;let a=currentApprovedAnchor(day);
+   let v=getAfter(rv(m,'rev-1')).data;
+   return request.auth!=null && !exists(rv(m,'rev-1')) &&
+    initialRevision(m,'rev-1',a,v) &&
+    (part=='meeting' ? initialMeeting(day,m,a.manifest,request.resource.data) : initialDay(day,m,a.manifest,request.resource.data));
+  }
+`+attendance.slice(legacyEnd);
+ attendance=once(attendance," : provisionBundle(request.resource.data.meeting_date,'meeting'))"," : legacyCompanion(request.resource.data.meeting_date,'meeting'))");
+ attendance=once(attendance," : provisionBundle(date,'day');"," : legacyCompanion(date,'day');");
  const directRead=`  // MASTER-only exact reads. Immutable object writes remain trusted-only.
   match /excelReferenceLab/current {allow get: if master();allow list,create,update,delete: if false;
    match /versions/{v}{allow get: if master() && v.matches('^[1-9][0-9]{0,15}$');allow list,create,update,delete: if false;}
