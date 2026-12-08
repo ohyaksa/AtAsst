@@ -31,7 +31,10 @@ test('complete nested inventory with orphan parent, exact typed data, account me
  const archive=await exportOperationalArchiveLab(options(db,src)),body=verifyOperationalArchiveLab(archive,options(db,src));
  assert.equal(body.documents.length,12);assert(body.documents.some(x=>x.path.endsWith('mode3/items/p1')));assert(!body.documents.some(x=>x.path.endsWith('modeObservations/mode3')));
  assert.equal(body.manifest.auth_credentials_included,false);assert.equal(body.manifest.collection_counts.attendanceMeetings,4);
- const recovered=await recoverOperationalArchiveLab(archive,{...options(target,dst),confirmed:true});assert.equal(recovered.documentCount,12);assert.equal(recovered.verified,true);
+ const {archiveSheets,readOperationalArchiveWorkbook}=await import('../../atasst-operational-archive-xlsx-candidate.mjs');
+ const tabs=await archiveSheets(archive,{createdAt:'2026-12-08T00:00:00.000Z'}),sheetNames=tabs.map(([name])=>name),table=async name=>tabs.find(([n])=>n===name)[1].map((values,i)=>({n:i+1,values})),meta=Object.fromEntries(tabs[0][1]);
+ const wrapped=await readOperationalArchiveWorkbook({meta,partId:null,sheetNames,table});assert.deepEqual(wrapped.archive,archive);assert.equal(wrapped.operationalRestoreAllowed,false);
+ const recovered=await recoverOperationalArchiveLab(wrapped.archive,{...options(target,dst),confirmed:true});assert.equal(recovered.documentCount,12);assert.equal(recovered.verified,true);
  const p=(await target.doc('people/p1').get()).data(),stored=(await db.doc('people/p1').get()).data();assert.equal(p.joined.seconds,stored.joined.seconds);assert.equal(p.joined.nanoseconds,stored.joined.nanoseconds);assert.equal(stored.joined.nanoseconds,123456000);assert.deepEqual(p.blob,Buffer.from([0,255,1]));assert.equal(p.location.latitude,37);
  const r=(await target.doc('attendanceMeetings/m/attendanceRevisions/rev-1').get()).data();assert.equal(r.state,'CLOSED');assert.equal(r.person_ref.path,'people/p1');assert.equal(r.person_ref.firestore,target);
  assert.equal((await db.doc('attendanceMeetings/m/attendanceRevisions/rev-1').get()).data().state,'CLOSED');
