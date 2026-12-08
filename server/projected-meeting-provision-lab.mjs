@@ -8,7 +8,7 @@ import {buildHistoricalManifestCandidate,verifyPinnedHistoricalManifestCandidate
 const project='demo-atasst-draft-010',check=(x,c)=>{if(!x)throw Error(c)};
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
-export async function provisionProjectedMeetingLab({db,types,auth,token,receiptId,selectedModes,prepareOnly=false,independentAppointmentsRequired=false,enabled=false,...req}){
+export async function provisionProjectedMeetingLab({db,types,auth,token,receiptId,selectedModes,prepareOnly=false,phoneEnvelopeOnly=false,independentAppointmentsRequired=false,enabled=false,...req}){
  check(enabled===true&&db?.projectId===project&&req.projectId===project&&process.env.ATASST_DRAFT_CONFIRM===project&&process.env.FIRESTORE_EMULATOR_HOST==='127.0.0.1:8080'&&process.env.FIREBASE_AUTH_EMULATOR_HOST==='127.0.0.1:9099'&&auth?.app?.options?.projectId===project,'PROJECTED_PROVISION_LAB_ONLY');
  check(req.confirmed===true&&sha(receiptId)&&(prepareOnly===true||(Array.isArray(selectedModes)&&selectedModes.length>=1&&selectedModes.length<=3&&new Set(selectedModes).size===selectedModes.length&&selectedModes.every(n=>[1,2,3].includes(n)))),'PROJECTED_PROVISION_CONFIRMATION');
  const actor=await auth.verifyIdToken(token,true);
@@ -49,8 +49,15 @@ export async function provisionProjectedMeetingLab({db,types,auth,token,receiptI
   check(!ls.exists||ls.data().independentAppointmentsRequired!==true||independentAppointmentsRequired===true,'PROJECTED_INDEPENDENT_DOWNGRADE');
   if(as.exists){const a=as.data();check(a.date===day&&a.manifest_sha256===h.manifestSha&&a.day_start.isEqual(anchor.day_start),'PROJECTED_MANIFEST_COLLISION');await verifyPinnedHistoricalManifestCandidate({batch,meetingDate:day,meetingType:type,manifest:a.manifest,pinnedSha:h.manifestSha});}
   if(bs.exists)check(isDeepStrictEqual(bs.data(),batch),'PROJECTED_BATCH_COLLISION');
+  const phoneRef=ref('phonePreparationDays/'+day);
+  if(phoneEnvelopeOnly){
+   check(prepareOnly&&independentAppointmentsRequired,'PHONE_INDEPENDENT_DAY_REQUIRED');
+   const prior=(await tx.get(phoneRef)).data();
+   const next={binding,appointmentRevision:typed.revision,appointmentOperation:typed.lastOperationId};
+   if(!isDeepStrictEqual(prior,next))tx.set(phoneRef,next);
+  }
   if(!as.exists)tx.create(ar,anchor);if(!bs.exists)tx.create(br,batch);
-  if(prepareOnly===true){if(!ls.exists)tx.create(lr,binding);else if(!isDeepStrictEqual(ls.data(),binding))tx.set(lr,binding);return {day,meetingType:type,receiptId,projectionSha:batch.sha256,fullSourceSha:p.fullSourceSha,fullSourceRevision:p.fullSourceRevision,manifestSha:h.manifestSha,preparedOnly:true,independentAppointmentsRequired,activationAllowed:false};}
+  if(prepareOnly===true){if(!phoneEnvelopeOnly){if(!ls.exists)tx.create(lr,binding);else if(!isDeepStrictEqual(ls.data(),binding))tx.set(lr,binding);}return {day,meetingType:type,receiptId,projectionSha:batch.sha256,fullSourceSha:p.fullSourceSha,fullSourceRevision:p.fullSourceRevision,manifestSha:h.manifestSha,preparedOnly:true,independentAppointmentsRequired,activationAllowed:false};}
   tx.create(lr,binding);
   tx.create(mr,{meeting_id:m,meeting_date:day,meeting_type:type,active_revision_id:r,pending_revision_id:null,latest_finalized_revision_id:null});
   tx.create(vr,{meeting_id:m,revision_id:r,revision_no:1,state:'OPEN',version:0,item_document_count:0,source_sha256:batch.sha256,roster_ids:h.manifest.roster_ids,seat_ids:h.manifest.seat_ids,selected_modes:modes,lock_contract:'spark-lock-v1',approved_manifest_sha256:h.manifestSha,approved_manifest_day:day,projected_source_receipt_id:receiptId,projected_legacy_source_sha256:p.legacySourceSha,projected_legacy_source_revision:p.legacySourceRevision});

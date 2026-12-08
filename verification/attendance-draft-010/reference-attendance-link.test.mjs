@@ -34,16 +34,16 @@ let app,db,env;
 before(async()=>{
  if(process.env.ATASST_DRAFT_CONFIRM!==project||process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099')throw Error('DEMO_ONLY');
  app=initializeApp({projectId:project},'reference-attendance-link');db=types.getFirestore(app);
- env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:attendanceMembershipAuthorityRulesCandidate()}});
+ env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:process.env.ATASST_PHONE_PREP==="1"?(await import("./phone-preparation-rules.mjs")).phonePreparationRules():attendanceMembershipAuthorityRulesCandidate()}});
 });
 after(async()=>{await env?.cleanup();await db?.terminate();if(app)await deleteApp(app);});
-async function seed(label,multiple=false,futureDays=0,appointmentCollision=false,rosterSize=0,twoDayAppointments=false){
+async function seed(label,multiple=false,futureDays=0,appointmentCollision=false,rosterSize=0,twoDayAppointments=false,phoneBootstrap=false){
  await env.clearFirestore();
  const email='link-'+label+'@example.invalid',res=await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=demo-only',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestUri:'http://localhost',postBody:new URLSearchParams({providerId:'google.com',id_token:JSON.stringify({sub:email,email,email_verified:true})}).toString(),returnSecureToken:true})});
  assert(res.ok);const {localId:uid,idToken:token}=await res.json();
  const day=new Date(Date.now()+9*3600000).toISOString().slice(0,10),period=day.slice(0,7),type='WEEKEND',p='p1',g='g1';
  const source={schema:'atasst-private-source-v1',people:[{person_id:p,display_name:'Synthetic member',gender:'남자',group_id:g,group_name:'Synthetic group'}],vehicles:[],meeting_dates:[{date:day,meeting_type:type}],appointments:[{date:day,meeting_type:type,person_id:p,assignment_text:'사회',source_row:1,source_column:1}],seats:['left','center','right'].map((kind,i)=>({seat_id:'s'+i,kind,label:'S'+i,source_row:1,source_col:i+1,source_col_span:1})),source_files:[]};
- for(let i=1;i<=futureDays;i++){const d=new Date(Date.parse(day)+i*7*86400000).toISOString().slice(0,10);source.meeting_dates.push({date:d,meeting_type:type});}
+ for(let i=1;i<=futureDays;i++){const d=new Date(Date.parse(day)+i*7*86400000).toISOString().slice(0,10);source.meeting_dates.push({date:d,meeting_type:phoneBootstrap?'WEEKDAY':type});}
  if(multiple)source.people.push({person_id:'p2',display_name:'Synthetic second',gender:'여자',group_id:g,group_name:'Synthetic group'});
  if(multiple===3)source.people.push({person_id:'p3',display_name:'Synthetic third',gender:'남자',group_id:g,group_name:'Synthetic group'});
  if(rosterSize){
@@ -69,19 +69,20 @@ async function seed(label,multiple=false,futureDays=0,appointmentCollision=false
   const k=person.person_id,h='h'+k.slice(1),row={...membership,person_id:k};
   put('people/'+k,{person_id:k,display_name:person.display_name,is_active:true});put('personMembershipControls/'+k,{person_id:k,membership_revision:0});put('personGroupMemberships/'+h,{...row,membership_id:h,revision:1});put('attendanceParticipants/'+k,{display_name:person.display_name,is_active:true});put('attendanceParticipants/'+k+'/groupMemberships/'+h,row);
  }
- for(let i=0;i<writes.length;i+=350){const b=db.batch();for(const [path,data] of writes.slice(i,i+350))b.create(db.doc(path),data);await b.commit();}
+ for(let i=0;i<writes.length;i+=350){const b=db.batch();for(const [path,data] of writes.slice(i,i+350))if(!phoneBootstrap||path.startsWith("sourceImport")||path.startsWith("userAccounts/")||path==="people/p1")b.create(db.doc(path),data);await b.commit();}
  const api=createReferenceExcelLab({db,auth:getAuth(app)});
  const topics=Array.from({length:194},(_,i)=>({number:i+1,title:i<162?'Synthetic title '+i:'사용하지 않음',active:i<162}));
- await api.initialize({token,confirmed:true,candidate:{part:'other',public_talk_topics:topics,derived_talk_dates:topics.map(t=>({number:t.number,dates:[]}))}});
+ const initReference=()=>api.initialize({token,confirmed:true,candidate:{part:'other',public_talk_topics:topics,derived_talk_dates:topics.map(t=>({number:t.number,dates:[]}))}});
+ if(!phoneBootstrap)await initReference();
  const inspect=()=>db.runTransaction(tx=>assertCurrentReferenceLinkLab({db,tx,pointer,raw}),{readOnly:true});
- assert.equal((await inspect()).state,'MATCHED');
+ assert.equal((await inspect()).state,phoneBootstrap?'LEGACY_ONLY':'MATCHED');
  const req={db,types,projectId:project,meetingDate:day,meetingType:type,expectedSourceSha:sha256,expectedSourceRevision:1,confirmed:true,requireMembershipEpoch:true};
- await publishManifestLab(req);
+ if(!phoneBootstrap)await publishManifestLab(req);
  const d=env.authenticatedContext(uid,{auth_time:Math.floor(Date.now()/1000),firebase:{sign_in_provider:'google.com'}}).firestore();
  let n=0;const flow=createAttendanceLifecycleWorkflow({db:d,sdk,enabled:true,session:()=>({uid,same:()=>true}),canMutate:()=>true,operationId:()=> 'link-'+(++n)});
  const provision=()=>flow.provision({meetingDate:day,meetingType:type,selectedModes:[1],expectedSourceSha:sha256,expectedSourceRevision:1},{confirmed:true});
  const update=async()=>{const month=await api.month({token,period});await api.updateAppointment({token,period,index:0,revision:month.revision,personId:p,assignment:'변경된 합성 임명',operationId:'reference-update',confirmed:true});assert.notEqual((await api.load({token})).sourceState.sha256,sha256);};
- return {flow,provision,update,inspect,req,d,uid,day,raw,source,pointer,api,token};
+ return {flow,provision,update,inspect,initReference,req,d,uid,day,raw,source,pointer,api,token};
 }
 test('Work staged change blocks stale trusted manifest and stale protected client provisioning',async()=>{
  const x=await seed('diverged');
@@ -761,4 +762,76 @@ test('option A integrated horizon prepares typed and attendance days, preserves 
  s=await f.inspect(x.day);s=await f.lock(s,{confirmed:true});assert.equal(s.state,'LOCKED_REVIEW');
  s=await f.abortReview(s,{confirmed:true});assert.equal(s.state,'OPEN');
  assert.equal((await db.doc('attendanceAppointmentPinsLab/'+x.day).get()).data().revision,1);
+});
+
+if(process.env.ATASST_PHONE_PREP==='1')test('phone preparation: reviewed bootstrap, future day, input, close, reopen and reclose',async()=>{
+ const {createInitialMembershipApplyLab}=await import('../../server/initial-membership-apply-lab.mjs');
+ const {createPhonePreparationCandidate}=await import('../../attendance-phone-preparation-candidate.mjs');
+ const x=await seed('phone',3,1,false,100,false,true),job='phone-first';
+ const client=d=>createPhonePreparationCandidate({db:d,sdk,enabled:true});
+ const phone=client(x.d),peer=client(env.authenticatedContext(x.uid,{auth_time:Math.floor(Date.now()/1000),firebase:{sign_in_provider:'google.com'}}).firestore());
+ const evidence={people:x.source.people.map(p=>({person_id:p.person_id,display_name:p.display_name,is_active:true})),
+  groups:[{group_id:'g1',group_name:'Synthetic group',active_state:'ACTIVE'}],
+  memberships:x.source.people.map(p=>({membership_id:'h'+p.person_id.slice(1),person_id:p.person_id,group_id:'g1',valid_from:'2020-01-01',valid_to:null,evidence_sha256:'a'.repeat(64)}))};
+ evidence.digest=createHash('sha256').update(JSON.stringify(evidence)).digest('hex');
+ const author=createInitialMembershipApplyLab({db,types,enabled:true});
+ await author.stage({...x.req,actorUid:x.uid,referenceDay:x.day,confirmedInventory:true,evidence},{operationId:job,confirmed:true});
+ const packet=await author.approvePhonePlan({operationId:job,confirmed:true});
+ assert.equal((await db.collection('phonePreparationPlans/'+job+'/steps').get()).size,0);
+ const {preparePhonePacket}=await import('../../attendance-phone-inventory-candidate.mjs');
+ const oldPeople=(await db.collection('people').get()).docs.map(d=>d.data());
+ const oldAccounts=(await db.collection('userAccounts').get()).docs.map(d=>({uid:d.id,data:d.data()}));
+ const portable=await preparePhonePacket({job,raw:x.raw,sourceRevision:1,actorUid:x.uid,registeredAt:new Date(packet.steps.find(s=>s.kind==='personMembershipControls').row.updated_at).toISOString(),referenceDay:x.day,meetingType:'WEEKEND',evidence,existingPeople:oldPeople,existingAccounts:oldAccounts});
+ assert.deepEqual(portable,packet);
+ const authority=sdk.doc(x.d,'phonePreparationAuthority/current');
+ await assertFails(sdk.updateDoc(authority,{rootHash:'1'.repeat(64)}));
+ const damaged=structuredClone(portable);damaged.steps[0].key='changed';
+ await assert.rejects(phone.stagePlan(damaged),/PHONE_STEP_MISMATCH/);
+ assert.equal(portable.steps.length,500);
+ const {typedPhoneStep}=await import('../../attendance-phone-plan-format.mjs');
+ const forged=typedPhoneStep(packet.steps[0],sdk.Timestamp);forged.key='unapproved';
+ await assertFails(sdk.setDoc(sdk.doc(x.d,'phonePreparationPlans',job,'steps','0'),forged));
+ await phone.stagePlan(packet);
+ const other=client(env.authenticatedContext('other',{role:'MASTER_ADMIN',firebase:{sign_in_provider:'google.com'}}).firestore());
+ await assert.rejects(other.preview());const account=await db.doc('userAccounts/'+x.uid).get();
+ const run={job,limit:3,confirmed:true};
+ await phone.resume(run);
+ const current=sdk.doc(x.d,'phonePreparationState/bootstrap');
+ await assertFails(sdk.updateDoc(current,{ready:true}));
+ assert.equal((await db.doc('sparkMembershipEpoch/current').get()).exists,false);
+ await Promise.all([phone.resume(run),peer.resume(run)]);
+ await sdk.disableNetwork(x.d);try{await assert.rejects(phone.preview());}finally{await sdk.enableNetwork(x.d);}
+ while(!(await peer.resume({...run,limit:8})).ready){}
+ assert.deepEqual((await db.doc('userAccounts/'+x.uid).get()).data(),account.data());
+ assert.deepEqual((await db.doc('people/p1').get()).data(),oldPeople[0]);
+ assert.equal((await db.collection('people').get()).size,100);await x.initReference();
+ const h=createProjectedHorizonLab({db,types,auth:getAuth(app),projectId:project,enabled:true}),future=x.source.meeting_dates[1].date;
+ const review=await h.preview({token:x.token,from:x.day,to:future,expectedSourceSha:x.raw.sha256,expectedSourceRevision:1,includeIndependentAppointments:true});
+ await h.prepare({token:x.token,plan:review.plan,expectedDigest:review.digest,phoneEnvelopeOnly:true,confirmed:true});
+ assert.equal((await db.doc('attendanceProjectedDays/'+x.day).get()).exists,false);
+ const a=(await sdk.getDocFromServer(sdk.doc(x.d,'phonePreparationDays',future))).data();
+ const dest=sdk.doc(x.d,'attendanceProjectedDays',future);
+ await assertFails(sdk.setDoc(dest,{...a.binding,projectionSha:'f'.repeat(64)}));
+ const t=db.doc('typedAppointmentDaysLab/'+x.raw.sha256+'_'+future),old=(await t.get()).data();
+ await t.delete();await assert.rejects(phone.prepareDay(future));await t.create(old);
+ await t.update({revision:old.revision+1});await assert.rejects(phone.prepareDay(future));await t.set(old);
+ const sourceHead=db.doc('sourceImportState/current');await sourceHead.update({revision:2});await assert.rejects(phone.prepareDay(future));await sourceHead.update({revision:1});
+ await Promise.all([phone.prepareDay(future),peer.prepareDay(future)]);await phone.prepareDay(x.day);
+ const f=x.flow;await f.inspect(x.day);const pin=await f.inspectProjectedApproval(x.day);
+ let s=await f.provision({projectedApproval:true,meetingDate:x.day,meetingType:'WEEKEND',selectedModes:[1],expectedReceiptId:pin.receiptId,expectedFullSourceSha:pin.fullSourceSha,expectedFullSourceRevision:pin.fullSourceRevision,expectedAppointmentPin:pin.appointmentPin},{confirmed:true});
+ async function inputAndClose(count,revision){
+  const p=await f.pinnedInput(s),store=createObservationStore({db:x.d,sdk,getUid:()=>x.uid,sessionValid:u=>u===x.uid});
+  const c=await store.connect(s.meetingId,s.revisionId,bindingFromSource(p.source,p.sourceSha,s.selectedModes));
+  await store.save(c,1,{counts:[0,count,0,0,0,0],expectedRevision:revision,operationId:'phone-save-'+count});
+  s=await f.lock(s,{confirmed:true});const v=await f.review(s);let proof;
+  do{proof=await f.advanceProof(s,{steps:4});}while(!proof.observationProofComplete);
+  assert.equal((await f.close(s,{token:v.token,confirmed:true})).totals.total,count);
+ }
+ await inputAndClose(1,0);const original=db.doc('attendanceMeetings/'+s.meetingId+'/attendanceRevisions/rev-1'),closed=(await original.get()).data();
+ await assert.rejects(phone.prepareDay(x.day));s=await f.inspect(x.day);s=await f.beginReopen(s,{confirmed:true});let copy;
+ do{copy=await f.advanceCopy(s,{steps:4});}while(!copy.copyComplete);
+ s=await f.activateCopy(s,{confirmed:true});await inputAndClose(2,1);
+ const refresh=await h.preview({token:x.token,from:x.day,to:future,expectedSourceSha:x.raw.sha256,expectedSourceRevision:1,includeIndependentAppointments:true,pendingOnly:true});
+ assert.deepEqual(refresh.plan.days.map(d=>d.day),[future]);
+ assert.deepEqual((await original.get()).data(),closed);
 });

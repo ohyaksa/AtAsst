@@ -1,5 +1,7 @@
 // Trusted Admin SDK, emulator-only. Never call from a production browser.
 // Immutable staged plan; bounded create-only chunks; controls installed LAST.
+import {buildRows} from '../attendance-phone-inventory-candidate.mjs';
+import {sealPhoneSteps,phoneRowFields} from '../attendance-phone-plan-format.mjs';
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {prepareInitialMembershipLab,initialMembershipBaselineDigest} from './initial-membership-preflight-lab.mjs';
@@ -32,21 +34,6 @@ export function createInitialMembershipApplyLab({db,types,enabled=false}={}){
   check(am.get(h.actorUid)?.role==='MASTER_ADMIN'&&am.get(h.actorUid)?.account_status==='ACTIVE','BOOTSTRAP_MASTER_REQUIRED');
   for(const name of other)check((await tx.get(db.collection(name).limit(1))).empty,'BOOTSTRAP_UNEXPECTED_ATTENDANCE');
   return {people:pm,base};
- }
- function buildRows(evidence,existing,actor,registeredAt){
-  const rows=[],add=(path,data)=>rows.push({path,data});
-  for(const p of evidence.people){
-   if(!existing.has(p.person_id))add('people/'+p.person_id,{person_id:p.person_id,display_name:p.display_name,is_active:true});
-   add('attendanceParticipants/'+p.person_id,{display_name:p.display_name,is_active:true});
-   add('personMembershipControls/'+p.person_id,{person_id:p.person_id,membership_revision:0,last_correction_id:null,updated_at:registeredAt,updated_by_uid:actor});
-  }
-  for(const g of evidence.groups)add('groups/'+g.group_id,{group_id:g.group_id,group_name:g.group_name,active_state:g.active_state});
-  for(const m of evidence.memberships){
-   const projection={person_id:m.person_id,group_id:m.group_id,valid_from:m.valid_from,valid_to:m.valid_to};
-   add('personGroupMemberships/'+m.membership_id,{...projection,membership_id:m.membership_id,revision:1,last_correction_id:null,created_at:registeredAt,created_by_uid:actor,updated_at:registeredAt,updated_by_uid:actor,change_reason:'initial verified inventory'});
-   add('attendanceParticipants/'+m.person_id+'/groupMemberships/'+m.membership_id,projection);
-  }
-  rows.sort((a,b)=>a.path.localeCompare(b.path));check(rows.length<=MAX_ROWS&&new Set(rows.map(x=>x.path)).size===rows.length,'BOOTSTRAP_PLAN_LIMIT');return rows;
  }
  function materialize(row){
   const x={...row.data};
@@ -119,5 +106,31 @@ export function createInitialMembershipApplyLab({db,types,enabled=false}={}){
    tx.update(root,{state:'APPLIED'});return {...summary({...h,state:'APPLIED'}),labControlsCreated:true};
   });
  }
- return Object.freeze({stage,inspect,applyNext,finalize});
+ // Convert only a verified, unapplied plan into immutable typed instructions.
+ // The root is published last. Unpublished instructions cannot authorize writes.
+ async function approvePhonePlan({operationId,confirmed=false}){
+  ready();check(confirmed===true,'PHONE_APPROVAL_CONFIRMATION');
+  const load=async tx=>{
+   const h=(await tx.get(root)).data();validHead(h,operationId);
+   check(h.state==='STAGED'&&h.nextIndex===0,'PHONE_APPROVAL_STALE');
+   await common(tx,h);
+   for(const name of targets)check((await tx.get(db.collection(name).limit(1))).empty,'BOOTSTRAP_EXISTING_TARGET');
+   check((await tx.get(db.collectionGroup('groupMemberships').limit(1))).empty,'BOOTSTRAP_ORPHAN_PROJECTION_REVIEW');
+   return h;
+  };
+  const rows=await db.runTransaction(async tx=>(await loadPlan(tx,await load(tx))).flat(),{readOnly:true});
+  const {steps,rootHash}=await sealPhoneSteps(rows.map(row=>{
+   const parts=row.path.split('/'),kind=parts.length===4?'projection':parts[0],data=materialize(row);
+   for(const [key,type] of Object.entries(phoneRowFields[kind]))if((type==='t'||type==='?')&&data[key]!==null)data[key]=data[key].toMillis();
+   return {kind,key:parts.at(-1),parent:kind==='projection'?parts[1]:'',row:data};
+  }));
+  return db.runTransaction(async tx=>{
+   const h=await load(tx),a={job:operationId,actorUid:h.actorUid,count:rows.length,rootHash,sourceSha:h.sourceSha,sourceRevision:h.sourceRevision};
+   const dest=ref('phonePreparationAuthority/current'),prior=await tx.get(dest);
+   if(prior.exists)check(same(prior.data(),a),'PHONE_AUTHORITY_EXISTS');else tx.create(dest,a);
+   return {schema:"phone-private-plan-v1",job:a.job,sourceSha:a.sourceSha,sourceRevision:a.sourceRevision,rootHash,steps};
+  });
+ }
+ return Object.freeze({stage,inspect,applyNext,finalize,approvePhonePlan});
+
 }
