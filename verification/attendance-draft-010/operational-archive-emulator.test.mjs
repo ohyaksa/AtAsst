@@ -50,3 +50,16 @@ test('rejects live target, corrupted archive, missing quiescence, capacity and c
  await db.doc('testSecrets/one').create({password_hash:'synthetic-not-a-real-secret'});
  try{await assert.rejects(exportOperationalArchiveLab(options(db,src)),/CREDENTIAL_FIELD_FOUND/)}finally{await db.doc('testSecrets/one').delete();}
 });
+
+test('logical readable views preserve source revisions, talk history and unknown document visibility',async()=>{
+ const {archiveSheets,readOperationalArchiveWorkbook}=await import('../../atasst-operational-archive-xlsx-candidate.mjs'),{createHash}=await import('node:crypto');
+ const h=x=>createHash('sha256').update(x).digest('hex'),typed=x=>typeof x==='number'?['number',String(x)]:['string',x],doc=(path,data)=>({path,value:['map',Object.keys(data).sort().map(k=>[k,typed(data[k])])]}),source={schema:'atasst-private-source-v1',people:[{person_id:'p',display_name:'합성 성원'}],vehicles:[{person_id:'p',plate_last4:'0007'}],appointments:[{person_id:'p',assignment_text:'합성 확성부'}],meeting_dates:[],seats:[],source_files:[]},talk={schema:'atasst-public-talk-v1',topics:[{number:1,title:'합성 제목',active:true}],speakers:[],assignments:[],history:[{date:'2027-01-03',title:'합성 제목',status:'HELD'}]};
+ const payload=JSON.stringify(source),sh=h(payload),talkJson=JSON.stringify(talk),th=h(talkJson);
+ const rows=[doc('sourceImportState/current',{sha256:sh,revision:2}),doc('sourceImportBatches/'+sh,{schema:source.schema,sha256:sh,payload_json:payload}),doc('publicTalkState/current',{sha256:th,revision:3}),doc('publicTalkVersionBatches/'+th,{schema:talk.schema,sha256:th,payload_json:talkJson}),doc('futureRoot/orphan/sub/x',{name:'future'})].sort((a,b)=>a.path<b.path?-1:1);
+ const counts={};for(const d of rows){const k=d.path.split('/')[0];counts[k]=(counts[k]??0)+1;}
+ const manifest={schema:'atasst-firestore-archive-lab-v1',source_project:'demo-atasst-readable',document_count:rows.length,collection_counts:counts,scope:'firestore-documents-only',auth_credentials_included:false},payload_json=JSON.stringify({manifest,documents:rows}),archive={schema:manifest.schema,sha256:h(payload_json),payload_json};
+ const opts={createdAt:'2026-12-09T00:00:00.000Z'},tabs=await archiveSheets(archive,opts),t=new Map(tabs),read=()=>readOperationalArchiveWorkbook({meta:Object.fromEntries(t.get('안내')),partId:null,sheetNames:[...t.keys()],table:async n=>t.get(n).map((values,i)=>({n:i+1,values}))});
+ assert.equal(t.get('열람_차량_001')[1][4],'0007');assert(t.get('열람_임명표_001')[1].includes('합성 확성부'));assert(t.get('열람_강연이력_001')[1].includes('HELD'));assert(t.get('열람상태').filter(r=>r[4]==='HASH_OK').length===2);assert.equal(t.get('DB_기타DB_001')[1][0],'futureRoot/orphan/sub/x');assert.equal((await read()).archive.payload_json,payload_json);
+ t.get('열람_차량_001')[1][4]='9999';await assert.rejects(read(),/FULL_BACKUP_VISIBLE_MISMATCH/);
+ const old=await archiveSheets(archive,{...opts,specVersion:'3.0'});assert(!old.some(([n])=>n==='열람상태'));
+});
