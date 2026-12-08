@@ -45,6 +45,22 @@
   return SOUND_ROLES.find(label=>label.replace(/ /g,"").toUpperCase()===v)??null;
  }
  function monthEnd(day){const [y,m,d]=day.split("-").map(Number),last=new Date(Date.UTC(y,m+1,0)).getUTCDate();return new Date(Date.UTC(y,m,Math.min(d,last))).toISOString().slice(0,10);}
+ // Count distinct duties across the whole date, not the current filter, name or section.
+ function multipleAppointments(rows){
+  const groups=new Map();
+  for(const a of rows){if(!id(a.person_id)||!date(a.date)||!str(a.assignment_text))continue;const k=JSON.stringify([a.date,a.person_id]),duties=groups.get(k)??new Set();duties.add(a.assignment_text);groups.set(k,duties);}
+  return groups;
+ }
+ function appendAppointmentBadge(parent,{index,day,personId,name,make}){
+  const duties=[...(index.get(JSON.stringify([day,personId]))??[])];
+  if(duties.length<2)return;
+  const wrap=make("span",undefined,"at-appointment-multiple"),b=make("button",String(duties.length),"at-appointment-multiple-badge"),detail=make("span",undefined,"at-appointment-multiple-detail");
+  b.type="button";b.setAttribute("aria-label",name+" 당일 임명 "+duties.length+"건");b.setAttribute("aria-expanded","false");detail.hidden=true;
+  detail.append(make("strong",name+" · 당일 임명 "+duties.length+"건"));
+  for(const duty of duties)detail.append(make("span",duty));
+  b.onclick=()=>{detail.hidden=!detail.hidden;b.setAttribute("aria-expanded",String(!detail.hidden));};
+  wrap.append(b,detail);parent.append(wrap);
+ }
  function appointmentPlan(source,day,month=null){const key=x=>JSON.stringify([x.date,x.meeting_type||""]),end=monthEnd(day);const dates=new Map([...source.meeting_dates,...source.appointments].filter(x=>month?x.date.startsWith(month+"-"):x.date>=day&&x.date<=end).map(x=>[key(x),x]));const ordered=[...dates.values()].sort((a,b)=>a.date.localeCompare(b.date)||String(a.meeting_type).localeCompare(String(b.meeting_type)));const type=x=>x.meeting_type==="평일 집회"?"weekday":["공개 강연","주말 집회","공개 강연 및 파수대 연구"].includes(x.meeting_type)?"weekend":null;const first=new Set(["weekday","weekend"].map(k=>ordered.find(x=>x.date>=day&&type(x)===k)).filter(Boolean).map(key));return ordered.map(d=>({date:d.date,meeting_type:d.meeting_type,open:first.has(key(d)),rows:source.appointments.filter(a=>key(a)===key(d))}));}
  function todayFromSource(source,day){const types=[...new Set((source?.meeting_dates??[]).filter(x=>x.date===day&&typeof x.meeting_type==="string"&&x.meeting_type.trim()).map(x=>x.meeting_type.trim()))];return {state:types.length===1?"ONE":types.length>1?"AMBIGUOUS":"NONE",date:day,types};}
  // Display projection only: original independent input maps stay unchanged on mode entry.
@@ -286,14 +302,15 @@
     month.type="month";month.setAttribute("aria-label","임명 조회 월");query.type="search";query.placeholder="이름 또는 임명 내용";query.setAttribute("aria-label","임명 검색");
     const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());const today=["year","month","day"].map(k=>parts.find(x=>x.type===k).value).join("-");
     const controls=make("div",undefined,"real-quickbar");controls.append(upcoming,month,query);parent.append(controls,list);
-    function draw(){list.replaceChildren();if(!allowed())return;const q=query.value.trim(),entries=appointmentPlan(source,today,month.value||null);upcoming.setAttribute("aria-pressed",String(!month.value));list.append(msg(month.value?month.value+" 월별 임명표":today+" ~ "+monthEnd(today)));let shown=0;
+    function draw(){list.replaceChildren();if(!allowed())return;const q=query.value.trim(),entries=appointmentPlan(source,today,month.value||null),multiple=multipleAppointments(source.appointments);
+     function appendNames(cell,rows,day){const ids=[...new Set(rows.map(a=>a.person_id))];if(!ids.length){cell.append(make("span","미등록"));return;}for(const personId of ids){const name=people.get(personId)??"확인 필요",line=make("span",name);appendAppointmentBadge(line,{index:multiple,day,personId,name,make});cell.append(line);}}upcoming.setAttribute("aria-pressed",String(!month.value));list.append(msg(month.value?month.value+" 월별 임명표":today+" ~ "+monthEnd(today)));let shown=0;
      for(const d of entries){const matches=a=>!q||(people.get(a.person_id)||"").includes(q)||a.assignment_text.includes(q);if(q&&!d.rows.some(matches))continue;
       const section=make("details",undefined,"real-appointment-meeting");section.dataset.date=d.date;section.dataset.meetingType=d.meeting_type;section.append(make("summary",d.date+" · "+(d.meeting_type||"")+" · "+d.rows.length+"건"));
       const guides=d.rows.filter(a=>appointmentRole(a.assignment_text)),sound=d.rows.filter(a=>soundRole(a.assignment_text)),other=d.rows.filter(a=>!appointmentRole(a.assignment_text)&&!soundRole(a.assignment_text));const strip=make("div",undefined,"real-guide-strip");
-      for(const [role,label] of [["inside","실내"],["entrance","출입"]]){const cell=make("div",undefined,"real-guide-cell");cell.append(make("strong",label+" 안내"));const names=guides.filter(a=>appointmentRole(a.assignment_text)===role).map(a=>people.get(a.person_id));cell.append(make("span",[...new Set(names)].join(" · ")||"미등록"));strip.append(cell);}section.append(strip);
+      for(const [role,label] of [["inside","실내"],["entrance","출입"]]){const cell=make("div",undefined,"real-guide-cell");cell.append(make("strong",label+" 안내"));appendNames(cell,guides.filter(a=>appointmentRole(a.assignment_text)===role),d.date);strip.append(cell);}section.append(strip);
       const soundBox=make("section",undefined,"real-sound-section");soundBox.append(make("strong","확성부"));const soundGrid=make("div",undefined,"real-sound-grid");
-      for(const role of SOUND_ROLES){const cell=make("div",undefined,"real-sound-cell");cell.dataset.soundRole=role;cell.append(make("strong",role));const names=sound.filter(a=>soundRole(a.assignment_text)===role).map(a=>people.get(a.person_id));cell.append(make("span",[...new Set(names)].join(" · ")||"미등록"));soundGrid.append(cell);}soundBox.append(soundGrid);section.append(soundBox);
-      for(const a of other.filter(matches).sort((a,b)=>(a.source_row??0)-(b.source_row??0)||(a.source_column??0)-(b.source_column??0)))section.append(make("p",people.get(a.person_id)+" — "+a.assignment_text));
+      for(const role of SOUND_ROLES){const cell=make("div",undefined,"real-sound-cell");cell.dataset.soundRole=role;cell.append(make("strong",role));appendNames(cell,sound.filter(a=>soundRole(a.assignment_text)===role),d.date);soundGrid.append(cell);}soundBox.append(soundGrid);section.append(soundBox);
+      for(const a of other.filter(matches).sort((a,b)=>(a.source_row??0)-(b.source_row??0)||(a.source_column??0)-(b.source_column??0))){const name=people.get(a.person_id)??"확인 필요",line=make("p",a.assignment_text+" · "+name);appendAppointmentBadge(line,{index:multiple,day:d.date,personId:a.person_id,name,make});section.append(line);}
       if(!d.rows.length)section.append(msg("원본 기재 없음"));section.open=!!q||d.open;list.append(section);shown++;}
      if(!shown)list.append(msg("조건에 맞는 등록 일정 또는 임명 없음"));
     }month.oninput=draw;query.oninput=draw;draw();return;
@@ -309,5 +326,5 @@
   function todayMeeting(day){return allowed()?todayFromSource(source,day):{state:"UNAVAILABLE",date:day,types:[]};}
   return {clear,load,renderMode:(parent,n)=>n===2?renderMode2(parent):renderMode3(parent),renderPage,draftSource,captureDraft,restoreDraft,refreshProjection,rememberView,hasInput,todayMeeting};
  }
- root.AtRealSource103=Object.freeze({create,decode,referenceLimit,PATH,seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle,todayFromSource,appointmentRole,soundRole,SOUND_ROLES,appointmentPlan,monthEnd,projectModes,modePriority});
+ root.AtRealSource103=Object.freeze({create,decode,referenceLimit,PATH,seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle,todayFromSource,appointmentRole,soundRole,SOUND_ROLES,appointmentPlan,multipleAppointments,appendAppointmentBadge,monthEnd,projectModes,modePriority});
 })(globalThis);

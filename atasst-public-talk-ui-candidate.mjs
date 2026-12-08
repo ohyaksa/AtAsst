@@ -33,7 +33,7 @@ export function createPublicTalkReaderCandidate({db,sdk,getUid,sessionValid,read
 }
 export function renderPublicTalkCandidate(parent,{source,talk,section='appointments',initialView,month='',query='',make}={}){
  check(['appointments','statistics'].includes(section)&&parent&&typeof make==='function','PUBLIC_TALK_VIEW_INVALID');
- const views=publicTalkViews(source,talk),names=new Map(source.people.map(x=>[x.person_id,x.display_name]));
+ const views=publicTalkViews(source,talk),names=new Map(source.people.map(x=>[x.person_id,x.display_name])),multiple=globalThis.AtRealSource103.multipleAppointments(source.appointments);
  const root=make('section',undefined,'real-public-talk-candidate'),nav=make('div',undefined,'modes'),out=make('div'),controls=make('div',undefined,'real-quickbar');
  const options=section==='appointments'?[['weekend','주말 집회 프로'],['talks','공개 강연']]:[['topics','공개 강연 통계'],['speakers','외부 연사 통계']];
  let selected=options.some(x=>x[0]===initialView)?initialView:options[0][0];
@@ -50,7 +50,7 @@ export function renderPublicTalkCandidate(parent,{source,talk,section='appointme
     const legacy=day.program.filter(r=>isLegacyPublicTalkAssignment(r.assignment_text));
     if(q&&!matches(day.publicTalk??{},q)&&!ordinary.some(r=>String(names.get(r.person_id)??'').toLocaleLowerCase('ko').includes(q)||r.assignment_text.toLocaleLowerCase('ko').includes(q)))continue;
     const item=make('section');item.append(make('h3',day.date+' · '+day.meeting_type));
-    for(const r of ordinary)item.append(make('p',r.assignment_text+' · '+(names.get(r.person_id)??'확인 필요')));
+    for(const r of ordinary){const name=names.get(r.person_id)??'확인 필요',line=make('p',r.assignment_text+' · '+name);globalThis.AtRealSource103.appendAppointmentBadge(line,{index:multiple,day:r.date,personId:r.person_id,name,make});item.append(line);}
     if(day.publicTalk)item.append(card(day.publicTalk));else item.append(make('p','공개 강연 정보 미등록','hint'));
     for(const r of legacy)item.append(make('p','기존 원본 · 확인 필요: '+r.assignment_text+' · '+(names.get(r.person_id)??'확인 필요'),'hint'));
     out.append(item);
@@ -83,7 +83,7 @@ export function createPublicTalkUICandidate({reader,authorized,make,button,today
    input.type="month";input.value=selectedMonth??today().slice(0,7);label.append(input);
    async function load(){const e=++epoch;selectedMonth=input.value;out.textContent="서버 확인 중";
     try{const x=await reader.month(selectedMonth);if(e!==epoch||!authorized()||!out.isConnected)return;
-     out.replaceChildren();const names=new Map(x.people.map(p=>[p.person_id,p.display_name]));
+     out.replaceChildren();const names=new Map(x.people.map(p=>[p.person_id,p.display_name])),multiple=globalThis.AtRealSource103.multipleAppointments(x.appointments);
      for(const day of x.meeting_dates){out.append(make("h3",day.date+" · "+day.meeting_type));
       const independent=x.independentDays?.[day.date];let dayIndex=0;
       if(independent)out.append(make('p','독립 임명자료 버전 '+independent.revision+' · 격리 시험','hint'));
@@ -91,7 +91,7 @@ export function createPublicTalkUICandidate({reader,authorized,make,button,today
        if(a.date!==day.date)continue;
        const rowId='r'+dayIndex++;
        const direct=reader.reassignAppointment&&independent?.editableIds.includes(rowId);
-       out.append(make("p",a.assignment_text+" · "+names.get(a.person_id)));
+       const name=names.get(a.person_id)??"확인 필요",line=make("p",a.assignment_text+" · "+name);globalThis.AtRealSource103.appendAppointmentBadge(line,{index:multiple,day:a.date,personId:a.person_id,name,make});out.append(line);
        if((!reader.updateAppointment&&!direct)||isLegacyPublicTalkAssignment(a.assignment_text))continue;
        const editor=make("details"),select=make("select"),field=make("input"),feedback=make("p");
        editor.append(make("summary","임명 수정"));select.setAttribute("aria-label","담당 성원");field.setAttribute("aria-label","임명 내용");field.value=a.assignment_text;field.readOnly=!!direct;
@@ -110,20 +110,20 @@ export function createPublicTalkUICandidate({reader,authorized,make,button,today
        editor.append(select,field,save,feedback);out.append(editor);
       }
       const talk=x.talks.find(t=>t.date===day.date);if(talk)out.append(make("p",heading(talk)+" · "+talk.speaker_name));
-      if(independent&&reader.historical){const history=make('div'),open=button('당시 임명자료 조회',async()=>{if(open.disabled||!authorized())return;open.disabled=true;history.textContent='서버 확인 중';try{const result=await reader.historical(day.date);if(e!==epoch||!authorized()||!history.isConnected)return;history.replaceChildren(make('p','집회 당시 임명자료 버전 '+result.pin.revision));const historicalNames=new Map(result.people.map(p=>[p.person_id,p.display_name]));for(const a of result.appointments)history.append(make('p','당시: '+a.assignment_text+' · '+historicalNames.get(a.person_id)));}catch{if(e===epoch&&authorized()&&history.isConnected)history.textContent='집회 당시 임명자료 확인 불가 · 기존 기록을 변경하지 않았습니다.';}finally{open.disabled=false;}});out.append(open,history);}
+      if(independent&&reader.historical){const history=make('div'),open=button('당시 임명자료 조회',async()=>{if(open.disabled||!authorized())return;open.disabled=true;history.textContent='서버 확인 중';try{const result=await reader.historical(day.date);if(e!==epoch||!authorized()||!history.isConnected)return;history.replaceChildren(make('p','집회 당시 임명자료 버전 '+result.pin.revision));const historicalNames=new Map(result.people.map(p=>[p.person_id,p.display_name]));const historicalMultiple=globalThis.AtRealSource103.multipleAppointments(result.appointments);for(const a of result.appointments){const name=historicalNames.get(a.person_id)??'확인 필요',line=make('p','당시: '+a.assignment_text+' · '+name);globalThis.AtRealSource103.appendAppointmentBadge(line,{index:historicalMultiple,day:a.date,personId:a.person_id,name,make});history.append(line);}}catch{if(e===epoch&&authorized()&&history.isConnected)history.textContent='집회 당시 임명자료 확인 불가 · 기존 기록을 변경하지 않았습니다.';}finally{open.disabled=false;}});out.append(open,history);}
      }
      if(!x.meeting_dates.length)out.textContent="조회 결과 없음";
     }catch{if(e===epoch)out.textContent="월별 자료 조회 실패";}
    }
    input.onchange=()=>{independentExcel?.clear();void load();};parent.append(label,button("월별 임명 조회",()=>load()));
    if(independentExcel){
-    const tools=make('details'),scope=make('select'),file=make('input'),status=make('p'),apply=button('담당자 교체 확정',async()=>{const p=preview;preview=null;apply.disabled=true;try{if(!p||!authorized()||!confirm(p.changes.map(c=>c.day+' '+c.assignment+' · '+c.before+' → '+c.after).join('\n')+(p.atomic?'\n모두 함께 저장할까요?':'\n최대 2건씩 순차 저장합니다. 중단 시 이미 완료된 건은 유지됩니다. 계속할까요?')))return;const result=await independentExcel.apply(p.token,{confirmed:true});if(authorized()&&tools.isConnected){status.textContent=result.state==='STOPPED_UNCONFIRMED'?'확인된 저장 '+result.count+'건 · '+result.stoppedDates.join(', ')+'에서 중단 · 서버 조회 및 최신 Excel 재검토 필요':'담당자 교체 저장 확인 · '+result.count+'건';await load();}}catch{if(tools.isConnected)status.textContent='저장 결과 확인 필요 · 서버 조회 후 다시 확인하세요.';}});
+    const tools=make('details'),scope=make('select'),file=make('input'),status=make('p'),apply=button('담당자 교체 확정',async()=>{const p=preview;preview=null;apply.disabled=true;try{if(!p||!authorized()||!confirm(p.changes.map(c=>c.day+' '+c.assignment+' · '+c.before+' → '+c.after).join('\n')+(p.atomic?'\n모두 함께 저장할까요?':'\n서로 다른 날짜는 최대 2건, 같은 날짜는 1건씩 순차 저장합니다. 중단 시 이미 완료된 건은 유지됩니다. 계속할까요?')))return;const result=await independentExcel.apply(p.token,{confirmed:true});if(authorized()&&tools.isConnected){status.textContent=result.state==='STOPPED_UNCONFIRMED'?'확인된 저장 '+result.count+'건 · '+result.stoppedDates.join(', ')+'에서 중단 · 서버 조회 및 최신 Excel 재검토 필요':'담당자 교체 저장 확인 · '+result.count+'건';await load();}}catch{if(tools.isConnected)status.textContent='저장 결과 확인 필요 · 서버 조회 후 다시 확인하세요.';}});
     let preview=null;tools.append(make('summary','월별 Excel · 격리 시험'));scope.setAttribute('aria-label','Excel 임명 종류');
     for(const [id,name] of [['program_weekday','평일 프로'],['program_weekend','주말 프로'],['guides','안내인'],['sound','확성부']]){const o=make('option',name);o.value=id;scope.append(o);}
     const reset=()=>{preview=null;apply.disabled=true;independentExcel.clear();status.textContent='';};
     scope.onchange=reset;file.type='file';file.accept='.xlsx';file.setAttribute('aria-label','월별 Excel 파일');file.onchange=reset;apply.disabled=true;
     const download=button('현재 월 Excel 내보내기',async()=>{if(download.disabled||!authorized())return;download.disabled=true;try{const period=input.value,part=scope.value,result=await independentExcel.exportMonth(period,part);if(!authorized()||!tools.isConnected||input.value!==period||scope.value!==part)return;const url=URL.createObjectURL(result.blob),a=document.createElement('a');a.href=url;a.download=result.filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);status.textContent='검증된 월별 Excel · 비공개 보관';}catch{if(tools.isConnected)status.textContent='내보내기 실패 · 자료 확인 필요';}finally{download.disabled=false;}});
-    const inspect=button('Excel 변경 검토',async()=>{if(inspect.disabled||!authorized())return;reset();inspect.disabled=true;try{const f=file.files?.[0],period=input.value,part=scope.value;if(!f||f.size>8*1024*1024)throw Error('FILE_REQUIRED');const result=await independentExcel.preview(period,part,await f.arrayBuffer());if(!authorized()||!tools.isConnected||input.value!==period||scope.value!==part||file.files?.[0]!==f)return;preview=result.state==='PREVIEW'?result:null;apply.disabled=!preview;status.textContent=preview?preview.changes.map(c=>c.day+' · '+c.assignment+' · '+c.before+' → '+c.after).join('\n'):'변경 없음 · 저장하지 않음';}catch{if(tools.isConnected)status.textContent='검토 중단 · 최신 월별 파일과 날짜별 담당자 한 명 교체 여부를 확인하세요.';}finally{inspect.disabled=false;}});
+    const inspect=button('Excel 변경 검토',async()=>{if(inspect.disabled||!authorized())return;reset();inspect.disabled=true;try{const f=file.files?.[0],period=input.value,part=scope.value;if(!f||f.size>8*1024*1024)throw Error('FILE_REQUIRED');const result=await independentExcel.preview(period,part,await f.arrayBuffer());if(!authorized()||!tools.isConnected||input.value!==period||scope.value!==part||file.files?.[0]!==f)return;preview=result.state==='PREVIEW'?result:null;apply.disabled=!preview;status.textContent=preview?preview.changes.map(c=>c.day+' · '+c.assignment+' · '+c.before+' → '+c.after+(c.multipleCount>1?' · 복수 임명 '+c.multipleCount+'건':'')).join('\n'):'변경 없음 · 저장하지 않음';}catch{if(tools.isConnected)status.textContent='검토 중단 · 최신 월별 파일과 담당자 교체 내용을 확인하세요.';}finally{inspect.disabled=false;}});
     tools.append(scope,download,file,inspect,status,apply);parent.append(tools);
    }
    parent.append(out);void load();return;

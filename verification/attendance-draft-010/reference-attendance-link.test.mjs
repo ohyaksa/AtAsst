@@ -37,7 +37,7 @@ before(async()=>{
  env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:process.env.ATASST_PHONE_PREP==="1"?(await import("./phone-preparation-rules.mjs")).phonePreparationRules():attendanceMembershipAuthorityRulesCandidate()}});
 });
 after(async()=>{await env?.cleanup();await db?.terminate();if(app)await deleteApp(app);});
-async function seed(label,multiple=false,futureDays=0,appointmentCollision=false,rosterSize=0,twoDayAppointments=false,phoneBootstrap=false){
+async function seed(label,multiple=false,futureDays=0,appointmentCollision=false,rosterSize=0,twoDayAppointments=false,phoneBootstrap=false,sameDayRoles=false){
  await env.clearFirestore();
  const email='link-'+label+'@example.invalid',res=await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=demo-only',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestUri:'http://localhost',postBody:new URLSearchParams({providerId:'google.com',id_token:JSON.stringify({sub:email,email,email_verified:true})}).toString(),returnSecureToken:true})});
  assert(res.ok);const {localId:uid,idToken:token}=await res.json();
@@ -51,6 +51,7 @@ async function seed(label,multiple=false,futureDays=0,appointmentCollision=false
   for(let i=4;i<=rosterSize;i++)source.people.push({person_id:'p'+i,display_name:'Synthetic '+i,gender:i%2?'남자':'여자',group_id:g,group_name:'Synthetic group'});
   source.seats=Array.from({length:300},(_,i)=>({seat_id:'s'+i,kind:['left','center','right'][i%3],label:'S'+i,source_row:1+Math.floor(i/30),source_col:1+i%30,source_col_span:1}));
  }
+ if(sameDayRoles)source.appointments.push({...source.appointments[0],assignment_text:'기도',source_column:2});
  if(twoDayAppointments){assert(futureDays>=1);for(const d of source.meeting_dates.slice(1,twoDayAppointments===3?undefined:2))source.appointments.push({...source.appointments[0],date:d.date});}
  if(appointmentCollision){source.appointments.push({...source.appointments[0],person_id:'p3',source_row:2});source.appointments.push({...source.appointments[0],person_id:'p2',assignment_text:'공개 강연 제1번',source_row:3});}
  const payload_json=JSON.stringify(source),sha256=createHash('sha256').update(payload_json).digest('hex'),raw={schema:source.schema,sha256,payload_json};
@@ -972,4 +973,15 @@ test('monthly Excel bounded sequential chunks preserve confirmed prefix and stop
  assert.equal(partial.state,'STOPPED_UNCONFIRMED');assert.equal(partial.count,2);assert.deepEqual(partial.remainingDates,days.slice(2));
  const after=await independent.month(period);assert.deepEqual(after.appointments.map(a=>a.person_id),days.map((_,i)=>i<2?'p3':'p2'));
  assert.equal((await x.api.load({token:x.token})).sourceState.sha256,latest.sha256);
+});
+
+test('same-date distinct duties may be reassigned to one person; monthly import preserves event sequence and exact duplicates denied',async()=>{
+ const x=await seed('same-day-duties',3,0,false,0,false,false,true),latest=(await x.api.load({token:x.token})).sourceState,session=()=>({uid:x.uid,same:()=>true});
+ await prepareTypedAppointmentDayLab({db,auth:getAuth(app),projectId:project,token:x.token,day:x.day,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,confirmed:true,enabled:true});
+ const typed=createTypedAppointmentCandidate({db:x.d,sdk,session,enabled:true}),reader=createDirectReferenceReaderCandidate({db:x.d,sdk,session,enabled:true}),independent=createIndependentAppointmentReaderCandidate({reader,typedReader:typed,db:x.d,sdk,session,enabled:true}),excel=createIndependentExcelCandidate({reader:independent,session,enabled:true}),period=x.day.slice(0,7),scope='program_weekend';
+ const base=await independent.month(period),out=await excel.exportMonth(period,scope),name=base.people.find(p=>p.person_id==='p2').display_name+' [p2]',candidate={part:scope,import_schema:'atasst-excel-design-v2',independentBinding:{month:period,digest:out.digest},program_rows:base.appointments.map(a=>({date:a.date,name,assignment_text:a.assignment_text})),public_talk_rows:[]};
+ await assert.rejects(excel.preview(period,scope,{...candidate,program_rows:[...candidate.program_rows,candidate.program_rows[0]]}));
+ const preview=await excel.preview(period,scope,candidate);assert.equal(preview.atomic,false);assert.equal(preview.chunks,2);assert(preview.changes.every(c=>c.multipleCount===2));
+ const saved=await excel.apply(preview.token,{confirmed:true});assert.equal(saved.count,2);assert.deepEqual(saved.results.map(a=>a.revision),[1,2]);const actual=await independent.month(period);assert(actual.appointments.every(a=>a.person_id==='p2'));assert.equal(actual.independentDays[x.day].revision,2);
+ assert.equal(globalThis.AtRealSource103.multipleAppointments(actual.appointments).get(JSON.stringify([x.day,'p2'])).size,2);
 });
