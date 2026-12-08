@@ -2,6 +2,7 @@
 // Both appointment views share the same canonical assignment and title snapshot.
 import {publicTalkViews,isLegacyPublicTalkAssignment} from './atasst-final-excel-candidate.mjs';
 import {decodeTalk} from './atasst-spark-weekend-commit-candidate.mjs';
+import {buildFutureAppointmentPacket} from './atasst-future-appointment-packet-candidate.mjs';
 const check=(x,c)=>{if(!x)throw Error(c)};
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const rev=x=>Number.isSafeInteger(x)&&x>=0;
@@ -76,6 +77,7 @@ export function renderPublicTalkCandidate(parent,{source,talk,section='appointme
 }
 export function createPublicTalkUICandidate({reader,authorized,make,button,today,independentExcel=null}={}){
  let epoch=0,selectedMonth=null;
+ const exportPacket=packet=>{const blob=new Blob([JSON.stringify(packet,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=make('a');a.href=url;a.download='AtAsst_임명변경요청.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);};
  return {clear(){epoch++;selectedMonth=null;independentExcel?.clear()},render(parent,section){
   if(!authorized())return;
   if(section==="appointments"&&reader.month){
@@ -87,6 +89,20 @@ export function createPublicTalkUICandidate({reader,authorized,make,button,today
      for(const day of x.meeting_dates){out.append(make("h3",day.date+" · "+day.meeting_type));
       const independent=x.independentDays?.[day.date];let dayIndex=0;
       if(independent)out.append(make('p','독립 임명자료 버전 '+independent.revision+' · 격리 시험','hint'));
+      if(independent&&independentExcel&&day.date>today()){
+       const form=make('details'),action=make('select'),row=make('select'),person=make('select'),assignment=make('input'),reason=make('input'),feedback=make('p');
+       form.append(make('summary','미래 임명 추가·수정·취소 요청'));
+       for(const [v,label] of [['ADD','추가'],['UPDATE','수정'],['CANCEL','취소']]){const o=make('option',label);o.value=v;action.append(o);}
+       for(const [i,a] of x.appointments.filter(a=>a.date===day.date).entries()){if(!independent.editableIds.includes('r'+i))continue;const o=make('option',a.assignment_text+' · '+names.get(a.person_id));o.value='r'+i;row.append(o);}
+       for(const p of x.people){const o=make('option',p.display_name+' · '+p.group_name);o.value=p.person_id;person.append(o);}
+       for(const [el,label] of [[action,'변경 종류'],[row,'기존 임명 선택'],[person,'새 담당 성원'],[assignment,'새 임명 내용'],[reason,'변경 사유']])el.setAttribute('aria-label',day.date+' '+label);
+       const refresh=()=>{row.disabled=action.value==='ADD';person.disabled=assignment.disabled=action.value==='CANCEL';};action.onchange=refresh;refresh();
+       const request=button('임명 변경 요청 파일 생성',async()=>{if(request.disabled||!authorized()||e!==epoch||!confirm('명시적으로 선택한 임명 변경 요청을 만들까요? DB 저장은 관리자 도구에서 별도 검토합니다.'))return;
+        request.disabled=true;try{const op={action:action.value,day:day.date,reason:reason.value.trim()};if(op.action!=='ADD')op.rowId=row.value;if(op.action!=='CANCEL'){op.personId=person.value;op.assignment=assignment.value.trim();}
+         const packet=await independentExcel.manualStructural({month:x,operation:op,confirmed:true});if(e!==epoch||!authorized()||!form.isConnected)return;exportPacket(packet);feedback.textContent='비공개 요청 파일 생성 · 아직 저장되지 않음';
+        }catch{feedback.textContent='요청 생성 실패 · 최신 자료와 변경 내용을 확인하세요.';}finally{request.disabled=false;}});
+       form.append(action,row,person,assignment,reason,request,feedback);out.append(form);
+      }
       for(const [index,a] of x.appointments.entries()){
        if(a.date!==day.date)continue;
        const rowId='r'+dayIndex++;
@@ -120,12 +136,20 @@ export function createPublicTalkUICandidate({reader,authorized,make,button,today
     const tools=make('details'),scope=make('select'),file=make('input'),status=make('p'),apply=button('담당자 교체 확정',async()=>{const p=preview;preview=null;apply.disabled=true;try{if(!p||!authorized()||!confirm(p.changes.map(c=>c.day+' '+c.assignment+' · '+c.before+' → '+c.after).join('\n')+(p.atomic?'\n모두 함께 저장할까요?':'\n서로 다른 날짜는 최대 2건, 같은 날짜는 1건씩 순차 저장합니다. 중단 시 이미 완료된 건은 유지됩니다. 계속할까요?')))return;const result=await independentExcel.apply(p.token,{confirmed:true});if(authorized()&&tools.isConnected){status.textContent=result.state==='STOPPED_UNCONFIRMED'?'확인된 저장 '+result.count+'건 · '+result.stoppedDates.join(', ')+'에서 중단 · 서버 조회 및 최신 Excel 재검토 필요':'담당자 교체 저장 확인 · '+result.count+'건';await load();}}catch{if(tools.isConnected)status.textContent='저장 결과 확인 필요 · 서버 조회 후 다시 확인하세요.';}});
     let preview=null;tools.append(make('summary','월별 Excel · 격리 시험'));scope.setAttribute('aria-label','Excel 임명 종류');
     for(const [id,name] of [['program_weekday','평일 프로'],['program_weekend','주말 프로'],['guides','안내인'],['sound','확성부']]){const o=make('option',name);o.value=id;scope.append(o);}
-    const reset=()=>{preview=null;apply.disabled=true;independentExcel.clear();status.textContent='';};
+    const selection=make('div');
+    const reset=()=>{preview=null;apply.disabled=true;independentExcel.clear();status.textContent='';selection.replaceChildren();};
     scope.onchange=reset;file.type='file';file.accept='.xlsx';file.setAttribute('aria-label','월별 Excel 파일');file.onchange=reset;apply.disabled=true;
     const download=button('현재 월 Excel 내보내기',async()=>{if(download.disabled||!authorized())return;download.disabled=true;try{const period=input.value,part=scope.value,result=await independentExcel.exportMonth(period,part);if(!authorized()||!tools.isConnected||input.value!==period||scope.value!==part)return;const url=URL.createObjectURL(result.blob),a=document.createElement('a');a.href=url;a.download=result.filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);status.textContent='검증된 월별 Excel · 비공개 보관';}catch{if(tools.isConnected)status.textContent='내보내기 실패 · 자료 확인 필요';}finally{download.disabled=false;}});
     const inspect=button('Excel 변경 검토',async()=>{if(inspect.disabled||!authorized())return;reset();inspect.disabled=true;try{const f=file.files?.[0],period=input.value,part=scope.value;if(!f||f.size>8*1024*1024)throw Error('FILE_REQUIRED');const result=await independentExcel.preview(period,part,await f.arrayBuffer());if(!authorized()||!tools.isConnected||input.value!==period||scope.value!==part||file.files?.[0]!==f)return;preview=result.state==='PREVIEW'?result:null;apply.disabled=!preview;status.textContent=preview?preview.changes.map(c=>c.day+' · '+c.assignment+' · '+c.before+' → '+c.after+(c.multipleCount>1?' · 복수 임명 '+c.multipleCount+'건':'')).join('\n'):'변경 없음 · 저장하지 않음';}catch{if(tools.isConnected)status.textContent='검토 중단 · 최신 월별 파일과 담당자 교체 내용을 확인하세요.';}finally{inspect.disabled=false;}});
-    const structural=button('추가·삭제 차이 조회 (읽기 전용)',async()=>{if(structural.disabled||!authorized())return;reset();structural.disabled=true;try{const f=file.files?.[0],period=input.value,part=scope.value;if(!f||f.size>8*1024*1024)throw Error('FILE_REQUIRED');const result=await independentExcel.previewStructural(period,part,await f.arrayBuffer());if(!authorized()||!tools.isConnected||input.value!==period||scope.value!==part||file.files?.[0]!==f)return;status.textContent=result.state==='UNCHANGED'?'변경 없음 · 저장하지 않음':['읽기 전용 · 추가 '+result.added.length+'건 / 삭제 후보 '+result.removed.length+'건 · 저장 불가',...(result.emptyReplacement?['빈 파일 · 기존 자료 삭제 금지']:[]),...result.added.map(c=>'+ '+c.day+' · '+c.assignment+' · '+c.name+(c.multipleCount>1?' · 복수 임명 '+c.multipleCount+'건':'')),...result.removed.map(c=>'− '+c.day+' · '+c.assignment+' · '+c.name+(c.past?' · 과거 기록 보존':''))].join('\n');}catch{if(tools.isConnected)status.textContent='구조 변경 조회 중단 · 최신 월별 Excel과 원본을 확인하세요.';}finally{structural.disabled=false;}});
-    tools.append(scope,download,file,inspect,structural,status,apply);parent.append(tools);
+    const structural=button('추가·삭제 차이 조회 (읽기 전용)',async()=>{if(structural.disabled||!authorized())return;reset();structural.disabled=true;try{const f=file.files?.[0],period=input.value,part=scope.value;if(!f||f.size>8*1024*1024)throw Error('FILE_REQUIRED');const result=await independentExcel.previewStructural(period,part,await f.arrayBuffer());if(!authorized()||!tools.isConnected||input.value!==period||scope.value!==part||file.files?.[0]!==f)return;status.textContent=result.state==='UNCHANGED'?'변경 없음 · 저장하지 않음':['읽기 전용 · 추가 '+result.added.length+'건 / 삭제 후보 '+result.removed.length+'건 · 저장 불가',...(result.emptyReplacement?['빈 파일 · 기존 자료 삭제 금지']:[]),...result.added.map(c=>'+ '+c.day+' · '+c.assignment+' · '+c.name+(c.multipleCount>1?' · 복수 임명 '+c.multipleCount+'건':'')),...result.removed.map(c=>'− '+c.day+' · '+c.assignment+' · '+c.name+(c.past?' · 과거 기록 보존':''))].join('\n');
+    if(result.state==='STRUCTURAL_REVIEW_ONLY'){
+     const chosen=[],reason=make('input');reason.placeholder='선택한 변경의 사유';reason.setAttribute('aria-label','Excel 구조 변경 사유');
+     for(const item of [...result.added,...result.removed]){const l=make('label'),c=make('input');c.type='checkbox';c.checked=false;c.disabled=!item.selectable;l.append(c,document.createTextNode((item.action==='ADD'?'추가 ':'명시적 취소 ')+item.day+' · '+item.assignment+' · '+item.name));selection.append(l);chosen.push({c,id:item.id});}
+     const save=button('선택 변경 요청 파일 생성',async()=>{if(save.disabled||!authorized())return;const ids=chosen.filter(z=>z.c.checked&&!z.c.disabled).map(z=>z.id);if(!ids.length||!confirm('선택한 '+ids.length+'건만 요청합니다. 미선택 임명은 보존합니다.'))return;save.disabled=true;try{const packet=await independentExcel.selectStructural({selectionId:result.selectionId,selectedIds:ids,reason:reason.value.trim(),confirmed:true});if(!authorized()||!selection.isConnected||input.value!==period||scope.value!==part||file.files?.[0]!==f)return;exportPacket(packet);status.textContent='비공개 변경 요청 파일 생성 · 아직 저장되지 않음';selection.replaceChildren();}catch{status.textContent='요청 생성 실패 · 다시 조회하세요.';}finally{save.disabled=false;}});
+     selection.append(reason,save);
+    }
+    }catch{if(tools.isConnected)status.textContent='구조 변경 조회 중단 · 최신 월별 Excel과 원본을 확인하세요.';}finally{structural.disabled=false;}});
+    tools.append(scope,download,file,inspect,structural,status,selection,apply);parent.append(tools);
    }
    parent.append(out);void load();return;
   }
