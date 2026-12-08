@@ -14,6 +14,7 @@ import {createAppointmentEditRequestCandidate} from '../../atasst-appointment-ed
 import {createIndependentAppointmentReaderCandidate} from '../../atasst-independent-appointment-reader-candidate.mjs';
 import {createTypedAppointmentCandidate} from '../../atasst-typed-appointment-candidate.mjs';
 import {reconstructTypedAppointmentDay,reconstructTypedAppointmentAtPin} from '../../atasst-typed-appointment-replay-candidate.mjs';
+import {createTypedAppointmentMonthLab} from '../../server/typed-appointment-month-lab.mjs';
 import {prepareTypedAppointmentDayLab} from '../../server/typed-appointment-day-lab.mjs';
 import {assertCurrentReferenceLinkLab} from '../../server/reference-attendance-link-lab.mjs';
 import {stageAttendanceSourceProjectionLab} from '../../server/attendance-source-projection-lab.mjs';
@@ -535,4 +536,20 @@ test('independent appointment version pinned atomically on prepared projected me
  assert.equal((await x.api.load({token:x.token})).sourceState.sha256,latest.sha256);
  s=await f.inspect(x.day);s=await f.beginReopen(s,{confirmed:true});assert.equal(s.state,'COPY_IN_PROGRESS');assert.deepEqual((await sdk.getDocFromServer(pinDoc)).data(),pin);
  assert.equal((await f.readOfficial(x.day)).totals.total,1);
+});
+
+test('typed monthly initial preparation resumes, preserves edited day and records explicit empty days',async()=>{
+ const x=await seed('typed-month',3,2),latest=(await x.api.load({token:x.token})).sourceState,period=x.day.slice(0,7);
+ const api=createTypedAppointmentMonthLab({db,auth:getAuth(app),projectId:project,enabled:true}),req={token:x.token,period,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision};
+ const p=await api.preview(req),args={token:x.token,plan:p.plan,expectedDigest:p.digest,confirmed:true};
+ assert.deepEqual(p.plan.days.map(d=>d.day),x.source.meeting_dates.filter(d=>d.date.startsWith(period+'-')).map(d=>d.date));
+ const first=await api.prepare({...args,count:1});assert.equal(first.nextIndex,1);assert.equal(first.completed[0].revision,0);
+ const typed=createTypedAppointmentCandidate({db:x.d,sdk,session:()=>({uid:x.uid,same:()=>true}),enabled:true});
+ await typed.reassign({day:x.day,sourceSha:latest.sha256,rowId:'r0',expectedRevision:0,expectedPersonId:'p1',personId:'p2',operationId:'month-edit',confirmed:true});
+ const replay=await api.prepare({...args,count:8});assert.equal(replay.nextIndex,p.plan.days.length);assert.equal(replay.completed[0].alreadyPrepared,true);assert.equal(replay.completed[0].revision,1);
+ assert.equal((await typed.inspect({day:x.day,sourceSha:latest.sha256})).rows.r0.person_id,'p2');
+ for(const day of replay.completed.slice(1)){const d=await typed.inspect({day:day.day,sourceSha:latest.sha256});assert.deepEqual(d.rows,{});assert.deepEqual(d.claims,{});}
+ await db.doc('sparkMembershipEpoch/current').update({version:1,last_correction_id:'synthetic-fence-change'});
+ await assert.rejects(api.prepare({...args,count:1}),/PLAN_STALE/);
+ assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
 });
