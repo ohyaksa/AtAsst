@@ -2,6 +2,7 @@
 import {createReferenceExcelLab} from './reference-excel-lab.mjs';
 import {createCandidateRuntime} from './candidate-runtime.mjs';
 import {createSparkSeatCycleLab} from './spark-seat-cycle-lab.mjs';
+import {createArchiveExportLab} from './archive-export-lab.mjs';
 export function createCandidateHandler(config){
  const runtime=createCandidateRuntime(config);
  const routes=new Map([
@@ -23,6 +24,7 @@ export function createCandidateHandler(config){
   if(config.lifecycleLab===true)throw Error('SEPARATE_REFERENCE_LAB');
   for(const [name,action] of Object.entries(createReferenceExcelLab(config)))routes.set('/reference/'+name,action);
  }
+ if(config.archiveLab===true){if(config.lifecycleLab||config.phonePreparationLab||config.referenceExcelLab)throw Error('SEPARATE_ARCHIVE_LAB');routes.set('/archive/export',createArchiveExportLab(config));}
  return async request=>{
   const headers={'cache-control':'no-store'},reply=(value,status)=>Response.json(value,{status,headers});
   const url=new URL(request.url);

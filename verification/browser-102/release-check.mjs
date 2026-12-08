@@ -113,6 +113,12 @@ try{
  await page.getByText(/백업 무결성 확인/).waitFor();
  await button('변경사항 저장 및 반영').click();await page.getByText('전체 원본 복원 및 서버 재조회 PASS',{exact:true}).waitFor();
  await button('‹ 설정 목록').click();await page.locator('[data-settings-section="versions"]').click();await page.getByText('현재 버전: 4',{exact:true}).waitFor();
+ await button('‹ 설정 목록').click();await page.locator('[data-settings-section="excel"]').click();
+ const denied=await page.request.post('http://127.0.0.1:8788/archive/export',{data:{confirmed:true}});if(denied.status()!==401)throw Error('ARCHIVE_ANON_ALLOWED');
+ const [archiveFile]=await Promise.all([page.waitForEvent('download',{timeout:120000}),button('전체 DB 백업 Excel 생성 (격리)').click()]);
+ await page.getByText(/전체 백업 파일 생성·검증 완료/).waitFor();
+ const archiveBytes=await readFile(await archiveFile.path());await page.getByLabel('전체 DB 백업 검증 파일').setInputFiles({name:'verified-archive.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:archiveBytes});await button('복원 전 전체 백업 검증').click();await page.getByText(/복원 전 파일 무결성 확인 완료.*서버 쓰기 없음/).waitFor();
+ await button('‹ 설정 목록').click();await page.locator('[data-settings-section="versions"]').click();await page.getByText('현재 버전: 4',{exact:true}).waitFor();console.log('FULL ARCHIVE PHONE BROWSER download and local verification PASS');
  await button('‹ 설정 목록').click();await page.locator('[data-settings-section="permissions"]').click();
  await page.getByLabel('기존 ADMIN UID').fill('lab-admin');await button('관리자 상태 조회').click();
  await button('임명 편집 권한 부여').click();await page.getByText('권한 변경 완료 · 다시 조회하세요.').waitFor();

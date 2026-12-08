@@ -17,6 +17,7 @@ async function candidateAlias(name) {
 const phonePreparationLab=false;
 let phoneMenu=null;
 const referenceExcelLab=false;
+const archiveLab=false; // loopback demo only; no live archive endpoint
 const localRelease=false; // replaced only in the allowlisted loopback server response
 const lifecycleLab=localRelease&&false; // explicit loopback-only gate, never enabled in production
 const project = localRelease?"demo-atasst-draft-010":"atasst-auth-test-2026";
@@ -147,7 +148,7 @@ function renderSettingsCandidate(){
  const locked=trialButton("실제 명단 등록 (잠금)",()=>{});locked.disabled=true;lab.append(locked);const link=demoMenuLink("settings");lab.append(link);panel.append(lab);
 }
 let draftMeeting="",draftRevision="",draftMessage="";
-const settingsMenu=globalThis.AtSettings?.create({make,button:trialButton,authorized:()=>verified,refresh:()=>render(),intake,readState:()=>sourceStateRead(),checkRole:()=>settingsCheck(),inspectAttendance:()=>{if(!diagnosticAttendanceRead)throw Error('DIAGNOSTIC_UNAVAILABLE');return diagnosticAttendanceRead();},...(localRelease?{versionManager:{versions:()=>releaseCall("/source/versions",{}),restore:r=>releaseCall("/source/restore",r)},adminManager:{inspect:r=>releaseCall("/admin/inspect",r),change:r=>releaseCall("/admin/status",r),permission:r=>releaseCall("/settings/appointment-permission/inspect",r),setPermission:r=>releaseCall("/settings/appointment-permission",r)}}:{})});
+const settingsMenu=globalThis.AtSettings?.create({make,button:trialButton,authorized:()=>verified,refresh:()=>render(),intake,readState:()=>sourceStateRead(),checkRole:()=>settingsCheck(),archiveManager:localRelease&&archiveLab?{exportArchive:()=>{if(!releaseCall||unsavedInput()||draftBridge?.current().busy)throw Error('ARCHIVE_INPUT_BUSY');return releaseCall('/archive/export',{confirmed:true});},checkRole:()=>settingsCheck()}:null,inspectAttendance:()=>{if(!diagnosticAttendanceRead)throw Error('DIAGNOSTIC_UNAVAILABLE');return diagnosticAttendanceRead();},...(localRelease?{versionManager:{versions:()=>releaseCall("/source/versions",{}),restore:r=>releaseCall("/source/restore",r)},adminManager:{inspect:r=>releaseCall("/admin/inspect",r),change:r=>releaseCall("/admin/status",r),permission:r=>releaseCall("/settings/appointment-permission/inspect",r),setPermission:r=>releaseCall("/settings/appointment-permission",r)}}:{})});
 const viewPositions=new Map(),pendingModes=new Set();let renderedKey=null;
 function markInput(n){pendingModes.add(n);updateSaveStatus();}
 function unsavedInput(){return pendingModes.size>0||!!draftBridge?.dirty();}

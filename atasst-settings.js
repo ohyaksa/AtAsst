@@ -40,7 +40,7 @@
   }else add("attendance","NOT_CHECKED","참석 기록 진단 미연결");
   guard();return results;
  }
- function create({make,button,authorized,refresh,intake,readState,checkRole,adminManager=null,versionManager=null,inspectAttendance=null}){
+ function create({make,button,authorized,refresh,intake,readState,checkRole,adminManager=null,versionManager=null,inspectAttendance=null,archiveManager=null}){
   let current="home",epoch=0,version=null,history=[],versionStatus="",roleStatus="",busy=false,diagnostic=null,diagnosticStatus="";
   function clear(){epoch++;current="home";version=null;history=[];versionStatus="";roleStatus="";busy=false;diagnostic=null;diagnosticStatus="";}
   async function showVersion(){const e=epoch;busy=true;version=null;history=[];versionStatus="서버 확인 중";refresh();try{const v=await readState();const rows=versionManager&&v.data?await versionManager.versions():[];if(e===epoch&&authorized()){version=v;history=rows;versionStatus=v.data?"현재 서버 자료 확인 완료":"등록된 자료 없음";}}catch{if(e===epoch&&authorized())versionStatus="서버 자료 확인 실패";}finally{if(e===epoch&&authorized()){busy=false;refresh();}}}
@@ -99,10 +99,41 @@
    });
    uid.oninput=()=>{seq++;result.replaceChildren();query.disabled=false;status.textContent="";};box.append(make("h4","기존 ADMIN 관리"),uid,query,result,status);parent.append(box);
   }
+  function renderArchive(parent){
+   if(!archiveManager)return;
+   const box=make("section"),status=make("p","아직 전체 백업을 확인하지 않았습니다.","at-intake-status"),file=make("input"),e=epoch;
+   const active=()=>epoch===e&&current==="excel"&&authorized()&&box.isConnected;
+   let running=false;
+   const run=async(fn)=>{if(!active()||running||busy||intake.isBusy())return;running=true;download.disabled=verify.disabled=file.disabled=true;status.textContent="전체 자료 확인 중 · 격리 시험";
+    try{await archiveManager.checkRole();if(!active())return;await fn();}
+    catch{if(active())status.textContent="전체 백업 확인 실패 · 저장·복원 완료로 간주하지 마세요.";}
+    finally{running=false;if(active()){download.disabled=verify.disabled=file.disabled=false;}}
+   };
+   const download=button("전체 DB 백업 Excel 생성 (격리)",()=>{if(!active()||running||!root.confirm("격리 시험 DB에서 다른 기기의 저장과 변경이 모두 중단되었습니까? 전체 문서를 조회합니다."))return;return run(async()=>{
+    const response=await archiveManager.exportArchive();if(!active())return;
+    const {exportOperationalArchiveWorkbook}=await import("./atasst-operational-archive-xlsx-candidate.mjs");
+    const blob=await exportOperationalArchiveWorkbook(response.archive,{createdAt:response.createdAt});if(!active())return;
+    const checked=await root.AtSourceIntake105.readXlsx(await blob.arrayBuffer(),null,{operationalArchive:true});
+    if(!active())return;await archiveManager.checkRole();if(!active())return;
+    if(!checked.verified||checked.archive.sha256!==response.archive.sha256||checked.manifest.document_count!==response.documentCount)throw Error("ARCHIVE_READBACK");
+    const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="AtAsst_전체백업_"+response.createdAt.replace(/[:.]/g,"-")+".xlsx";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    status.textContent="전체 백업 파일 생성·검증 완료 · "+checked.manifest.document_count+"문서 · 기기 저장 여부는 확인 필요";
+   });});
+   file.type="file";file.accept=".xlsx";file.setAttribute("aria-label","전체 DB 백업 검증 파일");
+   const verify=button("복원 전 전체 백업 검증",()=>run(async()=>{
+    const selected=file.files?.[0];if(!selected||! /\.xlsx$/i.test(selected.name)||selected.size>80*1024*1024)throw Error("ARCHIVE_FILE_INVALID");
+    const checked=await root.AtSourceIntake105.readXlsx(await selected.arrayBuffer(),null,{operationalArchive:true});if(!active()||file.files?.[0]!==selected)return;
+    await archiveManager.checkRole();if(!active()||file.files?.[0]!==selected)return;
+    if(!checked.verified||checked.operationalRestoreAllowed!==false)throw Error("ARCHIVE_READBACK");
+    status.textContent="복원 전 파일 무결성 확인 완료 · "+checked.manifest.document_count+"문서 · 서버 쓰기 없음";
+   }));
+   file.onchange=()=>{status.textContent="선택한 파일은 아직 검증되지 않았습니다.";};
+   box.append(make("h4","전체 DB 백업·복원 전 검증 (격리)"),make("p","기초자료 백업과 구분 · 전체 문서 원본 및 열람 시트 · 운영 복원 비활성 · 비공개 보관","hint"),download,file,verify,status);parent.append(box);
+  }
   function render(parent){if(!authorized())return;
    if(current==="home"){const grid=make("div",undefined,"at-settings-menu");for(const [key,label,desc,symbol] of entries){const b=button("",()=>go(key));b.dataset.settingsSection=key;b.className="at-settings-tile";const mark=make("span",undefined,"at-settings-icon");mark.append(icon(symbol));const body=make("span",undefined,"at-settings-label");body.append(make("strong",label),make("small",desc));b.append(mark,body,make("span","›","at-settings-chevron"));grid.append(b);}parent.append(grid);return;}
    const back=button("‹ 설정 목록",()=>go("home"));back.className="at-settings-back";back.disabled=busy||intake.isBusy();parent.append(back,make("h3",entries.find(x=>x[0]===current)[1]));
-   if(dataKeys.includes(current)||current==="excel"){intake.render(parent,current);return;}
+   if(dataKeys.includes(current)||current==="excel"){intake.render(parent,current);if(current==="excel")renderArchive(parent);return;}
    if(current==="haptic"){root.AtHaptic?.render(parent);return;}
    if(current==="versions"){parent.append(make("p",versionStatus,"at-intake-status"));if(version?.data){parent.append(make("p","현재 버전: "+version.revision),make("p","성원 "+version.data.people.length+"명 · 차량 "+version.data.vehicles.length+"건 · 집회일 "+version.data.meeting_dates.length+"건 · 좌석/공간 "+version.data.seats.length+"개"));renderRestore(parent);}const b=button("현재 서버 버전 다시 확인",showVersion);b.disabled=busy;parent.append(b);return;}
    if(current==="diagnostics"){parent.append(make("p","읽기 전용 · 저장, 복원, 권한 변경 없음","hint"));const start=button("시스템 상태 점검 시작",runDiagnostic);start.disabled=busy;parent.append(start,make("p",diagnosticStatus||"점검 전","at-intake-status"));const labels={role:"관리자 권한",connection:"서버 연결",source:"기초 원본 및 무결성",backup:"기초 Excel 백업",attendance:"참석 기록 표본"},states={PASS:"확인",BLOCKED:"미확인",EMPTY:"자료 없음",NOT_CHECKED:"미점검"};for(const row of diagnostic??[]){const el=make("p",labels[row.key]+" · "+states[row.state]+" · "+row.detail);el.dataset.diagnostic=row.key;parent.append(el);}parent.append(make("p","Firebase 요금제·IAM·운영 보안 Rules·전체 기록 복원 가능 여부는 앱에서 확정할 수 없습니다. Firebase 콘솔 및 별도 검증 필요.","hint"));return;}
