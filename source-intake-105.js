@@ -433,6 +433,29 @@ function create({make,button,authorized,refresh,readState,save,afterSave,restore
  function blank(){return blankInitialSource();}
  const initialDraft=()=>["new","initial-excel","initial-parts"].includes(origin);
  const emptySource=s=>s&&s.data===null&&s.revision===0;
+ async function chooseOfficialTalk(file){
+  if(!authorized()||busy||!file)return;
+  if((draft||pendingUnified)&&!confirm("현재 미저장 편집 자료를 교체하시겠습니까?"))return;
+  const e=epoch;busy=true;refresh();
+  try{
+   req(referenceLab&&unifiedWorkflow(),"공개 강연 공식 입력 저장은 격리 검증 전용");
+   req(/\.xlsx$/i.test(file.name)&&file.size<=8*1024*1024,".xlsx 파일(8MB 이하)만 허용");
+   const candidate=await readXlsx(await file.arrayBuffer(),"talk",{officialTalk:true});if(!active(e))return;
+   // Initialize the verified catalog first through the existing guarded path;
+   // never initialize merely on selecting a file.
+   const workflow=unifiedWorkflow();
+   try{await referenceLab("load",{});}catch(error){
+    if(error.message!=="REFERENCE_NOT_INITIALIZED")throw error;
+    req(candidate.topics.length===194,"최초 강연 제목 목록 194종 필요");
+    if(!active(e)||!confirm("실제 확인한 강연 제목 194종(사용 162종)을 격리 DB에 등록하시겠습니까?"))return;
+    await referenceLab("initialize",{candidate:{part:"other",public_talk_topics:candidate.topics,derived_talk_dates:candidate.topics.map(t=>({number:t.number,dates:[]}))},confirmed:true});
+    if(!active(e))return;
+   }
+   const preview=await workflow.previewOfficialTalk(candidate,{decide:info=>active(e)&&confirm(info.kind==="NEW_SPEAKER"?"신규 외부 연사 등록: "+info.row.name+" · "+info.row.congregation:"공개 강연 "+info.row.date+" · "+info.row.speaker_name+" · "+info.row.topic_number+"번 · "+info.row.status+"\n"+(info.before?"기존 "+info.before.speaker_name+" · "+info.before.status+"\n":"")+"반영하시겠습니까?")});
+   if(!active(e))return;draft=null;base=null;approvedPayload=null;pendingUnified=preview.talkChanged?preview:null;fileName=file.name;validation="PASS";notice=preview.talkChanged?"공개 강연 변경 검토 완료 · 아직 저장되지 않음":"변경 없음 · 강연 목록 최초 등록 여부는 서버에서 확인";serverStatus="공개 강연 검토";
+  }catch(err){if(active(e)){unifiedWorkflow()?.clear();pendingUnified=null;notice="공개 강연 확인 필요 · 최초 목록 등록 여부를 서버에서 재조회하세요: "+String(err.message).slice(0,120);}}
+  finally{if(active(e)){busy=false;refresh();}}
+ }
  async function chooseInitialPart(file,id){
   if(!authorized()||busy||!file)return;
   const e=epoch;busy=true;notice="최초 분리 Excel 확인 중";refresh();
@@ -488,19 +511,22 @@ function create({make,button,authorized,refresh,readState,save,afterSave,restore
  const separate=make("details");separate.append(make("summary","최초 자료별 Excel 입력 (개별 양식)"),msg("파일별 자료는 누적됩니다. 입력 순서 자유 · 저장 전 전체 검증 필요"));
  for(const part of PARTS){const section=make("section");section.dataset.initialPart=part.id;section.append(make("h4",part.label));const download=button("최초 개별 양식 다운로드",()=>downloadInitial(part.id)),file=make("input");download.disabled=busy;file.type="file";file.accept=".xlsx";file.disabled=busy;file.setAttribute("aria-label","최초 "+part.label+" 불러오기");file.onchange=()=>chooseInitialPart(file.files?.[0],part.id);section.append(download,file);separate.append(section);}
  initial.append(separate);box.append(initial);
+ if(referenceLab){const talk=make("section");talk.append(make("h4","05 공개 강연 공식 Excel (격리 검증)"),msg("기존 제목과 연사 ID 확인 · 최초 제목 목록 등록 후 개별 강연 검토 및 저장"));
+ const download=button("공개 강연 양식 다운로드",async()=>{if(busy||!authorized())return;const e=epoch;const mod=await import("./atasst-official-input-candidate.mjs");if(!active(e))return;const url=URL.createObjectURL(mod.exportOfficialInputTemplate("talk")),a=document.createElement("a");a.href=url;a.download="05_공개강연.xlsx";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);});
+ const input=make("input");input.type="file";input.accept=".xlsx";input.disabled=download.disabled=busy;input.setAttribute("aria-label","공개 강연 공식 Excel 불러오기");input.onchange=()=>chooseOfficialTalk(input.files?.[0]);talk.append(download,input);box.append(talk);}
  const advanced=make("details");advanced.append(make("summary","고급 · 최초 전체 자료 등록"));const file=make("input");file.type="file";file.accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";file.disabled=busy;file.setAttribute("aria-label","기존 통합 Excel 호환 불러오기");file.onchange=()=>choose(file.files?.[0]);advanced.append(msg("기존 통합 Excel 파일 호환용 · 일상 작업은 위 6종 사용"),file);
   const legacyBackup=button("기존 통합 프로 임명표 백업",()=>backupPart("program"));legacyBackup.disabled=busy;
   const legacyFile=make("input");legacyFile.type="file";legacyFile.accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";legacyFile.disabled=busy;legacyFile.setAttribute("aria-label","기존 통합 프로 임명표 불러오기");legacyFile.onchange=()=>choosePart(legacyFile.files?.[0],"program");
-  advanced.append(msg("기존 02 통합 프로 파일 및 미분류 특별 모임 호환용"),legacyBackup,legacyFile);const start=button("신규 전체 자료 작성",startNew);start.disabled=busy;advanced.append(msg("기존 서버 자료가 있는 경우 빈 표 작성은 차단됩니다."),start);box.append(advanced);}
+  advanced.append(msg("기존 02 통합 프로 파일 및 미분류 특별 모임 호환용"),legacyBackup,legacyFile);const start=button("신규 전체 자료 작성",()=>startNew());start.disabled=busy;advanced.append(msg("기존 서버 자료가 있는 경우 빈 표 작성은 차단됩니다."),start);box.append(advanced);}
  if(fileName)box.append(msg("현재 편집 자료: "+fileName));
  const server=make("div",undefined,"at-intake-status");server.append(make("strong","서버 상태: "+serverStatus));if(draft&&!base){const again=button("입력 내용 유지 · 서버 다시 확인",async()=>{if(busy||!authorized())return;const e=epoch;busy=true;refresh();await readBase(true);if(active(e)){busy=false;refresh();}});again.disabled=busy;server.append(again);}box.append(server);
  if(scoped&&draft&&origin!=="current"&&!initialDraft()){box.append(msg("Excel 또는 신규 전체 자료 편집 중입니다. 기존 자료를 조회하거나 Excel 자료 관리에서 편집을 계속하세요."));parent.append(box);return;}
  if(pendingUnified&&!scoped){
-  const preview=pendingUnified,wrap=make("section");wrap.append(make("h3","2. 주말 임명·공개 강연 통합 확인"));
+  const preview=pendingUnified,wrap=make("section"),official=preview.kind==="officialTalk";wrap.append(make("h3",official?"공개 강연 변경 확인 · 신규 연사 "+preview.newSpeakers+"명":"2. 주말 임명·공개 강연 통합 확인"));
   for(const d of preview.dates)wrap.append(msg(d.date+" · "+({ADDED:"추가",REPLACED:"수정",UNCHANGED:"동일",KEPT:"유지"}[d.result]??d.result)+(d.title?" · 제"+d.topic_number+"번. "+d.title+" · "+d.speaker_name+" · "+d.congregation:"")));
   for(const warning of preview.warnings)wrap.append(msg(warning.date+" · 기존 제목 무시 · DB 제목 "+warning.canonical_title));
-  const commit=button("주말 임명·공개 강연 통합 저장",async()=>{
-   if(busy||!authorized()||pendingUnified!==preview||!confirm("검토한 주말 임명표와 공개 강연을 한 번에 저장하시겠습니까?"))return;
+  const commit=button(official?"공개 강연 변경 저장":"주말 임명·공개 강연 통합 저장",async()=>{
+   if(busy||!authorized()||pendingUnified!==preview||!confirm(official?"검토한 공개 강연 변경을 저장하시겠습니까?":"검토한 주말 임명표와 공개 강연을 한 번에 저장하시겠습니까?"))return;
    const e=epoch;busy=true;refresh();try{req(unifiedWorkflow(),"통합 저장 경로 잠금");const result=await unifiedWorkflow().commitWeekend(preview.token,{confirmed:true});if(!active(e))return;pendingUnified=null;notice="통합 저장 및 재조회 PASS · 기초 "+result.sourceRevision+" · 강연 "+result.talkRevision;serverStatus="서버 버전 확인 완료";afterSave();}
    catch(err){if(active(e)){pendingUnified=null;notice="통합 저장 결과 재확인 필요: "+String(err.message).slice(0,150);serverStatus="서버 재조회 후 다시 검토";}}
    finally{if(active(e)){busy=false;refresh();}}
