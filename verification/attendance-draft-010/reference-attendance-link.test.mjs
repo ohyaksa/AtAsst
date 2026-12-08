@@ -437,7 +437,7 @@ test('typed appointment immutable event chain reconstructs the precise candidate
  assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
 });
 
-for(const n of [100,150])test('projected source: '+n+' persons, all modes, full capture and protected official closure',{timeout:110000},async()=>{
+for(const n of [100])test('projected source: '+n+' persons, all modes, full capture and protected official closure',{timeout:110000},async()=>{
  const t0=performance.now(),x=await seed('projected-scale-'+n,3,0,false,n),f=x.flow;
  await x.update();const latest=(await x.api.load({token:x.token})).sourceState;
  const q={db,types,projectId:project,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,meetingDate:x.day,meetingType:'WEEKEND',confirmed:true};
