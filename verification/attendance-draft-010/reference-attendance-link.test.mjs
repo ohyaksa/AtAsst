@@ -11,6 +11,8 @@ import {attendanceMembershipAuthorityRulesCandidate} from './attendance-membersh
 import {createReferenceExcelLab} from '../../server/reference-excel-lab.mjs';
 import {createDirectReferenceReaderCandidate} from '../../atasst-reference-direct-reader-candidate.mjs';
 import {createAppointmentEditRequestCandidate} from '../../atasst-appointment-edit-request-candidate.mjs';
+import {createTypedAppointmentCandidate} from '../../atasst-typed-appointment-candidate.mjs';
+import {prepareTypedAppointmentDayLab} from '../../server/typed-appointment-day-lab.mjs';
 import {assertCurrentReferenceLinkLab} from '../../server/reference-attendance-link-lab.mjs';
 import {stageAttendanceSourceProjectionLab} from '../../server/attendance-source-projection-lab.mjs';
 import {projectAttendanceSourceCandidate} from '../../attendance-source-projection-candidate.mjs';
@@ -31,7 +33,7 @@ before(async()=>{
  env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:attendanceMembershipAuthorityRulesCandidate()}});
 });
 after(async()=>{await env?.cleanup();await db?.terminate();if(app)await deleteApp(app);});
-async function seed(label,multiple=false,futureDays=0){
+async function seed(label,multiple=false,futureDays=0,appointmentCollision=false){
  await env.clearFirestore();
  const email='link-'+label+'@example.invalid',res=await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=demo-only',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestUri:'http://localhost',postBody:new URLSearchParams({providerId:'google.com',id_token:JSON.stringify({sub:email,email,email_verified:true})}).toString(),returnSecureToken:true})});
  assert(res.ok);const {localId:uid,idToken:token}=await res.json();
@@ -40,6 +42,7 @@ async function seed(label,multiple=false,futureDays=0){
  for(let i=1;i<=futureDays;i++){const d=new Date(Date.parse(day)+i*7*86400000).toISOString().slice(0,10);source.meeting_dates.push({date:d,meeting_type:type});}
  if(multiple)source.people.push({person_id:'p2',display_name:'Synthetic second',gender:'여자',group_id:g,group_name:'Synthetic group'});
  if(multiple===3)source.people.push({person_id:'p3',display_name:'Synthetic third',gender:'남자',group_id:g,group_name:'Synthetic group'});
+ if(appointmentCollision){source.appointments.push({...source.appointments[0],person_id:'p3',source_row:2});source.appointments.push({...source.appointments[0],person_id:'p2',assignment_text:'공개 강연 제1번',source_row:3});}
  const payload_json=JSON.stringify(source),sha256=createHash('sha256').update(payload_json).digest('hex'),raw={schema:source.schema,sha256,payload_json};
  const pointer={sha256,revision:1},t=types.Timestamp.fromMillis(Date.parse('2020-01-01T00:00:00+09:00')),membership={person_id:p,group_id:g,valid_from:t,valid_to:null};
  const b=db.batch(),put=(path,data)=>b.create(db.doc(path),data);
@@ -381,4 +384,28 @@ test('all reference mutation paths share the real activity fence; pinned attenda
  assert.equal(actual.sourceSha,raw.sha256);
  assert.deepEqual((await db.doc('attendanceMeetings/'+s.meetingId+'/attendanceRevisions/rev-1').get()).data(),closed);
  const saved=(await gate.get()).data();await gate.delete();try{await assert.rejects(x.api.load({token:x.token}),/REFERENCE_ACTIVITY_MISSING/);}finally{await gate.create(saved);}
+});
+
+test('typed direct ordinary appointment reassignment enforces duplicates, immutable row fields and event pairing',async()=>{
+ const x=await seed('typed-appointments',3,0,true),latest=(await x.api.load({token:x.token})).sourceState;
+ const args={db,auth:getAuth(app),projectId:project,token:x.token,day:x.day,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,confirmed:true,enabled:true};
+ const prepared=await prepareTypedAppointmentDayLab(args);assert.equal(prepared.record.revision,0);assert.deepEqual(prepared.record.editableIds,['r0','r1']);
+ await assert.rejects(prepareTypedAppointmentDayLab(args),/TYPED_TARGET_EXISTS/);
+ const reader=createTypedAppointmentCandidate({db:x.d,sdk,session:()=>({uid:x.uid,same:()=>true}),enabled:true});
+ const q={day:x.day,sourceSha:latest.sha256,rowId:'r0',expectedRevision:0,expectedPersonId:'p1',personId:'p2',operationId:'typed-first',confirmed:true};
+ await assert.rejects(reader.reassign({...q,personId:'p3',operationId:'duplicate'}),/TYPED_DUPLICATE/);
+ await assert.rejects(reader.reassign({...q,rowId:'r2',expectedPersonId:'p2',personId:'p1',operationId:'legacy'}),/TYPED_ROW_INVALID/);
+ const ref=sdk.doc(x.d,'typedAppointmentDaysLab',prepared.key);
+ await assertFails(sdk.updateDoc(ref,{'rows.r0.assignment_text':'forged'}));
+ await assertFails(sdk.setDoc(sdk.doc(x.d,'typedAppointmentDaysLab',prepared.key,'events','standalone'),{operationId:'standalone'}));
+ const result=await reader.reassign(q);assert.deepEqual(result,{revision:1,operationId:q.operationId,state:'TYPED_CANDIDATE_SAVED',authoritative:false});
+ const now=await reader.inspect(q);assert.equal(now.rows.r0.person_id,'p2');
+ assert.deepEqual({...now.rows.r0,person_id:'p1'},prepared.record.rows.r0);assert.deepEqual(now.rows.r1,prepared.record.rows.r1);assert.deepEqual(now.rows.r2,prepared.record.rows.r2);
+ await assertFails(sdk.updateDoc(sdk.doc(x.d,'typedAppointmentDaysLab',prepared.key,'events',q.operationId),{afterPersonId:'p3'}));
+ await assert.rejects(reader.reassign(q),/STALE_OR_REPLAY/);
+ const unauthorized=env.unauthenticatedContext().firestore();await assertFails(sdk.getDoc(sdk.doc(unauthorized,'typedAppointmentDaysLab',prepared.key)));
+ const f=x.flow;await x.provision();
+ await assert.rejects(reader.reassign({...q,expectedRevision:1,expectedPersonId:'p2',personId:'p1',operationId:'active'}),/TYPED_ATTENDANCE_ACTIVE/);
+ assert.equal((await x.api.load({token:x.token})).sourceState.sha256,latest.sha256);
+ assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
 });

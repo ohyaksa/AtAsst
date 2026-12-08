@@ -213,6 +213,52 @@ export function attendanceMembershipAuthorityRulesCandidate(){
  const agg='observationOpen(m,r,n) && sourceStillCurrent(m,r) && countsShape(request.resource.data,m,r,n)';
  if(attendance.split(agg).length!==3)throw Error('AGGREGATE_AUTHORITY_COUNT');
  attendance=attendance.split(agg).join('aggregateOpen(m,r,n) && sourceStillCurrent(m,r) && countsShape(request.resource.data,m,r,n)');
+ const typed=`  function typedDayPath(k){return /databases/$(database)/documents/typedAppointmentDaysLab/$(k);}
+  function typedEventPath(k,op){return /databases/$(database)/documents/typedAppointmentDaysLab/$(k)/events/$(op);}
+  function typedClaim(p,t){return hashing.sha256(p+'\\n'+t).toHexString();}
+  function typedCurrent(v){
+   let h=get(stagedReferencePath()).data;let e=get(membershipEpochPath()).data;let g=get(activityPath()).data;
+   return v.schema=='atasst-typed-appointment-day-lab-v1' && h.sourceSha==v.sourceSha && h.sourceRevision==v.sourceRevision &&
+    e.schema=='spark-membership-epoch-v1' && e.version==v.membershipEpoch && idle(g) &&
+    getAfter(stagedReferencePath()).data==h && getAfter(membershipEpochPath()).data==e && getAfter(activityPath()).data==g;
+  }
+  function typedEventShape(v,b,op,x){
+   return x=={'schema':'atasst-typed-appointment-event-lab-v1','operationId':op,'actor':request.auth.uid,'rowId':x.rowId,
+    'sourceSha':v.sourceSha,'revision':b.revision,'beforePersonId':x.beforePersonId,'afterPersonId':x.afterPersonId,
+    'activityVersion':get(activityPath()).data.version,'createdAt':request.time};
+  }
+  function typedRows(v,b,x){
+   let k=x.rowId;let old=v.rows[k];let next=b.rows[k];
+   return k in v.editableIds && safeId(x.beforePersonId) && safeId(x.afterPersonId) && x.beforePersonId!=x.afterPersonId &&
+    old.person_id==x.beforePersonId && next.person_id==x.afterPersonId && next.person_id in v.rosterIds &&
+    b.rows.diff(v.rows).affectedKeys().hasOnly([k]) && next.diff(old).affectedKeys().hasOnly(['person_id']) &&
+    typedClaims(v,b,k,old,next);
+  }
+  function typedClaims(v,b,k,old,next){
+   let a=typedClaim(old.person_id,old.assignment_text);let n=typedClaim(next.person_id,next.assignment_text);
+   return v.claims[a]==k && !(n in v.claims) && !(a in b.claims) && b.claims[n]==k &&
+    b.claims.diff(v.claims).affectedKeys().hasOnly([a,n]);
+  }
+  function typedReassign(k,v,b){
+   let op=b.lastOperationId;let x=getAfter(typedEventPath(k,op)).data;
+   return master() && typedCurrent(v) && safeId(op) && op!=v.lastOperationId &&
+    b.diff(v).affectedKeys().hasOnly(['rows','claims','revision','lastOperationId']) && b.revision==v.revision+1 &&
+    !exists(typedEventPath(k,op)) && typedEventShape(v,b,op,x) && typedRows(v,b,x);
+  }
+  match /typedAppointmentDaysLab/{k}{
+   allow get: if master();
+   allow update: if typedReassign(k,resource.data,request.resource.data);
+   allow list,create,delete: if false;
+   match /events/{op}{
+    allow get: if master();
+    allow create: if request.auth!=null && safeId(op) && getAfter(typedDayPath(k)).data.lastOperationId==op &&
+     get(typedDayPath(k)).data.revision+1==getAfter(typedDayPath(k)).data.revision &&
+     typedEventShape(get(typedDayPath(k)).data,getAfter(typedDayPath(k)).data,op,request.resource.data);
+    allow list,update,delete: if false;
+   }
+  }
+`;
+ attendance=once(attendance,'  function approvedDay(day){',typed+'  function approvedDay(day){');
  let member=readFileSync(new URL('./firestore.membership-admin-lab.rules',import.meta.url),'utf8');
  const predicate="a.get('must_change_password', a.role == 'ADMIN') == false && ((a.role != 'ADMIN' && a.get('auth_not_before', null) == null) || (a.auth_not_before is int && a.auth_not_before > 0 && request.auth.token.get('auth_time',0) is int && request.auth.token.get('auth_time',0) > a.auth_not_before))";
  member=once(member,'return safe(a.person_id)','return safe(a.person_id) && '+predicate);
