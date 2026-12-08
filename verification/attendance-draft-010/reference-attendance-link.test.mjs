@@ -433,7 +433,10 @@ test('typed appointment immutable event chain reconstructs the precise candidate
  await assert.rejects(reconstructTypedAppointmentDay({...options,maxEvents:1}),/REPLAY_LIMIT/);
  const event=db.doc('typedAppointmentDaysLab/'+prepared.key+'/events/replay-second'),before=(await event.get()).data();
  await event.update({previousOperationId:'replay-second'});try{await assert.rejects(reconstructTypedAppointmentDay(options),/REPLAY_CHAIN/);}finally{await event.set(before);}
- await x.update();await assert.rejects(reconstructTypedAppointmentDay(options),/TYPED_SOURCE_STALE|TYPED_REPLAY_STALE/);
+ await assert.rejects(x.update(),/TYPED_PENDING_MATERIALIZATION/);
+ const applied=await x.api.materializeTyped({token:x.token,operationId:'materialize-replay',expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,expectedActivityVersion:0,expectedDays:[{day:x.day,revision:2,lastOperationId:'replay-second'}],confirmed:true});
+ assert.equal(applied.state,'MATERIALIZED_LAB_ONLY');assert.deepEqual((await x.api.load({token:x.token})).source,replayed.candidate);
+ await assert.rejects(reconstructTypedAppointmentDay(options),/TYPED_SOURCE_STALE|TYPED_REPLAY_STALE/);
  assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
 });
 
@@ -459,4 +462,25 @@ for(const n of [100])test('projected source: '+n+' persons, all modes, full capt
  assert.equal(new Set(official.rows.map(r=>r.seat_id)).size,n);
  assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
  console.log('PROJECTED_SCALE '+JSON.stringify({persons:n,positions:300,preparationMs:Math.round(t1-t0),captureMs:Math.round(t2-t1),closeMs:Math.round(performance.now()-t2),captureClientMetrics:metrics,officialTotal:official.totals.total}));
+});
+
+test('typed edit materialization is exact, atomic, idempotent and prevents source writers from hiding pending changes',async()=>{
+ const x=await seed('typed-materialize',3,1,true),old=await x.api.load({token:x.token}),latest=old.sourceState,session=()=>({uid:x.uid,same:()=>true});
+ const prepared=await prepareTypedAppointmentDayLab({db,auth:getAuth(app),projectId:project,token:x.token,day:x.day,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,confirmed:true,enabled:true});
+ const reader=createTypedAppointmentCandidate({db:x.d,sdk,session,enabled:true}),q={day:x.day,sourceSha:latest.sha256,rowId:'r0',confirmed:true};
+ await reader.reassign({...q,expectedRevision:0,expectedPersonId:'p1',personId:'p2',operationId:'pending-one'});
+ const request={token:x.token,operationId:'materialize-one',expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,expectedActivityVersion:0,expectedDays:[{day:x.day,revision:1,lastOperationId:'pending-one'}],confirmed:true};
+ await assert.rejects(x.update(),/TYPED_PENDING_MATERIALIZATION/);
+ await assert.rejects(x.api.materializeTyped({...request,expectedDays:[{...request.expectedDays[0],revision:2}]}),/PLAN_CHANGED/);
+ await assertFails(sdk.updateDoc(sdk.doc(x.d,'typedAppointmentDaysLab',prepared.key),{appliedRevision:1}));
+ const event=db.doc('typedAppointmentDaysLab/'+prepared.key+'/events/pending-one'),before=(await event.get()).data();
+ await event.update({afterPersonId:'p3'});try{await assert.rejects(x.api.materializeTyped(request),/TYPED_REPLAY/);}finally{await event.set(before);}
+ assert.equal((await x.api.load({token:x.token})).sourceState.sha256,latest.sha256);
+ const result=await x.api.materializeTyped(request);assert.deepEqual(await x.api.materializeTyped(request),result);
+ const actual=await x.api.load({token:x.token}),expected=structuredClone(old.source);expected.appointments[0].person_id='p2';
+ assert.deepEqual(actual.source,expected);assert.deepEqual(actual.talk,old.talk);
+ assert.equal((await db.doc('typedAppointmentDaysLab/'+prepared.key).get()).data().appliedRevision,1);
+ assert.deepEqual((await event.get()).data(),before);
+ assert.equal((await db.doc('excelReferenceLab/current/versions/'+old.talkRevision).get()).exists,true);
+ assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
 });
