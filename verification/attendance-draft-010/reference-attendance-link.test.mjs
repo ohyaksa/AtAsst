@@ -759,6 +759,6 @@ test('option A integrated horizon prepares typed and attendance days, preserves 
  await path2.update({receiptId:'0'.repeat(64)});
  try{await assert.rejects(f.lock(s,{confirmed:true}));}finally{await path2.set(p2);}
  s=await f.inspect(x.day);s=await f.lock(s,{confirmed:true});assert.equal(s.state,'LOCKED_REVIEW');
- s=await f.abort(s,{confirmed:true});assert.equal(s.state,'OPEN');
+ s=await f.abortReview(s,{confirmed:true});assert.equal(s.state,'OPEN');
  assert.equal((await db.doc('attendanceAppointmentPinsLab/'+x.day).get()).data().revision,1);
 });
