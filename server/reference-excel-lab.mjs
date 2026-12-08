@@ -311,7 +311,12 @@ export function createReferenceExcelLab({db,auth}){
   check(records.length<=125&&records.reduce((n,{data})=>n+Buffer.byteLength(json(data)),0)<=5*1024*1024,'INDEPENDENT_REBIND_WRITE_BYTES');
   for(let i=0;i<records.length;i+=40)check((await tx.getAll(...records.slice(i,i+40).map(x=>x.ref))).every(d=>!d.exists),'INDEPENDENT_REBIND_TARGET_EXISTS');
   const plan={schema:'atasst-independent-rebind-plan-lab-v1',scope,addedPeople:candidate.people.length-old.source.people.length,addedDates:addedDates.map(d=>d.date),actor:uid,sourceSha:h.sourceSha,sourceRevision:h.sourceRevision,talkSha:h.talkSha,talkRevision:h.talkRevision,activityVersion:activity.version,membershipEpoch:epoch.version,inputSha:raw.sha256,newSourceSha:effective.sha256,days:entries.map(({data:d})=>({day:d.day,revision:d.revision,lastOperationId:d.lastOperationId}))};
-  if(structural){plan.structuralAudit=structuralAudit;plan.changedDates=changedDates.sort();plan.repreparePendingSourceVersion=true;}
+  if(structural){
+   // Full-source binding still requires re-preparation, even for unchanged duties.
+   const pendingDays=entries.map(x=>x.data.day).filter(day=>day>=today),unopened=[];
+   for(let i=0;i<pendingDays.length;i+=40){const ds=pendingDays.slice(i,i+40),snapshots=await tx.getAll(...ds.map(day=>db.doc('attendanceMeetingDays/'+day)));for(const [j,s] of snapshots.entries())if(!s.exists)unopened.push(ds[j]);}
+   plan.structuralAudit=structuralAudit;plan.changedDates=changedDates.sort();plan.repreparePendingSourceVersion=true;plan.pendingPreparedDates=unopened;
+  }
   return {plan,digest:hash(json(plan)),effective,records,old,next};
  }
  async function previewIndependentRebind({token,...request}){
@@ -329,8 +334,9 @@ export function createReferenceExcelLab({db,auth}){
    for(const {ref,data} of b.records)tx.create(ref,data);
    const value={...result,days:b.plan.days,state:'INDEPENDENT_REBOUND_LAB_ONLY'};
    if(b.plan.scope==='FUTURE_APPOINTMENT_STRUCTURE'){
-    value.changedDates=b.plan.changedDates;value.repreparePendingSourceVersion=true;value.state='FUTURE_APPOINTMENTS_VERSIONED_LAB_ONLY';
-    tx.create(receipt,{uid,fingerprint,result:value,structuralAudit:b.plan.structuralAudit,previousSourceSha:b.plan.sourceSha,previousSourceRevision:b.plan.sourceRevision});return value;
+    value.changedDates=b.plan.changedDates;value.pendingPreparedDates=b.plan.pendingPreparedDates;value.repreparePendingSourceVersion=true;value.state='FUTURE_APPOINTMENTS_VERSIONED_LAB_ONLY';
+    const intentDigest=hash(json([request.expectedSourceSha,request.expectedSourceRevision,request.operations]));
+    tx.create(receipt,{uid,fingerprint,result:value,structuralAudit:b.plan.structuralAudit,previousSourceSha:b.plan.sourceSha,previousSourceRevision:b.plan.sourceRevision,expectedDigest,intentDigest});return value;
    }
    tx.create(receipt,{uid,fingerprint,result:value});return value;
   });
@@ -338,6 +344,15 @@ export function createReferenceExcelLab({db,auth}){
  // Membership history can be corrected without changing source bytes.
  // Revalidate the same roster and update ONLY the current eligibility fence.
  // Historical pins, rows, revision chain and old events remain untouched.
+ async function inspectFutureAppointmentReceipt({token,operationId,expectedDigest,sourceSha,sourceRevision,operations}){
+  check(id(operationId)&&/^[a-f0-9]{64}$/.test(expectedDigest)&&/^[a-f0-9]{64}$/.test(sourceSha)&&Number.isSafeInteger(sourceRevision)&&Array.isArray(operations)&&operations.length>=1&&operations.length<=100,'FUTURE_RECEIPT_INVALID');
+  return transact(token,async(tx,h,uid)=>{
+   const prior=(await tx.get(obj('receipts',operationId))).data();
+   if(!prior)return {state:'NOT_FOUND',operationId,requiresFreshPreview:true};
+   check(prior.uid===uid&&prior.expectedDigest===expectedDigest&&prior.intentDigest===hash(json([sourceSha,sourceRevision,operations]))&&prior.result?.state==='FUTURE_APPOINTMENTS_VERSIONED_LAB_ONLY','FUTURE_RECEIPT_CONFLICT');
+   return {state:'COMMITTED',operationId,result:prior.result,currentSourceMatches:h?.sourceSha===prior.result.sourceSha&&h.sourceRevision===prior.result.sourceRevision};
+  });
+ }
  async function buildIndependentEpoch(tx,h,uid,activity,{expectedSourceSha,expectedSourceRevision}){
   requireIdle(activity);check(h?.sourceSha===expectedSourceSha&&h.sourceRevision===expectedSourceRevision,'INDEPENDENT_EPOCH_STALE');
   const old=await decode(tx,h,undefined,activity),epoch=(await tx.get(db.doc('sparkMembershipEpoch/current'))).data();
@@ -371,7 +386,7 @@ export function createReferenceExcelLab({db,auth}){
   });
  }
  return {
-  commit,materializeTyped,previewIndependentRebind,applyIndependentRebind,previewIndependentEpoch,applyIndependentEpoch,
+  commit,materializeTyped,previewIndependentRebind,applyIndependentRebind,inspectFutureAppointmentReceipt,previewIndependentEpoch,applyIndependentEpoch,
   updateAppointment:({token,period,index,revision,personId,assignment,operationId,requestId=null,confirmed})=>{
    check(confirmed===true&&id(operationId)&&id(personId)&&typeof assignment==='string'&&assignment.trim()&&assignment.length<=2000&&Number.isSafeInteger(index)&&index>=0&&/^\d{4}-(0[1-9]|1[0-2])$/.test(period),'INVALID_MONTH_SAVE');
    return transact(token,async(tx,h,uid,activity)=>{
