@@ -86,7 +86,10 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
 
 export function renderPhonePreparation(parent,client,session){
  const same=session().same,box=document.createElement('details'),title=document.createElement('summary');
- title.textContent='기초자료 등록 및 집회 준비';box.append(title);parent.append(box);
+ box.className='at-phone-preparation';
+ title.textContent='기초자료 등록 및 집회 준비';box.append(title);
+ parent.querySelector('.at-settings-menu')?.before(box);
+ if(!box.isConnected)parent.append(box);
  const status=document.createElement('p');status.setAttribute('role','status');
  const date=document.createElement('input');date.type='date';date.setAttribute('aria-label','준비할 집회일');
  let reviewed=null,busy=false;
