@@ -1,6 +1,15 @@
 // No Admin SDK, credential, or operational endpoint. All authority comes from
 // private, read-only instructions verified again by Firestore Rules.
 import {phoneEnd,phoneStepHash,typedPhoneStep} from './attendance-phone-plan-format.mjs';
+async function verifyPrivatePlan(plan){
+ if(plan?.schema!=='phone-private-plan-v1'||!Array.isArray(plan.steps)||plan.steps.length<1||plan.steps.length>4600)throw Error('PHONE_PLAN_FORMAT');
+  let expected=plan.rootHash;
+  for(const [i,step] of plan.steps.entries()){
+   if(step.index!==i||await phoneStepHash(step)!==expected)throw Error('PHONE_STEP_MISMATCH');
+   expected=step.nextHash;
+  }
+  if(expected!==phoneEnd)throw Error('PHONE_PLAN_INCOMPLETE');
+}
 export function createPhonePreparationCandidate({db,sdk,enabled=false}){
  if(!enabled||db.app.options.projectId!=='demo-atasst-draft-010')throw Error('PHONE_PREPARATION_DISABLED');
  const ref=(...parts)=>sdk.doc(db,...parts);
@@ -15,12 +24,7 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
   const a=await server(authority);
   if(!a||plan?.schema!=='phone-private-plan-v1'||plan.job!==a.job||plan.rootHash!==a.rootHash||
      plan.sourceSha!==a.sourceSha||plan.sourceRevision!==a.sourceRevision||plan.steps?.length!==a.count)throw Error('PHONE_PLAN_MISMATCH');
-  let expected=a.rootHash;
-  for(const [i,step] of plan.steps.entries()){
-   if(step.index!==i||await phoneStepHash(step)!==expected)throw Error('PHONE_STEP_MISMATCH');
-   expected=step.nextHash;
-  }
-  if(expected!==phoneEnd)throw Error('PHONE_PLAN_INCOMPLETE');
+  await verifyPrivatePlan(plan);
   for(const step of plan.steps){
    const path=ref('phonePreparationPlans',a.job,'steps',String(step.index));
    await sdk.runTransaction(db,async tx=>{
@@ -90,7 +94,7 @@ export function renderPhonePreparation(parent,client,session){
   const b=document.createElement('button');b.type='button';b.textContent=label;box.append(b);
   b.onclick=async()=>{if(busy||!same())return;busy=true;
    try{const message=await fn();if(same())status.textContent=message;}
-   catch{reviewed=null;if(same())status.textContent='승인 원본·연결 상태를 확인한 뒤 진행 상황을 다시 조회하세요.';}
+   catch{reviewed=null;packet=null;if(same())status.textContent='승인 원본·연결 상태를 확인한 뒤 진행 상황을 다시 조회하세요.';}
    finally{busy=false;}
   };
  }
@@ -103,7 +107,7 @@ export function renderPhonePreparation(parent,client,session){
   const input=JSON.parse(await chosen.text());
   const {preparePhonePacket}=await import('./attendance-phone-inventory-candidate.mjs');
   packet=input.schema==='phone-private-inventory-v1'?await preparePhonePacket(input):input;
-  if(packet.schema!=='phone-private-plan-v1'){packet=null;throw Error('PHONE_PLAN_FORMAT');}
+  await verifyPrivatePlan(packet);
   return '등록 대상 '+packet.steps.length+'건 · 대조할 SHA-256 '+packet.rootHash;
  });
  action('등록 계획 대조 및 적재',async()=>{

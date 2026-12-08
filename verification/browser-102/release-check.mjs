@@ -26,7 +26,18 @@ try{
  await page.goto('http://127.0.0.1:8788/');await page.locator('#login').click();
  await page.locator('.at-today').filter({hasText:'WEEKEND'}).waitFor();
  const button=name=>page.getByRole('button',{name,exact:true});
- if(reference){
+ if(process.env.ATASST_PHONE_PREP==='1'){
+  await button('설정').click();await page.getByText('기초자료 등록 및 집회 준비',{exact:true}).click();
+  await button('등록 이어서 진행').click();await page.getByText('먼저 승인된 등록 범위를 조회하세요.',{exact:true}).waitFor();
+  const packet=await page.evaluate(async()=>{
+   const {sealPhoneSteps}=await import('/attendance-phone-plan-format.mjs');
+   return {schema:'phone-private-plan-v1',job:'mobile-test',sourceSha:'a'.repeat(64),sourceRevision:1,...await sealPhoneSteps([{kind:'groups',key:'g1',parent:'',row:{group_id:'g1',group_name:'Synthetic',active_state:'ACTIVE'}}])};
+  });
+  await page.getByLabel('검토한 비공개 등록 계획').setInputFiles({name:'synthetic.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(packet))});
+  await button('원본과 등록 계획 사전 검토').click();await page.getByText('등록 대상 1건 · 대조할 SHA-256 '+packet.rootHash,{exact:true}).waitFor();
+  await button('등록 계획 대조 및 적재').click();await page.getByText('승인 원본·연결 상태를 확인한 뒤 진행 상황을 다시 조회하세요.',{exact:true}).waitFor();
+  console.log('PHONE BROWSER private plan review and missing approval rejection PASS');
+ }else if(reference){
   await button('설정').click();await page.locator('[data-settings-section="excel"]').click();
   const files=await page.evaluate(async()=>{
    const {workbook,SPECS}=globalThis.AtSourceIntake105;
