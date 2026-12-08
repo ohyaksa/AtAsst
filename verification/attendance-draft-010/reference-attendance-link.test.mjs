@@ -259,8 +259,18 @@ test('prepublish approved source; direct smartphone provisioning rejects stale W
  const f=x.flow,input=a=>({projectedApproval:true,meetingDate:x.day,meetingType:a.meetingType,selectedModes:[1],expectedReceiptId:a.receiptId,expectedFullSourceSha:a.fullSourceSha,expectedFullSourceRevision:a.fullSourceRevision});
  let approved=await f.inspectProjectedApproval(x.day);assert.equal(approved.receiptId,old.receiptId);
  await assert.rejects(x.provision());await f.inspect(x.day);
+ const oldBinding=(await db.doc('attendanceProjectedDays/'+x.day).get()).data(),manifest=(await db.doc('sparkManifestVersions/'+oldBinding.manifestSha).get()).data().manifest;
  await x.update();
- await assert.rejects(f.provision(input(approved),{confirmed:true}));await f.inspect(x.day);
+ await assert.rejects(f.inspectProjectedApproval(x.day),/PROJECTED_WORK_SOURCE_STALE/);
+ await assert.rejects(f.provision(input(approved),{confirmed:true}),/PROJECTED_WORK_SOURCE_STALE/);await f.inspect(x.day);
+ // Do not rely on the client-side check: a forged direct atomic bundle is
+ // still rejected by the mandatory prepared revision authority rule.
+ const m=oldBinding.meetingId,r=oldBinding.revisionId,day=x.day,p=oldBinding,b=sdk.writeBatch(x.d);
+ b.set(sdk.doc(x.d,'attendanceMeetings',m),{meeting_id:m,meeting_date:day,meeting_type:p.meetingType,active_revision_id:r,pending_revision_id:null,latest_finalized_revision_id:null});
+ b.set(sdk.doc(x.d,'attendanceMeetings',m,'attendanceRevisions',r),{meeting_id:m,revision_id:r,revision_no:1,state:'OPEN',version:0,item_document_count:0,source_sha256:p.projectionSha,roster_ids:manifest.roster_ids,seat_ids:manifest.seat_ids,selected_modes:[1],lock_contract:'spark-lock-v1',approved_manifest_sha256:p.manifestSha,approved_manifest_day:day,projected_source_receipt_id:p.receiptId,projected_legacy_source_sha256:p.legacySourceSha,projected_legacy_source_revision:p.legacySourceRevision});
+ b.set(sdk.doc(x.d,'attendanceMeetingDays',day),{date:day,meeting_type:p.meetingType,source_sha256:p.projectionSha,meeting_id:m,revision_id:r});
+ b.update(sdk.doc(x.d,'sparkSourceActivity','current'),{active_meeting_id:m,active_revision_id:r,version:1});
+ await assertFails(b.commit());
  assert.equal((await db.doc('attendanceMeetingDays/'+x.day).get()).exists,false);
  const next=await publish();assert.notEqual(next.receiptId,old.receiptId);
  approved=await f.inspectProjectedApproval(x.day);assert.equal(approved.receiptId,next.receiptId);
