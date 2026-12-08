@@ -503,3 +503,31 @@ test('typed edit materialization is exact, atomic, idempotent and prevents sourc
  assert.equal((await db.doc('excelReferenceLab/current/versions/'+old.talkRevision).get()).exists,true);
  assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
 });
+
+test('independent appointment version pinned atomically on prepared projected meeting, retained after later edit and historical reopen',async()=>{
+ const x=await seed('independent-pin',3),f=x.flow,latest=(await x.api.load({token:x.token})).sourceState;
+ const q={db,types,auth:getAuth(app),projectId:project,token:x.token,day:x.day,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,confirmed:true,enabled:true};
+ await prepareTypedAppointmentDayLab(q);
+ const session=()=>({uid:x.uid,same:()=>true}),typedReader=createTypedAppointmentCandidate({db:x.d,sdk,session,enabled:true}),reader=createDirectReferenceReaderCandidate({db:x.d,sdk,session,enabled:true});
+ const req={...q,meetingDate:x.day,meetingType:'WEEKEND'},staged=await stageAttendanceSourceProjectionLab(req),prepared=await publishProjectedDayLab({...req,receiptId:staged.receiptId});
+ const edit={day:x.day,sourceSha:latest.sha256,rowId:'r0',expectedRevision:0,expectedPersonId:'p1',personId:'p2',operationId:'independent-first',confirmed:true};
+ const old=await f.inspectProjectedApproval(x.day);assert.equal(old.appointmentPin.revision,0);
+ await typedReader.reassign(edit);
+ const input=a=>({projectedApproval:true,meetingDate:x.day,meetingType:'WEEKEND',selectedModes:[1],expectedReceiptId:a.receiptId,expectedFullSourceSha:a.fullSourceSha,expectedFullSourceRevision:a.fullSourceRevision,expectedAppointmentPin:a.appointmentPin});
+ await assert.rejects(f.provision(input(old),{confirmed:true}),/APPOINTMENT_PIN_CHANGED/);await f.inspect(x.day);
+ const approval=await f.inspectProjectedApproval(x.day);assert.equal(approval.receiptId,prepared.receiptId);assert.equal(approval.appointmentPin.revision,1);
+ const pinDoc=sdk.doc(x.d,'attendanceAppointmentPinsLab',x.day);await assertFails(sdk.setDoc(pinDoc,approval.appointmentPin));
+ let s=await f.provision(input(approval),{confirmed:true});
+ const pin=(await sdk.getDocFromServer(pinDoc)).data();assert.deepEqual(pin,approval.appointmentPin);
+ await assertFails(sdk.updateDoc(pinDoc,{revision:0}));await assertFails(sdk.deleteDoc(pinDoc));
+ const p=await f.pinnedInput(s),store=createObservationStore({db:x.d,sdk,getUid:()=>x.uid,sessionValid:u=>u===x.uid}),ctx=await store.connect(s.meetingId,s.revisionId,bindingFromSource(p.source,p.sourceSha,s.selectedModes));
+ await store.save(ctx,1,{counts:[1,0,0,0,0,0],expectedRevision:0,operationId:'independent-count'});
+ s=await f.lock(s,{confirmed:true});const review=await f.review(s);let proof;do{proof=await f.advanceProof(s,{steps:4});}while(!proof.observationProofComplete);
+ await f.close(s,{token:review.token,confirmed:true});
+ await typedReader.reassign({...edit,expectedRevision:1,expectedPersonId:'p2',personId:'p3',operationId:'independent-later'});
+ const historical=await reconstructTypedAppointmentAtPin({reader,typedReader,pin});assert.equal(historical.candidate.appointments[0].person_id,'p2');
+ assert.equal((await typedReader.inspect(edit)).rows.r0.person_id,'p3');
+ assert.equal((await x.api.load({token:x.token})).sourceState.sha256,latest.sha256);
+ s=await f.inspect(x.day);s=await f.beginReopen(s,{confirmed:true});assert.equal(s.state,'COPY_IN_PROGRESS');assert.deepEqual((await sdk.getDocFromServer(pinDoc)).data(),pin);
+ assert.equal((await f.readOfficial(x.day)).totals.total,1);
+});
