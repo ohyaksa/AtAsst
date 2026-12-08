@@ -522,6 +522,17 @@ test('independent appointment version pinned atomically on prepared projected me
  await assert.rejects(f.provision(input(old),{confirmed:true}),/APPOINTMENT_PIN_CHANGED/);await f.inspect(x.day);
  const approval=await f.inspectProjectedApproval(x.day);assert.equal(approval.receiptId,prepared.receiptId);assert.equal(approval.appointmentPin.revision,1);
  const pinDoc=sdk.doc(x.d,'attendanceAppointmentPinsLab',x.day);await assertFails(sdk.setDoc(pinDoc,approval.appointmentPin));
+ const p0=(await db.doc('attendanceProjectedDays/'+x.day).get()).data(),manifest=(await db.doc('sparkManifestVersions/'+p0.manifestSha).get()).data().manifest;
+ for(const forged of [null,{...approval.appointmentPin,revision:0,lastOperationId:null},{...approval.appointmentPin,talkRevision:99}]){
+  const m=p0.meetingId,r=p0.revisionId,day=x.day,b=sdk.writeBatch(x.d);
+  b.set(sdk.doc(x.d,'attendanceMeetings',m),{meeting_id:m,meeting_date:day,meeting_type:p0.meetingType,active_revision_id:r,pending_revision_id:null,latest_finalized_revision_id:null});
+  b.set(sdk.doc(x.d,'attendanceMeetings',m,'attendanceRevisions',r),{meeting_id:m,revision_id:r,revision_no:1,state:'OPEN',version:0,item_document_count:0,source_sha256:p0.projectionSha,roster_ids:manifest.roster_ids,seat_ids:manifest.seat_ids,selected_modes:[1],lock_contract:'spark-lock-v1',approved_manifest_sha256:p0.manifestSha,approved_manifest_day:day,projected_source_receipt_id:p0.receiptId,projected_legacy_source_sha256:p0.legacySourceSha,projected_legacy_source_revision:p0.legacySourceRevision});
+  b.set(sdk.doc(x.d,'attendanceMeetingDays',day),{date:day,meeting_type:p0.meetingType,source_sha256:p0.projectionSha,meeting_id:m,revision_id:r});
+  b.update(sdk.doc(x.d,'sparkSourceActivity','current'),{active_meeting_id:m,active_revision_id:r,version:1});
+  if(forged)b.set(pinDoc,forged);
+  await assertFails(b.commit());
+ }
+ assert.equal((await db.doc('attendanceMeetingDays/'+x.day).get()).exists,false);
  let s=await f.provision(input(approval),{confirmed:true});
  const pin=(await sdk.getDocFromServer(pinDoc)).data();assert.deepEqual(pin,approval.appointmentPin);
  await assertFails(sdk.updateDoc(pinDoc,{revision:0}));await assertFails(sdk.deleteDoc(pinDoc));
@@ -536,6 +547,23 @@ test('independent appointment version pinned atomically on prepared projected me
  assert.equal((await x.api.load({token:x.token})).sourceState.sha256,latest.sha256);
  s=await f.inspect(x.day);s=await f.beginReopen(s,{confirmed:true});assert.equal(s.state,'COPY_IN_PROGRESS');assert.deepEqual((await sdk.getDocFromServer(pinDoc)).data(),pin);
  assert.equal((await f.readOfficial(x.day)).totals.total,1);
+ s=await f.abandon(s,{confirmed:true});assert.equal(s.state,'CLOSED');
+ // Separate empty recovery target. Auth credentials are intentionally excluded.
+ const destination='demo-atasst-independent-recovery',targetApp=initializeApp({projectId:destination},'independent-recovery'),target=types.getFirestore(targetApp);
+ let targetEnv;
+ try{
+  const opts={db,types,projectId:project,quiescent:true},archive=await exportOperationalArchiveLab(opts),body=verifyOperationalArchiveLab(archive,opts);
+  const paths=new Set(body.documents.map(d=>d.path)),typedPath='typedAppointmentDaysLab/'+latest.sha256+'_'+x.day;
+  for(const p of ['attendanceAppointmentPinsLab/'+x.day,typedPath,typedPath+'/events/independent-first',typedPath+'/events/independent-later','excelReferenceLab/current/versions/1'])assert(paths.has(p),p);
+  const restored=await recoverOperationalArchiveLab(archive,{db:target,types,projectId:destination,quiescent:true,confirmed:true});assert(restored.verified);assert.equal(restored.authCredentialsIncluded,false);
+  targetEnv=await initializeTestEnvironment({projectId:destination,firestore:{host:'127.0.0.1',port:8080,rules:attendanceMembershipAuthorityRulesCandidate()}});
+  const d=targetEnv.authenticatedContext(x.uid,{auth_time:Math.floor(Date.now()/1000),firebase:{sign_in_provider:'google.com'}}).firestore();
+  const rr=createDirectReferenceReaderCandidate({db:d,sdk,session,enabled:true}),tt=createTypedAppointmentCandidate({db:d,sdk,session,enabled:true}),ii=createIndependentAppointmentReaderCandidate({reader:rr,typedReader:tt,db:d,sdk,session,enabled:true});
+  const restoredHistory=await ii.historical(x.day);assert.deepEqual(restoredHistory.pin,pin);assert.equal(restoredHistory.appointments[0].person_id,'p2');
+  assert.equal((await ii.month(x.day.slice(0,7))).appointments[0].person_id,'p3');
+  const ff=createAttendanceLifecycleWorkflow({db:d,sdk,enabled:true,session,canMutate:()=>false});assert.equal((await ff.readOfficial(x.day)).totals.total,1);
+  await assertFails(sdk.updateDoc(sdk.doc(d,'attendanceAppointmentPinsLab',x.day),{revision:2}));
+ }finally{await targetEnv?.cleanup();await target.terminate();await deleteApp(targetApp);}
 });
 
 test('typed monthly initial preparation resumes, preserves edited day and records explicit empty days',async()=>{
