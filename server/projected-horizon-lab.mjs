@@ -2,6 +2,7 @@
 // operational background service. No meeting is created by these operations.
 import {createHash} from 'node:crypto';
 import {createReferenceExcelLab} from './reference-excel-lab.mjs';
+import {prepareTypedAppointmentDayLab} from './typed-appointment-day-lab.mjs';
 import {stageAttendanceSourceProjectionLab} from './attendance-source-projection-lab.mjs';
 import {publishProjectedDayLab} from './projected-meeting-provision-lab.mjs';
 import {requireCurrentSession} from './account-session.mjs';
@@ -13,8 +14,8 @@ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
 const digest=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 export function createProjectedHorizonLab({db,types,auth,projectId,enabled=false}){
  const guard=()=>check(enabled===true&&db?.projectId===project&&projectId===project&&auth?.app?.options?.projectId===project&&process.env.ATASST_DRAFT_CONFIRM===project&&process.env.FIRESTORE_EMULATOR_HOST==='127.0.0.1:8080'&&process.env.FIREBASE_AUTH_EMULATOR_HOST==='127.0.0.1:9099','HORIZON_LAB_ONLY');
- async function preview({token,from,to,expectedSourceSha,expectedSourceRevision}){
-  guard();const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+ async function preview({token,from,to,expectedSourceSha,expectedSourceRevision,includeIndependentAppointments=false}){
+  guard();check(typeof includeIndependentAppointments==='boolean','HORIZON_INDEPENDENT_SCOPE');const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
   check(date(from)&&date(to)&&today<=from&&from<=to&&Date.parse(to)-Date.parse(from)<=124*86400000&&sha(expectedSourceSha)&&rev(expectedSourceRevision)&&expectedSourceRevision>0,'HORIZON_RANGE');
   const claims=await auth.verifyIdToken(token,true);check(id(claims.uid)&&claims.firebase?.sign_in_provider==='google.com','HORIZON_MASTER');
   const current=await createReferenceExcelLab({db,auth}).load({token});
@@ -30,21 +31,22 @@ export function createProjectedHorizonLab({db,types,auth,projectId,enabled=false
    check(days.length>=1&&days.length<=62&&new Set(days.map(d=>d.day)).size===days.length&&days.every(d=>date(d.day)&&typeof d.meetingType==='string'&&d.meetingType.trim()),'HORIZON_SCHEDULE');
    const states=await tx.getAll(...days.map(d=>db.doc('attendanceMeetingDays/'+d.day)));
    check(states.every(s=>!s.exists),'HORIZON_EXISTING_MEETING');
-   const plan={schema:'atasst-projected-horizon-lab-v1',actor:claims.uid,from,to,sourceSha:expectedSourceSha,sourceRevision:expectedSourceRevision,fence:{legacySourceSha:p.sha256,legacySourceRevision:p.revision,membershipEpoch:e.version,activityVersion:g.version},days};
+   const plan={schema:'atasst-projected-horizon-lab-v1',actor:claims.uid,from,to,includeIndependentAppointments,sourceSha:expectedSourceSha,sourceRevision:expectedSourceRevision,fence:{legacySourceSha:p.sha256,legacySourceRevision:p.revision,membershipEpoch:e.version,activityVersion:g.version},days};
    return {plan,digest:digest(plan),activationAllowed:false};
   },{readOnly:true});
  }
  async function prepare({token,plan,expectedDigest,startIndex=0,count=8,confirmed=false}){
   guard();check(confirmed===true&&plan?.schema==='atasst-projected-horizon-lab-v1'&&sha(expectedDigest)&&digest(plan)===expectedDigest&&rev(startIndex)&&Number.isSafeInteger(count)&&count>=1&&count<=8,'HORIZON_CONFIRMATION');
-  const verified=await preview({token,from:plan.from,to:plan.to,expectedSourceSha:plan.sourceSha,expectedSourceRevision:plan.sourceRevision});
+  const verified=await preview({token,from:plan.from,to:plan.to,expectedSourceSha:plan.sourceSha,expectedSourceRevision:plan.sourceRevision,includeIndependentAppointments:plan.includeIndependentAppointments});
   check(verified.digest===expectedDigest&&startIndex<plan.days.length,'HORIZON_PLAN_STALE');
   const completed=[];let nextIndex=startIndex;
   try{
    for(const d of plan.days.slice(startIndex,startIndex+count)){
     const q={db,types,auth,projectId,token,expectedSourceSha:plan.sourceSha,expectedSourceRevision:plan.sourceRevision,expectedFence:plan.fence,meetingDate:d.day,meetingType:d.meetingType,confirmed:true,enabled:true};
-    const staged=await stageAttendanceSourceProjectionLab(q),prepared=await publishProjectedDayLab({...q,receiptId:staged.receiptId});
+    const typed=plan.includeIndependentAppointments?await prepareTypedAppointmentDayLab({...q,day:d.day,allowExisting:true}):null;
+    const staged=await stageAttendanceSourceProjectionLab(q),prepared=await publishProjectedDayLab({...q,receiptId:staged.receiptId,independentAppointmentsRequired:plan.includeIndependentAppointments===true});
     check(prepared.preparedOnly===true&&prepared.receiptId===staged.receiptId,'HORIZON_READBACK');
-    completed.push({day:d.day,receiptId:prepared.receiptId,projectionSha:prepared.projectionSha});nextIndex++;
+    completed.push({day:d.day,receiptId:prepared.receiptId,projectionSha:prepared.projectionSha,...(typed?{appointmentRevision:typed.record.revision,independentRequired:true}:{})});nextIndex++;
    }
   }catch(e){throw Object.assign(Error('HORIZON_PARTIAL_STOP'),{cause:e,nextIndex,completed});}
   return {nextIndex,completed,totalDays:plan.days.length,requestedRangeComplete:nextIndex===Math.min(startIndex+count,plan.days.length),activationAllowed:false};

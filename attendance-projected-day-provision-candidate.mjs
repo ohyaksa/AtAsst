@@ -16,7 +16,7 @@ export function createProjectedDayProvisionCandidate({db,sdk,getUid,sessionValid
  const approvalRef=d=>ref('attendanceProjectedDays',d),sourceRef=ref('sourceImportState','current'),epochRef=ref('sparkMembershipEpoch','current'),gateRef=ref('sparkSourceActivity','current'),workRef=ref('excelReferenceLab','current');
  const typedRef=p=>ref('typedAppointmentDaysLab',appointmentDayKey(p.fullSourceSha,p.day)),pinRef=day=>ref('attendanceAppointmentPinsLab',day);
  function appointmentPin(p,work,t){
-  if(t===null)return null;
+  if(t===null){check(p.independentAppointmentsRequired!==true,'PROJECTED_INDEPENDENT_DAY_REQUIRED');return null;}
   check(t.schema==='atasst-typed-appointment-day-lab-v1'&&t.day===p.day&&t.meetingType===p.meetingType&&t.sourceSha===p.fullSourceSha&&t.sourceRevision===p.fullSourceRevision&&t.membershipEpoch===p.membershipEpoch&&Number.isSafeInteger(t.revision)&&t.revision>=0&&t.revision<=300&&(t.revision===0?t.lastOperationId===null:id(t.lastOperationId))&&Number.isSafeInteger(work.talkRevision)&&work.talkRevision>=1,'PROJECTED_APPOINTMENT_PIN_INVALID');
   return {schema:'atasst-meeting-appointment-pin-lab-v1',day:p.day,meetingId:p.meetingId,sourceSha:p.fullSourceSha,sourceRevision:p.fullSourceRevision,talkRevision:work.talkRevision,membershipEpoch:p.membershipEpoch,revision:t.revision,lastOperationId:t.lastOperationId};
  }

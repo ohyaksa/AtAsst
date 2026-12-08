@@ -272,7 +272,7 @@ export function attendanceMembershipAuthorityRulesCandidate(){
   }
   function independentAppointmentPinReady(day,p){
    let k=typedDayPath(appointmentTypedKey(p));let a=appointmentPinPath(day);
-   return !exists(a) && (!exists(k)?!existsAfter(a):(getAfter(k).data==get(k).data && appointmentPinShape(day,p,get(k).data,getAfter(a).data)));
+   return !exists(a) && (!exists(k)?p.get('independentAppointmentsRequired',false)!=true && !existsAfter(a):(getAfter(k).data==get(k).data && appointmentPinShape(day,p,get(k).data,getAfter(a).data)));
   }
   match /attendanceAppointmentPinsLab/{day}{
    allow get: if master();
