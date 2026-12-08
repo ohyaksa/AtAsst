@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - 'verification/source-intake-105/**'
+      - 'source-intake-105.js'
+      - 'atasst-settings.js'
       - '.github/workflows/atasst-source-intake-105.yml'
 permissions:
   contents: read
