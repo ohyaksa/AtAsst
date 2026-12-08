@@ -234,14 +234,24 @@ export function renderPhonePreparation(parent,client,session){
  const progress=p=>'등록 '+p.next+' / '+p.total+(p.ready?' · 검증 완료':' · 준비 중');
  const file=document.createElement('input');file.type='file';file.accept='.json';file.setAttribute('aria-label','검토한 비공개 등록 계획');box.append(file);
  let packet=null,inventory=null;
- file.onchange=()=>{packet=null;inventory=null;reviewed=null;};
+ const evidenceFile=document.createElement('input');evidenceFile.type='file';evidenceFile.accept='.xlsx';evidenceFile.setAttribute('aria-label','최초 소속 이력 Excel');box.append(evidenceFile);
+ const resetFiles=()=>{packet=null;inventory=null;reviewed=null;};file.onchange=evidenceFile.onchange=resetFiles;
+ action('소속 이력 Excel 양식 다운로드',async()=>{
+  if(!globalThis.AtSourceIntake105)throw Error('PHONE_EVIDENCE_UNAVAILABLE');
+  const blob=globalThis.AtSourceIntake105.exportMembershipEvidenceTemplate(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='AtAsst_최초_소속이력_v1.xlsx';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);return '전용 양식 다운로드 · 확인한 소속 이력만 입력하세요.';
+ });
  action('원본과 등록 계획 사전 검토',async()=>{
   const chosen=file.files?.[0];if(!chosen||chosen.size>8*1024*1024)return '8MiB 이하의 비공개 자료를 선택하세요.';
-  const input=JSON.parse(await chosen.text());
-  const {preparePhonePacket}=await import('./attendance-phone-inventory-candidate.mjs');
+  let input=JSON.parse(await chosen.text());
+  const evidence=evidenceFile.files?.[0]??null;
+  const {preparePhonePacket,attachMembershipEvidence}=await import('./attendance-phone-inventory-candidate.mjs');
+  if(evidence){
+   if(evidence.size>8*1024*1024||!globalThis.AtSourceIntake105)throw Error('PHONE_EVIDENCE_LIMIT');
+   input=await attachMembershipEvidence(input,await globalThis.AtSourceIntake105.readXlsx(await evidence.arrayBuffer(),null,{membershipEvidence:true}));
+  }
   const candidate=input.schema==='phone-private-inventory-v1'?await preparePhonePacket(input):input;
   await verifyPrivatePlan(candidate);
-  if(!same()||file.files?.[0]!==chosen)throw Error('PHONE_REVIEW_CHANGED');
+  if(!same()||file.files?.[0]!==chosen||(evidenceFile.files?.[0]??null)!==evidence)throw Error('PHONE_REVIEW_CHANGED');
   packet=candidate;inventory=input.schema==='phone-private-inventory-v1'?input:null;
   return '등록 대상 '+packet.steps.length+'건 · 대조할 SHA-256 '+packet.rootHash;
  });
@@ -251,10 +261,10 @@ export function renderPhonePreparation(parent,client,session){
   if(busy||!same()||approve.hidden)return;
   if(!inventory||!packet||inventory.actorUid===uid){status.textContent='등록 담당자와 다른 검토자가 비공개 원본을 먼저 대조해야 합니다.';return;}
   if(!confirm('실제 원본·기존 성원과 계정·소속 증빙의 전체 범위를 독립적으로 대조했습니까? '+packet.steps.length+'건, SHA-256 '+packet.rootHash))return;
-  busy=true;file.disabled=true;
+  busy=true;file.disabled=evidenceFile.disabled=true;
   try{const result=await client.approveInitial({inventory,reviewerUid:uid,confirmed:true,stillCurrent:same});if(same())status.textContent='독립 승인 완료 · '+result.count+'건 · '+result.rootHash;}
   catch{if(same())status.textContent='승인하지 못했습니다. 보호 승인 정보와 현재 원본을 다시 확인하세요.';}
-  finally{busy=false;file.disabled=false;}
+  finally{busy=false;file.disabled=evidenceFile.disabled=false;}
  };
  client.reviewerStatus(uid).then(ok=>{if(same()&&box.isConnected){approve.hidden=!ok;reviewStatus.textContent=ok?'독립 검토자 확인 · 원본 대조 필요':'독립 검토자 권한 없음';}}).catch(()=>{if(same())reviewStatus.textContent='독립 검토자 권한 미확인';});
  action('등록 계획 대조 및 적재',async()=>{
