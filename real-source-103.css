@@ -326,3 +326,9 @@
 /* Explicitly preserve the hidden state despite the phone button display rule. */
 #panel .at-phone-preparation>button[hidden]{display:none!important}
 #panel .at-phone-preparation>textarea{box-sizing:border-box;width:100%;min-width:0;max-width:100%;font-size:16px}
+
+/* Approved duplicate-duty indicator; expand inline, no modal or write. */
+#panel .at-appointment-multiple{display:inline;position:relative;margin-inline-start:4px}
+#panel button.at-appointment-multiple-badge{display:inline-flex;align-items:center;justify-content:center;width:auto;min-width:28px;min-height:28px;padding:2px 7px;margin:0;border:1px solid #dd9c49;border-radius:999px;background:#fff0d7;color:#874500;font-size:12px;font-weight:700;vertical-align:middle;box-shadow:none}
+#panel .at-appointment-multiple-detail{display:flex;flex-direction:column;gap:4px;margin:4px 0;padding:6px;border:1px solid #dd9c49;border-radius:6px;background:#fff8ed;color:#633800;overflow-wrap:anywhere;font-size:12px}
+#panel .at-appointment-multiple-detail[hidden]{display:none!important}

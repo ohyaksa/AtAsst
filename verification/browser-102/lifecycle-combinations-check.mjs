@@ -29,6 +29,7 @@ try{
    await page.goto('http://127.0.0.1:8788/');await page.locator('#login').click();
    await page.locator('.at-today').filter({hasText:'WEEKEND'}).waitFor();
    if(projected){
+    const badge=await page.evaluate(()=>{const api=globalThis.AtRealSource103,make=(tag,t,c)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;if(c)e.className=c;return e;},rows=[{date:'2035-01-01',person_id:'p1',assignment_text:'사회'},{date:'2035-01-01',person_id:'p1',assignment_text:'실내 안내'},{date:'2035-01-01',person_id:'p1',assignment_text:'음향'},{date:'2035-01-02',person_id:'p1',assignment_text:'사회'},{date:'2035-01-01',person_id:'p2',assignment_text:'사회'}],index=api.multipleAppointments(rows),line=make('p','가상 성원');api.appendAppointmentBadge(line,{index,day:'2035-01-01',personId:'p1',name:'가상 성원',make});const b=line.querySelector('button'),d=line.querySelector('.at-appointment-multiple-detail'),hidden=d.hidden;b.click();const result={count:b.textContent,hidden,expanded:!d.hidden,details:d.textContent,other:index.get(JSON.stringify(['2035-01-01','p2'])).size};b.click();result.closed=d.hidden;return result;});assert.equal(badge.count,'3');assert(badge.hidden&&badge.expanded&&badge.closed&&badge.details.includes('실내 안내')&&badge.details.includes('음향')&&badge.other===1);
     await b('임명관리').click();await page.getByText('합성 갱신 임명 · 시험 성원',{exact:true}).waitFor();
     assert.equal(await page.getByText('합성 원래 임명 · 시험 성원',{exact:true}).count(),0);
     await page.getByText('독립 임명자료 버전 0 · 격리 시험',{exact:true}).waitFor();
@@ -90,7 +91,7 @@ try{
     const upload={name:'edited-synthetic-weekend.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(edited)};
     await file.setInputFiles(upload);await b('Excel 변경 검토').click();await page.getByText(/시험 성원 둘 → 시험 성원$/).waitFor();await b('담당자 교체 확정').click();
     await page.getByText('독립 임명자료 버전 2 · 격리 시험',{exact:true}).waitFor();
-    await file.setInputFiles(upload);await b('Excel 변경 검토').click();await page.getByText('검토 중단 · 최신 월별 파일, 담당자 한 명 교체 여부를 확인하세요.',{exact:true}).waitFor();assert.equal(await b('담당자 교체 확정').isDisabled(),true);
+    await file.setInputFiles(upload);await b('Excel 변경 검토').click();await page.getByText('검토 중단 · 최신 월별 파일과 담당자 교체 내용을 확인하세요.',{exact:true}).waitFor();assert.equal(await b('담당자 교체 확정').isDisabled(),true);
     console.log('INDEPENDENT EXCEL FOUR LAYOUTS AND STALE REJECTION PASS');await b('당시 임명자료 조회').click();await page.getByText('집회 당시 임명자료 버전 1',{exact:true}).waitFor();await page.getByText('당시: 합성 갱신 임명 · 시험 성원 둘',{exact:true}).waitFor();console.log('INDEPENDENT APPOINTMENT UI CURRENT AND HISTORICAL PASS');}
    console.log('SPARK COMBINATION '+modes.join('+')+' PASS');
   }catch(e){console.error('COMBINATION '+modes.join('+'),(await page.locator('body').innerText()).slice(-4000));throw e;}
