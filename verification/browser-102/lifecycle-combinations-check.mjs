@@ -31,6 +31,10 @@ try{
    if(projected){
     await b('임명관리').click();await page.getByText('합성 갱신 임명 · 시험 성원',{exact:true}).waitFor();
     assert.equal(await page.getByText('합성 원래 임명 · 시험 성원',{exact:true}).count(),0);
+    await page.getByText('독립 임명자료 버전 0 · 격리 시험',{exact:true}).waitFor();
+    await page.getByText('임명 수정',{exact:true}).click();await page.getByLabel('담당 성원',{exact:true}).selectOption('lab2');
+    await b('월별 임명 저장').click();await page.getByText('합성 갱신 임명 · 시험 성원 둘',{exact:true}).waitFor();
+    await page.getByText('독립 임명자료 버전 1 · 격리 시험',{exact:true}).waitFor();
     await b('참석관리').click();
    }
    if(modes[0]!==2)await b(names[modes[0]]).click();
@@ -39,16 +43,17 @@ try{
     for(const n of modes.slice(1))await page.locator('.at-mode-options input').nth(n-1).check();
    }
    assert.equal(await page.locator('.at-mode-options summary').textContent(),'동시 사용 설정 · '+modes.join('+'));
-   await click('집회 상태 조회','미생성');if(projected)await page.getByText('사전 승인 원본 · WEEKEND · 기초자료 버전 2',{exact:true}).waitFor();await click('신규 집회 생성','신규 집회 생성 완료');await click('집회 입력 원본 연결','원본 연결 완료');
+   await click('집회 상태 조회','미생성');if(projected){await page.getByText('사전 승인 원본 · WEEKEND · 기초자료 버전 2',{exact:true}).waitFor();await page.getByText('독립 임명자료 버전 1 · 집회 생성 시 고정',{exact:true}).waitFor();}await click('신규 집회 생성','신규 집회 생성 완료');await click('집회 입력 원본 연결','원본 연결 완료');
    for(const n of modes){
     if(await b(names[n]).getAttribute('aria-pressed')!=='true')await b(names[n]).click();
     await b('선택 집회 기록 연결').click();await sync.filter({hasText:'서버 임시 기록 연결 · 모드 '+n}).waitFor();
-    if(n===1)await b('왼쪽 청중석 증가').click();
-    if(n===2)await b('시험 성원 대면').click();
+    if(n===1){await b('왼쪽 청중석 증가').click();if(projected)await b('가운데 청중석 증가').click();}
+    if(n===2){await b('시험 성원 대면').click();if(projected)await b('시험 성원 둘 대면').click();}
     if(n===3){
      await page.locator('[data-seat-id="s0"]').click();
      await page.locator('#real-picker [data-person-id="lab"]').click();
      await page.locator('#real-picker').getByRole('button',{name:'완료',exact:true}).click();
+     if(projected){await page.locator('[data-seat-id="s1"]').click();await page.locator('#real-picker [data-person-id="lab2"]').click();await page.locator('#real-picker').getByRole('button',{name:'완료',exact:true}).click();}
     }
     if(n!==1){
      await page.locator('[data-guest-mode="'+n+'"] summary').click();
@@ -62,7 +67,8 @@ try{
    assert.equal(await b('공식 참석 확정').isDisabled(),true);
    for(let j=0;j<30&&await b('공식 참석 확정').isDisabled();j++)await click('검증 증빙 진행','검증 증빙');
    await click('공식 참석 확정','공식 확정 완료');
-   await page.getByText('공식 기록: 버전 rev-1 · 총 1명',{exact:true}).waitFor();
+   await page.getByText('공식 기록: 버전 rev-1 · 총 '+(projected?2:1)+'명',{exact:true}).waitFor();
+   if(projected){await b('임명관리').click();await page.getByText('합성 갱신 임명 · 시험 성원 둘',{exact:true}).waitFor();await page.getByText('임명 수정',{exact:true}).click();await page.getByLabel('담당 성원',{exact:true}).selectOption('lab');await b('월별 임명 저장').click();await page.getByText('독립 임명자료 버전 2 · 격리 시험',{exact:true}).waitFor();await b('당시 임명자료 조회').click();await page.getByText('집회 당시 임명자료 버전 1',{exact:true}).waitFor();await page.getByText('당시: 합성 갱신 임명 · 시험 성원 둘',{exact:true}).waitFor();console.log('INDEPENDENT APPOINTMENT UI CURRENT AND HISTORICAL PASS');}
    console.log('SPARK COMBINATION '+modes.join('+')+' PASS');
   }catch(e){console.error('COMBINATION '+modes.join('+'),(await page.locator('body').innerText()).slice(-4000));throw e;}
   finally{await ctx.close();}
