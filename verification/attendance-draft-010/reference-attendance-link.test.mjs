@@ -752,5 +752,13 @@ test('option A integrated horizon prepares typed and attendance days, preserves 
   b.update(sdk.doc(x.d,'sparkSourceActivity','current'),{active_meeting_id:m,active_revision_id:r,version:1});await assertFails(b.commit());
  }finally{await path.create(before);}
  await f.inspect(x.day);const fresh=await f.inspectProjectedApproval(x.day);
- const s=await f.provision({projectedApproval:true,meetingDate:x.day,meetingType:'WEEKEND',selectedModes:[1],expectedReceiptId:fresh.receiptId,expectedFullSourceSha:fresh.fullSourceSha,expectedFullSourceRevision:fresh.fullSourceRevision,expectedAppointmentPin:fresh.appointmentPin},{confirmed:true});assert.equal(s.state,'OPEN');assert.equal((await db.doc('attendanceAppointmentPinsLab/'+x.day).get()).data().revision,1);
+ let s=await f.provision({projectedApproval:true,meetingDate:x.day,meetingType:'WEEKEND',selectedModes:[1,2,3],expectedReceiptId:fresh.receiptId,expectedFullSourceSha:fresh.fullSourceSha,expectedFullSourceRevision:fresh.fullSourceRevision,expectedAppointmentPin:fresh.appointmentPin},{confirmed:true});assert.equal(s.state,'OPEN');assert.equal((await db.doc('attendanceAppointmentPinsLab/'+x.day).get()).data().revision,1);
+ // Exact projected initial authority, three selected modes. Lock before any
+ // observations must still be authorized without relying on legacy SHA match.
+ const path2=db.doc('attendanceProjectedDays/'+x.day),p2=(await path2.get()).data();
+ await path2.update({receiptId:'0'.repeat(64)});
+ try{await assert.rejects(f.lock(s,{confirmed:true}));}finally{await path2.set(p2);}
+ s=await f.inspect(x.day);s=await f.lock(s,{confirmed:true});assert.equal(s.state,'LOCKED_REVIEW');
+ s=await f.abort(s,{confirmed:true});assert.equal(s.state,'OPEN');
+ assert.equal((await db.doc('attendanceAppointmentPinsLab/'+x.day).get()).data().revision,1);
 });
