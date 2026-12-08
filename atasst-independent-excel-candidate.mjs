@@ -4,6 +4,7 @@
 import {expandProgramRows,isLegacyPublicTalkAssignment} from './atasst-final-excel-candidate.mjs';
 import {expandDutyRows} from './public-talk-db-candidate.mjs';
 import './source-intake-105.js';
+import {buildFutureAppointmentPacket} from './atasst-future-appointment-packet-candidate.mjs';
 const check=(v,c)=>{if(!v)throw Error(c)},scopes=['program_weekday','program_weekend','guides','sound'];
 const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
 const eq=(a,b)=>JSON.stringify(stable(a))===JSON.stringify(stable(b));
@@ -13,9 +14,9 @@ const key=(a,scope)=>JSON.stringify([a.date,a.meeting_type,role(a,scope),a.perso
 const talkKey=a=>JSON.stringify([a.date,a.congregation,a.speaker_name,Number(a.topic_number)]);
 const inventory=(rows,keyFn)=>{const m=new Map();for(const a of rows){const k=keyFn(a);check(!m.has(k),'INDEPENDENT_EXCEL_DUPLICATE');m.set(k,a);}return m};
 export function createIndependentExcelCandidate({reader,session,enabled=false,intake=globalThis.AtSourceIntake105,operationId=()=>crypto.randomUUID()}={}){
- let pending=null,busy=false,generation=0;
+ let pending=null,structuralPending=null,busy=false,generation=0;
  const guard=g=>check(enabled===true&&g?.uid&&g.same(),'INDEPENDENT_EXCEL_SESSION');
- function clear(){pending=null;generation++;}
+ function clear(){pending=null;structuralPending=null;generation++;}
  async function snapshot(g,period,scope){
   guard(g);check(scopes.includes(scope)&&/^\d{4}-(0[1-9]|1[0-2])$/.test(period),'INDEPENDENT_EXCEL_SCOPE');
   const x=await reader.month(period);guard(g);
@@ -50,7 +51,10 @@ export function createIndependentExcelCandidate({reader,session,enabled=false,in
     const names=new Map(x.people.map(p=>[p.person_id,p.display_name])),today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),removedSet=new Set(removed),next=[...x.appointments.filter(a=>!removedSet.has(a)),...added];
     // The structure preview does not infer deletion permission or issue a write token.
     const multiple=globalThis.AtRealSource103.multipleAppointments(next),describe=(a,action)=>({action,day:a.date,assignment:a.assignment_text,name:names.get(a.person_id)??'확인 필요',past:a.date<today,legacy:isLegacyPublicTalkAssignment(a.assignment_text),multipleCount:multiple.get(JSON.stringify([a.date,a.person_id]))?.size??0});
-    return {state:'STRUCTURAL_REVIEW_ONLY',writes:0,saveAllowed:false,month:period,scope,sourceSha:x.binding.sourceSha,digest:sha,added:added.map(a=>describe(a,'ADD')),removed:removed.map(a=>describe(a,'REMOVE')),affectedDates:[...new Set([...removed,...added].map(a=>a.date))].sort(),emptyReplacement:incoming.length===0};
+    const selectionId=operationId(),items=[...added.map((a,i)=>({id:'a'+i,row:a,action:'ADD'})),...removed.map((a,i)=>({id:'c'+i,row:a,action:'CANCEL'}))];
+    const visible=items.map(item=>({...describe(item.row,item.action==='ADD'?'ADD':'REMOVE'),id:item.id,selectable:item.row.date>today&&!!x.independentDays[item.row.date]&&!isLegacyPublicTalkAssignment(item.row.assignment_text)&&(item.action==='ADD'||(incoming.length>0&&x.independentDays[item.row.date].editableIds.includes('r'+x.appointments.filter(a=>a.date===item.row.date).indexOf(item.row))))}));
+    structuralPending={selectionId,g,n,period,scope,sha,items,visible};
+    return {state:'STRUCTURAL_REVIEW_ONLY',writes:0,saveAllowed:false,selectionId,month:period,scope,sourceSha:x.binding.sourceSha,digest:sha,added:visible.filter(a=>a.action==='ADD'),removed:visible.filter(a=>a.action==='REMOVE'),affectedDates:[...new Set([...removed,...added].map(a=>a.date))].sort(),emptyReplacement:incoming.length===0};
    }
    check(removed.length===added.length&&removed.length>=1&&removed.length<=100,'INDEPENDENT_EXCEL_SINGLE_REASSIGN_ONLY');
    const names=new Map(x.people.map(p=>[p.person_id,p.display_name])),token=operationId(),edits=[],changes=[];
@@ -73,6 +77,21 @@ export function createIndependentExcelCandidate({reader,session,enabled=false,in
    const chunks=[];for(const a of edits){const last=chunks.at(-1);if(last?.length===1&&last[0].day!==a.day)last.push(a);else chunks.push([a]);}
    pending={token,g,n,period,scope,sha,edits,chunks};return {state:'PREVIEW',token,...changes[0],changes,writes:0,atomic:chunks.length===1,chunks:chunks.length};
   }finally{busy=false}
+ }
+ async function selectStructural({selectionId,selectedIds,reason,confirmed=false}){
+  const g=session();guard(g);const p=structuralPending;
+  check(!busy&&confirmed===true&&p&&p.selectionId===selectionId&&p.g.uid===g.uid&&p.g.same()&&p.n===generation&&Array.isArray(selectedIds)&&selectedIds.length>=1&&selectedIds.length<=100&&new Set(selectedIds).size===selectedIds.length,'INDEPENDENT_STRUCTURE_SELECTION');
+  busy=true;structuralPending=null;
+  try{
+   const {x,sha}=await snapshot(g,p.period,p.scope);check(sha===p.sha&&generation===p.n,'INDEPENDENT_EXCEL_STALE');
+   const operations=selectedIds.map(id=>{
+    const item=p.items.find(a=>a.id===id);check(item&&p.visible.find(a=>a.id===id)?.selectable===true,'INDEPENDENT_STRUCTURE_SELECTION');
+    const a=item.row,base={action:item.action,day:a.date,reason};
+    if(item.action==='ADD')return {...base,personId:a.person_id,assignment:a.assignment_text};
+    const i=x.appointments.filter(v=>v.date===a.date).findIndex(v=>eq(v,a));check(i>=0,'INDEPENDENT_STRUCTURE_ROW_STALE');return {...base,rowId:'r'+i};
+   });
+   const packet=await buildFutureAppointmentPacket({month:x,actor:g.uid,operations});guard(g);check(generation===p.n,'INDEPENDENT_EXCEL_STALE');return packet;
+  }finally{busy=false;}
  }
  async function apply(token,{confirmed=false}={}){
   const g=session();guard(g);check(!busy,'INDEPENDENT_EXCEL_BUSY');busy=true;const p=pending;pending=null;
@@ -101,5 +120,6 @@ export function createIndependentExcelCandidate({reader,session,enabled=false,in
    return {state:'REASSIGNED_LAB_ONLY',revision:results[0].revision,operationId:results[0].operationId,count:results.length,results};
   }finally{busy=false}
  }
- return Object.freeze({exportMonth,preview,previewStructural:(period,scope,input)=>preview(period,scope,input,{structuralOnly:true}),apply,clear});
+ async function manualStructural({month,operation,confirmed=false}){const g=session();guard(g);check(!busy&&confirmed===true,'INDEPENDENT_STRUCTURE_SELECTION');busy=true;const n=generation;try{const x=await reader.month(month.month);guard(g);check(n===generation&&eq(x,month),'INDEPENDENT_EXCEL_STALE');const packet=await buildFutureAppointmentPacket({month:x,actor:g.uid,operations:[operation]});guard(g);check(n===generation,'INDEPENDENT_EXCEL_STALE');return packet;}finally{busy=false;}}
+ return Object.freeze({manualStructural,exportMonth,preview,previewStructural:(period,scope,input)=>preview(period,scope,input,{structuralOnly:true}),selectStructural,apply,clear});
 }
