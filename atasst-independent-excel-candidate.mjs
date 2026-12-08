@@ -1,5 +1,5 @@
 // Option A: approved four appointment workbook layouts, exact monthly basis.
-// Up to two existing ordinary assignments, one per date, may change atomically. No import
+// Monthly ordinary assignments, one per date, commit in verified two-day chunks. No import
 // may silently overwrite another day, delete/add rows or change public talks.
 import {expandProgramRows,isLegacyPublicTalkAssignment} from './atasst-final-excel-candidate.mjs';
 import {expandDutyRows} from './public-talk-db-candidate.mjs';
@@ -24,7 +24,7 @@ export function createIndependentExcelCandidate({reader,session,enabled=false,in
  }
  async function exportMonth(period,scope){
   const g=session();guard(g);const n=generation,{x,sha}=await snapshot(g,period,scope);
-  const blob=await intake.exportReferencePart({source:x,talk:{assignments:x.talks}},scope,[['independent_month',period],['independent_digest',sha],['주의','월별 현재 임명자료 · 비공개 보관 · 날짜별 담당자 1명씩 최대 2건 동시 교체 · 백업/전체복원 파일 아님']]);
+  const blob=await intake.exportReferencePart({source:x,talk:{assignments:x.talks}},scope,[['independent_month',period],['independent_digest',sha],['주의','월별 현재 임명자료 · 비공개 보관 · 날짜별 담당자 1명씩 월 단위 교체 · 최대 2건씩 순차 저장 · 백업/전체복원 파일 아님']]);
   const after=await snapshot(g,period,scope);guard(g);check(n===generation&&after.sha===sha,'INDEPENDENT_EXCEL_STALE');
   return {blob,month:period,scope,digest:sha,filename:'AtAsst_'+period+'_'+scope+'.xlsx'};
  }
@@ -45,7 +45,7 @@ export function createIndependentExcelCandidate({reader,session,enabled=false,in
    const removed=[...a].filter(([k])=>!b.has(k)).map(([,v])=>v),added=[...b].filter(([k])=>!a.has(k)).map(([,v])=>v);
    const again=await snapshot(g,period,scope);guard(g);check(n===generation&&again.sha===sha,'INDEPENDENT_EXCEL_STALE');
    if(!removed.length&&!added.length)return {state:'UNCHANGED',writes:0};
-   check(removed.length===added.length&&removed.length>=1&&removed.length<=2&&new Set(removed.map(a=>a.date)).size===removed.length&&new Set(added.map(a=>a.date)).size===added.length,'INDEPENDENT_EXCEL_SINGLE_REASSIGN_ONLY');
+   check(removed.length===added.length&&removed.length>=1&&removed.length<=31&&new Set(removed.map(a=>a.date)).size===removed.length&&new Set(added.map(a=>a.date)).size===added.length,'INDEPENDENT_EXCEL_SINGLE_REASSIGN_ONLY');
    const names=new Map(x.people.map(p=>[p.person_id,p.display_name])),token=operationId(),edits=[],changes=[];
    for(const from of removed.sort((a,b)=>a.date.localeCompare(b.date))){
     const day=from.date,to=added.find(a=>a.date===day);
@@ -55,7 +55,7 @@ export function createIndependentExcelCandidate({reader,session,enabled=false,in
     edits.push({day,sourceSha:d.sourceSha,rowId,expectedRevision:d.revision,expectedPersonId:from.person_id,personId:to.person_id,operationId:operationId(),confirmed:true});
     changes.push({day,assignment:from.assignment_text,before:names.get(from.person_id),after:names.get(to.person_id)});
    }
-   pending={token,g,n,period,scope,sha,edits};return {state:'PREVIEW',token,...changes[0],changes,writes:0};
+   pending={token,g,n,period,scope,sha,edits};return {state:'PREVIEW',token,...changes[0],changes,writes:0,atomic:edits.length<=2,chunks:Math.ceil(edits.length/2)};
   }finally{busy=false}
  }
  async function apply(token,{confirmed=false}={}){
@@ -63,9 +63,26 @@ export function createIndependentExcelCandidate({reader,session,enabled=false,in
   try{
    check(confirmed===true&&p?.token===token&&p.g.uid===g.uid&&p.g.same()&&p.n===generation,'INDEPENDENT_EXCEL_PREVIEW_REQUIRED');
    const before=await snapshot(g,p.period,p.scope);check(before.sha===p.sha&&p.n===generation,'INDEPENDENT_EXCEL_STALE');
-   const results=p.edits.length===1?[await reader.reassignAppointment(p.edits[0])]:(await reader.reassignAppointments({edits:p.edits,confirmed:true})).results;guard(g);
-   const {x}=await snapshot(g,p.period,p.scope);
-   for(const [i,a] of p.edits.entries()){const row=x.appointments.filter(v=>v.date===a.day)[Number(a.rowId.slice(1))];check(p.n===generation&&row?.person_id===a.personId&&x.independentDays[a.day]?.revision===results[i].revision,'INDEPENDENT_EXCEL_COMMIT_UNKNOWN');}
+   const results=[],expected=structuredClone(before.x);
+   for(let i=0;i<p.edits.length;i+=2){
+    const edits=p.edits.slice(i,i+2);
+    try{
+     guard(g);check(p.n===generation,'INDEPENDENT_EXCEL_STALE');
+     if(i>0){const fresh=await snapshot(g,p.period,p.scope);check(eq(fresh.x,expected)&&p.n===generation,'INDEPENDENT_EXCEL_STALE');}
+     const saved=edits.length===1?[await reader.reassignAppointment(edits[0])]:(await reader.reassignAppointments({edits,confirmed:true})).results;
+     guard(g);check(saved.length===edits.length,'INDEPENDENT_EXCEL_COMMIT_UNKNOWN');
+     for(const [j,a] of edits.entries()){
+      const row=expected.appointments.filter(v=>v.date===a.day)[Number(a.rowId.slice(1))],d=expected.independentDays[a.day];
+      check(row?.person_id===a.expectedPersonId&&d?.revision===a.expectedRevision&&saved[j].revision===a.expectedRevision+1&&saved[j].operationId===a.operationId,'INDEPENDENT_EXCEL_COMMIT_UNKNOWN');
+      row.person_id=a.personId;d.revision=saved[j].revision;d.lastOperationId=a.operationId;
+     }
+     const after=await snapshot(g,p.period,p.scope);guard(g);check(p.n===generation&&eq(after.x,expected),'INDEPENDENT_EXCEL_COMMIT_UNKNOWN');
+     results.push(...saved);
+    }catch(error){
+     if(p.edits.length<=2)throw error;
+     return {state:'STOPPED_UNCONFIRMED',count:results.length,results,stoppedDates:edits.map(a=>a.day),remainingDates:p.edits.slice(i).map(a=>a.day),refreshRequired:true};
+    }
+   }
    return {state:'REASSIGNED_LAB_ONLY',revision:results[0].revision,operationId:results[0].operationId,count:results.length,results};
   }finally{busy=false}
  }

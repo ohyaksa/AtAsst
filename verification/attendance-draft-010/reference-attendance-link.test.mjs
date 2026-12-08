@@ -51,7 +51,7 @@ async function seed(label,multiple=false,futureDays=0,appointmentCollision=false
   for(let i=4;i<=rosterSize;i++)source.people.push({person_id:'p'+i,display_name:'Synthetic '+i,gender:i%2?'남자':'여자',group_id:g,group_name:'Synthetic group'});
   source.seats=Array.from({length:300},(_,i)=>({seat_id:'s'+i,kind:['left','center','right'][i%3],label:'S'+i,source_row:1+Math.floor(i/30),source_col:1+i%30,source_col_span:1}));
  }
- if(twoDayAppointments){assert(futureDays>=1);source.appointments.push({...source.appointments[0],date:source.meeting_dates[1].date});}
+ if(twoDayAppointments){assert(futureDays>=1);for(const d of source.meeting_dates.slice(1,twoDayAppointments===3?undefined:2))source.appointments.push({...source.appointments[0],date:d.date});}
  if(appointmentCollision){source.appointments.push({...source.appointments[0],person_id:'p3',source_row:2});source.appointments.push({...source.appointments[0],person_id:'p2',assignment_text:'공개 강연 제1번',source_row:3});}
  const payload_json=JSON.stringify(source),sha256=createHash('sha256').update(payload_json).digest('hex'),raw={schema:source.schema,sha256,payload_json};
  const pointer={sha256,revision:1},t=types.Timestamp.fromMillis(Date.parse('2020-01-01T00:00:00+09:00')),membership={person_id:p,group_id:g,valid_from:t,valid_to:null};
@@ -886,6 +886,7 @@ if(process.env.ATASST_PHONE_PREP==='1')test('phone preparation: reviewed bootstr
  assert.equal((await publisher.publish({token:x.token,review:updatedReview,expectedDigest:updatedReview.digest,confirmed:true,count:1})).state,'PARTIAL');
  const updated=await reviewer.inspectDayReview(x.day);assert.equal(updated.envelope.appointmentRevision,1);
  await reviewer.approveDay({...reviewArgs,review:updated});await phone.prepareDay(x.day);
+ assert.equal(f.current().uncertain,true);assert.equal((await f.inspect(x.day)).state,'MISSING');assert.equal(f.current().uncertain,false);
  const pin=await f.inspectProjectedApproval(x.day);
  let s=await f.provision({projectedApproval:true,meetingDate:x.day,meetingType:'WEEKEND',selectedModes:[1],expectedReceiptId:pin.receiptId,expectedFullSourceSha:pin.fullSourceSha,expectedFullSourceRevision:pin.fullSourceRevision,expectedAppointmentPin:pin.appointmentPin},{confirmed:true});
  async function inputAndClose(count,revision){
@@ -952,4 +953,23 @@ if(process.env.ATASST_PHONE_PREP==='1')test('phone preparation: separate designa
  assert.equal((await db.doc('phonePreparationState/bootstrap').get()).data().ready,true);
  assert.equal((await db.collection('people').get()).size,3);
  assert.deepEqual((await db.doc('people/p2').get()).data(),person);
+});
+
+test('monthly Excel bounded sequential chunks preserve confirmed prefix and stop on changed remaining day',async()=>{
+ const x=await seed('monthly-chunks',3,5,false,0,3),latest=(await x.api.load({token:x.token})).sourceState,session=()=>({uid:x.uid,same:()=>true});
+ const periods=[...new Set(x.source.meeting_dates.map(d=>d.date.slice(0,7)))],period=periods.find(p=>x.source.meeting_dates.filter(d=>d.date.startsWith(p)).length>=3),days=x.source.meeting_dates.filter(d=>d.date.startsWith(period)).map(d=>d.date),scope='program_weekend';
+ assert(period&&days.length>=3);
+ for(const day of days)await prepareTypedAppointmentDayLab({db,auth:getAuth(app),projectId:project,token:x.token,day,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,confirmed:true,enabled:true});
+ const typed=createTypedAppointmentCandidate({db:x.d,sdk,session,enabled:true}),reader=createDirectReferenceReaderCandidate({db:x.d,sdk,session,enabled:true}),independent=createIndependentAppointmentReaderCandidate({reader,typedReader:typed,db:x.d,sdk,session,enabled:true});
+ const make=async(excel,target)=>{const base=await independent.month(period),out=await excel.exportMonth(period,scope),name=base.people.find(p=>p.person_id===target).display_name+' ['+target+']';return {part:scope,import_schema:'atasst-excel-design-v2',independentBinding:{month:period,digest:out.digest},program_rows:base.appointments.map(a=>({date:a.date,name,assignment_text:a.assignment_text})),public_talk_rows:[]};};
+ const excel=createIndependentExcelCandidate({reader:independent,session,enabled:true});
+ const first=await excel.preview(period,scope,await make(excel,'p2'));assert.equal(first.atomic,false);assert.equal(first.changes.length,days.length);
+ const saved=await excel.apply(first.token,{confirmed:true});assert.equal(saved.count,days.length);assert((await independent.month(period)).appointments.every(a=>a.person_id==='p2'));
+ let calls=0;
+ const failing={...independent,reassignAppointments:async args=>{calls++;if(calls>1)throw Error('SYNTHETIC_STOP');return independent.reassignAppointments(args);},reassignAppointment:async args=>{throw Error('SYNTHETIC_STOP');}};
+ const excel2=createIndependentExcelCandidate({reader:failing,session,enabled:true});
+ const second=await excel2.preview(period,scope,await make(excel2,'p3')),partial=await excel2.apply(second.token,{confirmed:true});
+ assert.equal(partial.state,'STOPPED_UNCONFIRMED');assert.equal(partial.count,2);assert.deepEqual(partial.remainingDates,days.slice(2));
+ const after=await independent.month(period);assert.deepEqual(after.appointments.map(a=>a.person_id),days.map((_,i)=>i<2?'p3':'p2'));
+ assert.equal((await x.api.load({token:x.token})).sourceState.sha256,latest.sha256);
 });
