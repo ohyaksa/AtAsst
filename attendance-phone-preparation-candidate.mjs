@@ -89,6 +89,10 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
  }
  // A separate designated reviewer must independently compare the private
  // source, manifest and appointment version before attesting this exact envelope.
+ async function buildDayCandidate({day,uid,stillCurrent=()=>true}){
+  const {buildPhoneDayCandidate}=await import('./attendance-phone-projection-review-candidate.mjs');
+  return buildPhoneDayCandidate({db,sdk,day,uid,stillCurrent});
+ }
  async function verifyDayProposal({day,uid,stillCurrent=()=>true}){
   const {verifyPhoneDayProposal}=await import('./attendance-phone-projection-review-candidate.mjs');
   return verifyPhoneDayProposal({db,sdk,day,uid,stillCurrent});
@@ -205,7 +209,7 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
   }
   return {state:'COMPLETE',completed,remaining:[]};
  }
- return Object.freeze({preview,stagePlan,resume,prepareDay,approveInitial,reviewerStatus,prepareDays,inspectDayReview,approveDay,inspectReviewRange,approveDays,verifyDayProposal});
+ return Object.freeze({preview,stagePlan,resume,prepareDay,approveInitial,reviewerStatus,prepareDays,inspectDayReview,approveDay,inspectReviewRange,approveDays,verifyDayProposal,buildDayCandidate});
 }
 
 export function renderPhonePreparation(parent,client,session){

@@ -1,3 +1,4 @@
+import {assertBootstrapMutationAllowed} from './bootstrap-mutation-fence.mjs';
 import {requireCurrentSession} from './account-session.mjs';
 // Isolated server candidate for appointment edits, scoped policy, and immutable source restore.
 import {createHash} from 'node:crypto';
@@ -26,6 +27,7 @@ export function createSourceManagement({repository,verifyToken,clock=()=>new Dat
  async function setAppointmentPermission({token,targetUid,allow,expectedVersion}){
   check(id(targetUid)&&typeof allow==='boolean'&&Number.isSafeInteger(expectedVersion)&&expectedVersion>=0,'INVALID_PERMISSION');
   return withActor(token,'manage',async(tx,uid)=>{
+   await assertBootstrapMutationAllowed(tx);
    const path='appointmentPermissions/'+targetUid,[a,old]=await tx.getMany(['userAccounts/'+targetUid,path]);
    check(a?.role==='ADMIN'&&(old?.version??0)===expectedVersion,'STALE_PERMISSION');
    const data={allow,version:expectedVersion+1,updated_by:uid,updated_at:clock()};
@@ -61,6 +63,7 @@ export function createSourceManagement({repository,verifyToken,clock=()=>new Dat
   const fields=restore?null:Object.fromEntries(['person_id','assignment_text','date','meeting_type','source_row','source_column'].map(k=>[k,edit[k]]));
   const intent=digest(JSON.stringify([req.expectedSha,req.expectedRevision,why,restore?req.sha256:fields]));
   return withActor(req.token,restore?'manage':'appointments',async(tx,uid)=>{
+   await assertBootstrapMutationAllowed(tx);
    const eventPath='sourceManagementEvents/'+req.operationId,[ptr,event]=await tx.getMany([state,eventPath]);
    if(event){check(event.actor===uid&&event.intent===intent,'OPERATION_ID_CONFLICT');return {revision:event.revision,sha256:event.sha256,replayed:true};}
    check(ptr?.revision===req.expectedRevision&&ptr.sha256===req.expectedSha,'STALE_SOURCE_POINTER');

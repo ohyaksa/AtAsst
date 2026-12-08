@@ -1,3 +1,4 @@
+import {assertBootstrapMutationAllowed} from './bootstrap-mutation-fence.mjs';
 import {requireCurrentSession} from './account-session.mjs';
 // Isolated operator-issued grants. No web client or runtime method can issue a grant.
 const id=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(s);
@@ -19,6 +20,7 @@ export function createMasterGrants({repository,verifyToken,authReader,clock=()=>
     const owner=await tx.get('people/'+approver.person_id);check(owner?.is_active===true&&owner.user_account_uid===proof.uid,'MASTER_LINK_INVALID');
     tx.update(ap,{account_status:'SUSPENDED',admin_status_version:grant.expected_version+1});
    }else{
+    await assertBootstrapMutationAllowed(tx);
     check(proof.uid===grant.target_uid,'TARGET_GOOGLE_PROOF_REQUIRED');
     const auth=await authReader.getUser(proof.uid);
     const cutoff=Math.ceil(Date.parse(auth.tokensValidAfterTime)/1000);
