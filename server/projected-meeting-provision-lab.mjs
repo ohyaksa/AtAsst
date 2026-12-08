@@ -18,6 +18,11 @@ export async function provisionProjectedMeetingLab({db,types,auth,token,receiptI
  check(prepareOnly===true?typeof day==='string'&&day>=today:day===today,'PROJECTED_TODAY_ONLY');
  const modes=prepareOnly===true?[]:[...selectedModes].sort((a,b)=>a-b),m='meeting-'+day,r='rev-1',ref=p=>db.doc(p);
  return db.runTransaction(async tx=>{
+  const phoneAuthority=(await tx.get(ref('phonePreparationAuthority/current'))).data();
+  if(phoneAuthority){
+   const cursor=(await tx.get(ref('phonePreparationState/bootstrap'))).data();
+   check(prepareOnly===true&&phoneEnvelopeOnly===true&&independentAppointmentsRequired===true&&phoneAuthority.actorUid===actor.uid&&cursor?.job===phoneAuthority.job&&cursor.ready===true&&cursor.next===phoneAuthority.count,'PHONE_PUBLISHER_BOUNDARY');
+  }
   const account=(await tx.get(ref('userAccounts/'+actor.uid))).data();
   check(account?.role==='MASTER_ADMIN'&&account.account_status==='ACTIVE'&&id(account.person_id),'PROJECTED_MASTER_REQUIRED');requireCurrentSession(account,actor.auth_time);
   const person=(await tx.get(ref('people/'+account.person_id))).data();
