@@ -729,3 +729,28 @@ test('verified group-only rebind requires canonical group name and current membe
  assert.equal((await typed.inspect({day,sourceSha:result.sourceSha})).membershipEpoch,1);
  assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
 });
+
+test('option A integrated horizon prepares typed and attendance days, preserves edited day and forbids missing typed approval or downgrade',async()=>{
+ const x=await seed('independent-horizon',3,1),latest=(await x.api.load({token:x.token})).sourceState,session=()=>({uid:x.uid,same:()=>true}),days=x.source.meeting_dates.map(d=>d.date);
+ const api=createProjectedHorizonLab({db,types,auth:getAuth(app),projectId:project,enabled:true}),q={token:x.token,from:days[0],to:days[1],expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,includeIndependentAppointments:true};
+ const p=await api.preview(q),args={token:x.token,plan:p.plan,expectedDigest:p.digest,confirmed:true};
+ const first=await api.prepare({...args,count:1});assert.equal(first.completed[0].independentRequired,true);
+ const typed=createTypedAppointmentCandidate({db:x.d,sdk,session,enabled:true}),edit={day:x.day,sourceSha:latest.sha256,rowId:'r0',expectedRevision:0,expectedPersonId:'p1',personId:'p2',operationId:'horizon-edit',confirmed:true};
+ await typed.reassign(edit);
+ const resumed=await api.prepare({...args,count:2});assert.equal(resumed.completed.length,2);assert.equal(resumed.completed[0].appointmentRevision,1);assert.deepEqual((await typed.inspect({day:days[1],sourceSha:latest.sha256})).rows,{});
+ const f=x.flow,approval=await f.inspectProjectedApproval(x.day);assert.equal(approval.appointmentPin.revision,1);
+ const req={db,types,auth:getAuth(app),projectId:project,token:x.token,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,meetingDate:x.day,meetingType:'WEEKEND',confirmed:true,enabled:true,receiptId:approval.receiptId};
+ await assert.rejects(publishProjectedDayLab(req),/PROJECTED_INDEPENDENT_DOWNGRADE/);
+ const path=db.doc('typedAppointmentDaysLab/'+latest.sha256+'_'+x.day),before=(await path.get()).data();await path.delete();
+ try{
+  await assert.rejects(f.inspectProjectedApproval(x.day),/PROJECTED_INDEPENDENT_DAY_REQUIRED/);
+  await assert.rejects(publishProjectedDayLab({...req,independentAppointmentsRequired:true}),/PROJECTED_INDEPENDENT_DAY_REQUIRED/);
+  const p0=(await db.doc('attendanceProjectedDays/'+x.day).get()).data(),manifest=(await db.doc('sparkManifestVersions/'+p0.manifestSha).get()).data().manifest,m=p0.meetingId,r=p0.revisionId,day=x.day,b=sdk.writeBatch(x.d);
+  b.set(sdk.doc(x.d,'attendanceMeetings',m),{meeting_id:m,meeting_date:day,meeting_type:p0.meetingType,active_revision_id:r,pending_revision_id:null,latest_finalized_revision_id:null});
+  b.set(sdk.doc(x.d,'attendanceMeetings',m,'attendanceRevisions',r),{meeting_id:m,revision_id:r,revision_no:1,state:'OPEN',version:0,item_document_count:0,source_sha256:p0.projectionSha,roster_ids:manifest.roster_ids,seat_ids:manifest.seat_ids,selected_modes:[1],lock_contract:'spark-lock-v1',approved_manifest_sha256:p0.manifestSha,approved_manifest_day:day,projected_source_receipt_id:p0.receiptId,projected_legacy_source_sha256:p0.legacySourceSha,projected_legacy_source_revision:p0.legacySourceRevision});
+  b.set(sdk.doc(x.d,'attendanceMeetingDays',day),{date:day,meeting_type:p0.meetingType,source_sha256:p0.projectionSha,meeting_id:m,revision_id:r});
+  b.update(sdk.doc(x.d,'sparkSourceActivity','current'),{active_meeting_id:m,active_revision_id:r,version:1});await assertFails(b.commit());
+ }finally{await path.create(before);}
+ await f.inspect(x.day);const fresh=await f.inspectProjectedApproval(x.day);
+ const s=await f.provision({projectedApproval:true,meetingDate:x.day,meetingType:'WEEKEND',selectedModes:[1],expectedReceiptId:fresh.receiptId,expectedFullSourceSha:fresh.fullSourceSha,expectedFullSourceRevision:fresh.fullSourceRevision,expectedAppointmentPin:fresh.appointmentPin},{confirmed:true});assert.equal(s.state,'OPEN');assert.equal((await db.doc('attendanceAppointmentPinsLab/'+x.day).get()).data().revision,1);
+});
