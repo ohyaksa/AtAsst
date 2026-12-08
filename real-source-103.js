@@ -310,7 +310,7 @@
       for(const [role,label] of [["inside","실내"],["entrance","출입"]]){const cell=make("div",undefined,"real-guide-cell");cell.append(make("strong",label+" 안내"));appendNames(cell,guides.filter(a=>appointmentRole(a.assignment_text)===role),d.date);strip.append(cell);}section.append(strip);
       const soundBox=make("section",undefined,"real-sound-section");soundBox.append(make("strong","확성부"));const soundGrid=make("div",undefined,"real-sound-grid");
       for(const role of SOUND_ROLES){const cell=make("div",undefined,"real-sound-cell");cell.dataset.soundRole=role;cell.append(make("strong",role));appendNames(cell,sound.filter(a=>soundRole(a.assignment_text)===role),d.date);soundGrid.append(cell);}soundBox.append(soundGrid);section.append(soundBox);
-      for(const a of other.filter(matches).sort((a,b)=>(a.source_row??0)-(b.source_row??0)||(a.source_column??0)-(b.source_column??0))){const name=people.get(a.person_id)??"확인 필요",line=make("p",a.assignment_text+" · "+name);appendAppointmentBadge(line,{index:multiple,day:d.date,personId:a.person_id,name,make});section.append(line);}
+      for(const a of other.filter(matches).sort((a,b)=>(a.source_row??0)-(b.source_row??0)||(a.source_column??0)-(b.source_column??0))){const name=people.get(a.person_id)??"확인 필요",line=make("p");line.append(make("span",name));appendAppointmentBadge(line,{index:multiple,day:d.date,personId:a.person_id,name,make});line.append(document.createTextNode(" — "+a.assignment_text));section.append(line);}
       if(!d.rows.length)section.append(msg("원본 기재 없음"));section.open=!!q||d.open;list.append(section);shown++;}
      if(!shown)list.append(msg("조건에 맞는 등록 일정 또는 임명 없음"));
     }month.oninput=draw;query.oninput=draw;draw();return;
