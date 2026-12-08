@@ -221,7 +221,7 @@ function create({make,button,authorized,refresh,readState,save,afterSave}){
  const template=button("최초 통합 Excel 양식 다운로드",()=>download(exportInitialTemplate(),"AtAsst_최초등록_표준양식_v1.xlsx"));template.disabled=busy;initial.append(template);input("최초 통합 Excel 불러오기",f=>initialUpload(f));
  for(const part of PARTS){const b=button(part.label+" 최초 양식 다운로드",()=>download(exportInitialTemplate(part.id),"AtAsst_최초_"+part.id+"_v1.xlsx"));b.disabled=busy;initial.append(b);input(part.label+" 최초 Excel 불러오기",f=>initialUpload(f,part.id));}
  const backup=button("기초자료 Excel 백업",backupCurrent);backup.disabled=busy;initial.append(backup);input("빈 서버에 기초자료 백업 복원",f=>initialUpload(f,null,true));box.append(initial);
- const advanced=make("details");advanced.append(make("summary","고급 · 최초 전체 자료 등록"));const start=button("신규 전체 자료 작성",startNew);start.disabled=busy;advanced.append(msg("기존 서버 자료가 있는 경우 빈 표 작성은 차단됩니다."),start);box.append(advanced);}
+ const advanced=make("details");advanced.append(make("summary","고급 · 최초 전체 자료 등록"));const start=button("신규 전체 자료 작성",()=>startNew());start.disabled=busy;advanced.append(msg("기존 서버 자료가 있는 경우 빈 표 작성은 차단됩니다."),start);box.append(advanced);}
  if(fileName)box.append(msg("현재 편집 자료: "+fileName));
  const server=make("div",undefined,"at-intake-status");server.append(make("strong","서버 상태: "+serverStatus));if(draft&&!base){const again=button("입력 내용 유지 · 서버 다시 확인",async()=>{if(busy||!authorized())return;const e=epoch;busy=true;refresh();await readBase(true);if(active(e)){busy=false;refresh();}});again.disabled=busy;server.append(again);}box.append(server);
  if(scoped&&draft&&origin!=="current"&&!initialDraft()){box.append(msg("Excel 또는 신규 전체 자료 편집 중입니다. 기존 자료를 조회하거나 Excel 자료 관리에서 편집을 계속하세요."));parent.append(box);return;}
