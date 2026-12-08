@@ -825,8 +825,14 @@ if(process.env.ATASST_PHONE_PREP==='1')test('phone preparation: reviewed bootstr
  await assertFails(sdk.setDoc(sdk.doc(x.d,'phonePreparationDayReviews',future,'versions',proposed.key),{...reviewData,reviewerUid:x.uid}));
  await assertFails(sdk.setDoc(reviewPath,{...reviewData,envelope:{...proposed.envelope,appointmentRevision:999}}));
  await assertFails(sdk.setDoc(reviewPath,{...reviewData,actorUid:reviewerUid}));
- await reviewer.approveDay(reviewArgs);
- await reviewer.approveDay({...reviewArgs,review:todayProposal});
+ const range=await reviewer.inspectReviewRange({from:x.day,to:future,uid:reviewerUid});
+ assert.deepEqual(range.results.map(x=>[x.day,x.state]),[[x.day,'NEEDS_REVIEW'],[future,'NEEDS_REVIEW']]);
+ assert.equal(range.actorUid,x.uid);
+ const badReview={...todayProposal,envelope:{...todayProposal.envelope,appointmentRevision:999}};
+ await assert.rejects(reviewer.approveDays({reviews:[proposed,proposed],actorUid:x.uid,reviewerUid,confirmed:true}),/PHONE_DAY_SELECTION/);
+ const approved=await reviewer.approveDays({reviews:[proposed,badReview],actorUid:x.uid,reviewerUid,confirmed:true});
+ assert.equal(approved.state,'STOPPED_UNCONFIRMED');assert.deepEqual(approved.completed.map(x=>x.day),[future]);
+ const finished=await reviewer.approveDays({reviews:[todayProposal],actorUid:x.uid,reviewerUid,confirmed:true});assert.equal(finished.state,'COMPLETE');
  await assertFails(sdk.deleteDoc(reviewPath));await assertFails(sdk.updateDoc(reviewPath,{actorUid:reviewerUid}));
  await assert.rejects(reviewer.prepareDay(future));
  await assertFails(sdk.setDoc(dest,{...a.binding,projectionSha:'f'.repeat(64)}));
@@ -841,6 +847,7 @@ if(process.env.ATASST_PHONE_PREP==='1')test('phone preparation: reviewed bootstr
  assert.equal((await db.doc('attendanceProjectedDays/'+x.day).get()).exists,false);
  const done=await peer.prepareDays({days:[future,x.day],confirmed:true});
  assert.equal(done.state,'COMPLETE');assert.equal(done.completed.length,2);
+ const linked=await reviewer.inspectReviewRange({from:x.day,to:future,uid:reviewerUid});assert.deepEqual(linked.results.map(x=>x.state),['LINKED','LINKED']);
  const f=x.flow;await f.inspect(x.day);const pin=await f.inspectProjectedApproval(x.day);
  let s=await f.provision({projectedApproval:true,meetingDate:x.day,meetingType:'WEEKEND',selectedModes:[1],expectedReceiptId:pin.receiptId,expectedFullSourceSha:pin.fullSourceSha,expectedFullSourceRevision:pin.fullSourceRevision,expectedAppointmentPin:pin.appointmentPin},{confirmed:true});
  async function inputAndClose(count,revision){
@@ -857,6 +864,7 @@ if(process.env.ATASST_PHONE_PREP==='1')test('phone preparation: reviewed bootstr
  s=await f.activateCopy(s,{confirmed:true});await inputAndClose(2,1);
  const refresh=await h.preview({token:x.token,from:x.day,to:future,expectedSourceSha:x.raw.sha256,expectedSourceRevision:1,includeIndependentAppointments:true,pendingOnly:true});
  assert.deepEqual(refresh.plan.days.map(d=>d.day),[future]);
+ const afterClose=await reviewer.inspectReviewRange({from:x.day,to:future,uid:reviewerUid});assert.deepEqual(afterClose.results.map(x=>x.state),['PRESERVE_EXISTING','LINKED']);
  assert.deepEqual((await original.get()).data(),closed);
 });
 

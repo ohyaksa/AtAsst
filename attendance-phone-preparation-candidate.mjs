@@ -68,6 +68,14 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
   }
   return p;
  }
+ const validDay=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
+ const sameData=(a,b)=>{
+  if(a===b)return true;
+  if(!a||!b||typeof a!=='object'||typeof b!=='object')return false;
+  if(typeof a.isEqual==='function')return a.isEqual(b);
+  const keys=Object.keys(a);
+  return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&sameData(a[k],b[k]));
+ };
  function dayReviewKey(envelope){
   const b=envelope?.binding;
   if(!b||!/^([a-f0-9]{64})$/.test(b.receiptId)||!Number.isSafeInteger(envelope.appointmentRevision)||!Number.isSafeInteger(b.activityVersion))throw Error('PHONE_DAY_ENVELOPE_INVALID');
@@ -89,17 +97,66 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
   const data={envelope,actorUid,reviewerUid,approvedAt:sdk.serverTimestamp()};
   await sdk.runTransaction(db,async tx=>{
    if(!stillCurrent())throw Error('PHONE_SESSION_CHANGED');
-   const old=await tx.get(dst);
+   const [old,current]=await Promise.all([tx.get(dst),tx.get(ref('phonePreparationDays',day))]);
+   if(!sameData(current.data(),envelope))throw Error('PHONE_DAY_REVIEW_STALE');
    if(old.exists()){
     const p=old.data();
-    if(p.actorUid!==actorUid||p.reviewerUid!==reviewerUid)throw Error('PHONE_DAY_REVIEW_ALREADY_ASSIGNED');
+    if(p.actorUid!==actorUid||p.reviewerUid!==reviewerUid||!sameData(p.envelope,envelope))throw Error('PHONE_DAY_REVIEW_ALREADY_ASSIGNED');
     return;
    }
    tx.set(dst,data);
   });
   const checked=await server(dst);
-  if(!checked||checked.actorUid!==actorUid||checked.reviewerUid!==reviewerUid||dayReviewKey(checked.envelope)!==key)throw Error('PHONE_DAY_REVIEW_READBACK_REQUIRED');
+  if(!checked||checked.actorUid!==actorUid||checked.reviewerUid!==reviewerUid||!sameData(checked.envelope,envelope))throw Error('PHONE_DAY_REVIEW_READBACK_REQUIRED');
   return {day,key};
+ }
+ // Read-only conservative impact scan. The commit-time Rules remain authoritative.
+ async function inspectReviewRange({from,to,uid,stillCurrent=()=>true}){
+  const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+  if(!validDay(from)||!validDay(to)||from<today||from>to||Date.parse(to)-Date.parse(from)>124*86400000||typeof uid!=='string'||!uid)throw Error('PHONE_REVIEW_RANGE');
+  const guard=()=>{if(!stillCurrent())throw Error('PHONE_SESSION_CHANGED');};
+  guard();
+  const {createDirectReferenceReaderCandidate}=await import('./atasst-reference-direct-reader-candidate.mjs');
+  const reader=createDirectReferenceReaderCandidate({db,sdk,enabled:true,session:()=>({uid,same:stillCurrent})});
+  const [snapshot,legacy,epoch,gate,root]=await Promise.all([reader.load(),server(ref('sourceImportState','current')),server(ref('sparkMembershipEpoch','current')),server(ref('sparkSourceActivity','current')),server(authority)]);
+  if(!legacy||!epoch||!gate||!root?.actorUid)throw Error('PHONE_REVIEW_BASELINE_MISSING');
+  const schedule=new Map(snapshot.source.meeting_dates.map(d=>[d.date,d.meeting_type]));
+  const days=[];for(let n=Date.parse(from);n<=Date.parse(to);n+=86400000)days.push(new Date(n).toISOString().slice(0,10));
+  const results=[];
+  for(let i=0;i<days.length;i+=8){
+   guard();
+   const batch=await Promise.all(days.slice(i,i+8).map(async day=>{
+    const meetingType=schedule.get(day);
+    const [meeting,envelope]=await Promise.all([server(ref('attendanceMeetingDays',day)),server(ref('phonePreparationDays',day))]);
+    if(meeting)return {day,meetingType,state:'PRESERVE_EXISTING'};
+    if(!meetingType)return envelope?{day,state:'REMOVED_FROM_SCHEDULE'}:null;
+    if(!envelope)return {day,meetingType,state:'NEEDS_PROPOSAL'};
+    const p=envelope.binding;
+    if(!p||p.day!==day||p.meetingType!==meetingType||p.fullSourceSha!==snapshot.sourceState.sha256||p.fullSourceRevision!==snapshot.sourceState.revision||p.legacySourceSha!==legacy.sha256||p.legacySourceRevision!==legacy.revision||p.membershipEpoch!==epoch.version)return {day,meetingType,state:'NEEDS_NEW_PROPOSAL'};
+    const [typed,linked]=await Promise.all([server(ref('typedAppointmentDaysLab',p.fullSourceSha+'_'+day)),server(ref('attendanceProjectedDays',day))]);
+    if(!typed||typed.revision!==envelope.appointmentRevision||typed.lastOperationId!==envelope.appointmentOperation||typed.membershipEpoch!==p.membershipEpoch)return {day,meetingType,state:'NEEDS_NEW_PROPOSAL'};
+    const key=dayReviewKey(envelope),approval=await server(ref('phonePreparationDayReviews',day,'versions',key));
+    if(approval&&sameData(approval.envelope,envelope)&&sameData(linked,p))return {day,meetingType,state:'LINKED'};
+    if(gate.active_meeting_id!==null||gate.active_revision_id!==null)return {day,meetingType,state:'ACTIVE_MEETING_WAIT'};
+    if(gate.version!==p.activityVersion)return {day,meetingType,state:'NEEDS_NEW_PROPOSAL'};
+    if(approval)return {day,meetingType,state:sameData(approval.envelope,envelope)?'APPROVED':'REVIEW_CONFLICT'};
+    return {day,meetingType,state:'NEEDS_REVIEW',review:{day,key,envelope}};
+   }));
+   results.push(...batch.filter(Boolean));
+  }
+  const [head,legacyAfter,epochAfter,gateAfter,rootAfter]=await Promise.all([server(ref('excelReferenceLab','current')),server(ref('sourceImportState','current')),server(ref('sparkMembershipEpoch','current')),server(ref('sparkSourceActivity','current')),server(authority)]);
+  guard();
+  if(head?.sourceSha!==snapshot.sourceState.sha256||head?.sourceRevision!==snapshot.sourceState.revision||!sameData(legacy,legacyAfter)||!sameData(epoch,epochAfter)||!sameData(gate,gateAfter)||!sameData(root,rootAfter))throw Error('PHONE_REVIEW_RANGE_STALE');
+  return {actorUid:root.actorUid,results,previewOnly:true};
+ }
+ async function approveDays({reviews,actorUid,reviewerUid,confirmed=false,stillCurrent=()=>true}){
+  if(confirmed!==true||!Array.isArray(reviews)||reviews.length<1||reviews.length>8||reviews.some(r=>!validDay(r?.day))||new Set(reviews.map(r=>r.day)).size!==reviews.length)throw Error('PHONE_DAY_SELECTION');
+  const completed=[];
+  for(const review of reviews){
+   try{completed.push(await approveDay({review,actorUid,reviewerUid,confirmed:true,stillCurrent}));}
+   catch(cause){return {state:'STOPPED_UNCONFIRMED',completed,stoppedDay:review.day,remaining:reviews.slice(completed.length).map(r=>r.day),code:cause?.code||'PHONE_DAY_REVIEW_BLOCKED'};}
+  }
+  return {state:'COMPLETE',completed,remaining:[]};
  }
  async function prepareDay(day){
   if(!/^\d{4}-\d\d-\d\d$/.test(day))throw Error('PHONE_DATE_INVALID');
@@ -144,7 +201,7 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
   }
   return {state:'COMPLETE',completed,remaining:[]};
  }
- return Object.freeze({preview,stagePlan,resume,prepareDay,approveInitial,reviewerStatus,prepareDays,inspectDayReview,approveDay});
+ return Object.freeze({preview,stagePlan,resume,prepareDay,approveInitial,reviewerStatus,prepareDays,inspectDayReview,approveDay,inspectReviewRange,approveDays});
 }
 
 export function renderPhonePreparation(parent,client,session){
@@ -214,5 +271,48 @@ export function renderPhonePreparation(parent,client,session){
   const result=await client.prepareDays({days,confirmed:true,stillCurrent:same});
   return result.state==='COMPLETE'?'집회일 '+result.completed.length+'개 연결 확인':'완료 '+result.completed.length+'개 · '+result.stoppedDay+'에서 중단 · 서버 상태 확인 후 남은 날짜만 진행';
  });
+ const range=document.createElement('section');range.hidden=true;
+ const from=document.createElement('input'),to=document.createElement('input');
+ for(const [el,label] of [[from,'검토 시작일'],[to,'검토 종료일']]){el.type='date';el.setAttribute('aria-label',label);range.append(el);}
+ const rangeText=document.createElement('div');rangeText.setAttribute('role','status');
+ let scan=null;
+ const resetScan=()=>{scan=null;rangeText.replaceChildren();};
+ from.onchange=to.onchange=resetScan;
+ function reviewAction(label,fn){
+  const b=document.createElement('button');b.type='button';b.textContent=label;range.append(b);
+  b.onclick=async()=>{if(busy||!same()||range.hidden)return;busy=true;from.disabled=to.disabled=true;
+   try{const message=await fn();if(same())status.textContent=message;}
+   catch{resetScan();if(same())status.textContent='집회 자료 검토 상태를 다시 조회하세요.';}
+   finally{busy=false;from.disabled=to.disabled=false;}
+  };
+ }
+ const labels={PRESERVE_EXISTING:'기존 집회 보존',REMOVED_FROM_SCHEDULE:'일정 제외 · 연결 금지',NEEDS_PROPOSAL:'자료 준비 필요',NEEDS_NEW_PROPOSAL:'변경 · 자료 재준비 필요',ACTIVE_MEETING_WAIT:'활성 집회 종료 후 검토',LINKED:'연결 완료',APPROVED:'승인 완료',REVIEW_CONFLICT:'승인 충돌 · 확인 필요',NEEDS_REVIEW:'독립 검토 필요'};
+ reviewAction('집회 승인 대상 조회',async()=>{
+  resetScan();const current=await client.inspectReviewRange({from:from.value,to:to.value,uid,stillCurrent:same});
+  if(!same())throw Error('PHONE_SESSION_CHANGED');
+  scan=current;
+  for(const item of current.results){
+   const row=document.createElement('div');row.textContent=item.day+' · '+labels[item.state];
+   if(item.state==='NEEDS_REVIEW'){
+    const b=item.review.envelope.binding,detail=document.createElement('p');
+    detail.textContent='원본 '+b.fullSourceSha+' · 투영 '+b.projectionSha+' · 명세 '+b.manifestSha+' · 임명 revision '+item.review.envelope.appointmentRevision;
+    row.append(detail);
+    const toggle=document.createElement('input');toggle.type='checkbox';toggle.setAttribute('aria-label',item.day+' 독립 대조 완료');row.prepend(toggle);
+    item.selected=()=>toggle.checked;
+   }
+   rangeText.append(row);
+  }
+  return '검토 범위 '+current.results.length+'건 · 실제 원본 대조 후 날짜 선택';
+ });
+ reviewAction('선택 집회일 일괄 독립 승인',async()=>{
+  if(!scan||scan.actorUid===uid)return '등록 담당자와 다른 검토자가 조회해야 합니다.';
+  const chosen=scan.results.filter(x=>x.state==='NEEDS_REVIEW'&&x.selected?.()).map(x=>x.review);
+  if(chosen.length<1||chosen.length>8)return '독립 대조한 날짜를 1~8개 선택하세요.';
+  if(!confirm('선택 날짜의 실제 원본·집회 명세·임명 버전을 독립 대조했습니까? '+chosen.map(x=>x.day).join(', ')))return '취소';
+  const result=await client.approveDays({reviews:chosen,actorUid:scan.actorUid,reviewerUid:uid,confirmed:true,stillCurrent:same});
+  resetScan();return result.state==='COMPLETE'?'독립 승인 '+result.completed.length+'일 완료 · 다시 조회하세요.':'독립 승인 '+result.completed.length+'일 완료 · '+result.stoppedDay+' 중단 · 재조회 필요';
+ });
+ range.append(rangeText);box.append(range);
+ client.reviewerStatus(uid).then(ok=>{if(same()&&range.isConnected)range.hidden=!ok;}).catch(()=>{});
  box.append(status);
 }
