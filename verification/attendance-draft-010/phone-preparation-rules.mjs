@@ -123,6 +123,29 @@ export function phonePreparationRules(){
  `+['people','groups','personMembershipControls','attendanceParticipants','personGroupMemberships'].map(k=>
   'match /'+k+'/{key}{allow create: if ppRow("'+k+'",key,"");}').join('\n')+`
  match /phonePreparationDays/{day}{allow get: if ppMaster();}
+ function ppDayReviewKey(a){return a.binding.receiptId+'_'+string(a.appointmentRevision)+'_'+string(a.binding.activityVersion);}
+ function ppDayReviewPath(day,a){return /databases/$(database)/documents/phonePreparationDayReviews/$(day)/versions/$(ppDayReviewKey(a));}
+ function ppIssueDayReview(day,key,v){
+  let reviewer=get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data;
+  let designation=get(/databases/$(database)/documents/phonePreparationReviewers/$(request.auth.uid)).data;
+  let actor=get(/databases/$(database)/documents/userAccounts/$(v.actorUid)).data;
+  let person=get(/databases/$(database)/documents/people/$(actor.person_id)).data;
+  let a=get(/databases/$(database)/documents/phonePreparationDays/$(day)).data;
+  return ppMaster() && designation.enabled==true && designation.personId==reviewer.person_id &&
+   v.keys().hasOnly(['envelope','actorUid','reviewerUid','approvedAt']) && v.reviewerUid==request.auth.uid &&
+   safeId(v.actorUid) && v.actorUid!=request.auth.uid && actor.person_id!=reviewer.person_id &&
+   actor.role=='MASTER_ADMIN' && actor.account_status=='ACTIVE' && actor.get('must_change_password',false)==false &&
+   person.is_active==true && person.user_account_uid==v.actorUid &&
+   v.envelope==a && key==ppDayReviewKey(a) && a.binding.day==day &&
+   a.binding.preparedOnly==true && a.binding.independentAppointmentsRequired==true &&
+   request.time<a.binding.dayStart+duration.value(1,'d') &&
+   !exists(/databases/$(database)/documents/attendanceMeetingDays/$(day)) && v.approvedAt==request.time;
+ }
+ match /phonePreparationDayReviews/{day}/versions/{key}{
+  allow get: if ppMaster();
+  allow create: if ppIssueDayReview(day,key,request.resource.data);
+  allow list,update,delete: if false;
+ }
  function ppDay(day){
   let a=get(/databases/$(database)/documents/phonePreparationDays/$(day)).data;
   let p=request.resource.data;
@@ -130,7 +153,9 @@ export function phonePreparationRules(){
   let s=getAfter(/databases/$(database)/documents/sourceImportState/current).data;
   let t=getAfter(/databases/$(database)/documents/typedAppointmentDaysLab/$(p.fullSourceSha+'_'+day)).data;
   let g=getAfter(ppGate()).data;
-  return p==a.binding && p.day==day && p.preparedOnly==true && p.independentAppointmentsRequired==true &&
+  let approval=get(ppDayReviewPath(day,a)).data;
+  return approval.envelope==a && approval.actorUid==request.auth.uid && approval.reviewerUid!=request.auth.uid &&
+   p==a.binding && p.day==day && p.preparedOnly==true && p.independentAppointmentsRequired==true &&
    request.time<p.dayStart+duration.value(1,'d') && !existsAfter(/databases/$(database)/documents/attendanceMeetingDays/$(day)) &&
    w.sourceSha==p.fullSourceSha && w.sourceRevision==p.fullSourceRevision && s.sha256==p.legacySourceSha && s.revision==p.legacySourceRevision &&
    t.day==day && t.sourceSha==p.fullSourceSha && t.sourceRevision==p.fullSourceRevision && t.meetingType==p.meetingType &&

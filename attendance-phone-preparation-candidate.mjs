@@ -68,6 +68,39 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
   }
   return p;
  }
+ function dayReviewKey(envelope){
+  const b=envelope?.binding;
+  if(!b||!/^([a-f0-9]{64})$/.test(b.receiptId)||!Number.isSafeInteger(envelope.appointmentRevision)||!Number.isSafeInteger(b.activityVersion))throw Error('PHONE_DAY_ENVELOPE_INVALID');
+  return b.receiptId+'_'+envelope.appointmentRevision+'_'+b.activityVersion;
+ }
+ async function inspectDayReview(day){
+  if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error('PHONE_DATE_INVALID');
+  const envelope=await server(ref('phonePreparationDays',day));
+  if(!envelope||envelope.binding.day!==day)throw Error('PHONE_DAY_APPROVAL_MISSING');
+  return {day,key:dayReviewKey(envelope),envelope};
+ }
+ // A separate designated reviewer must independently compare the private
+ // source, manifest and appointment version before attesting this exact envelope.
+ async function approveDay({review,actorUid,reviewerUid,confirmed=false,stillCurrent=()=>true}){
+  if(confirmed!==true||!review||typeof actorUid!=='string'||typeof reviewerUid!=='string'||actorUid===reviewerUid||!stillCurrent())throw Error('PHONE_INDEPENDENT_REVIEW_REQUIRED');
+  const {day,key,envelope}=review;
+  if(key!==dayReviewKey(envelope)||envelope.binding.day!==day)throw Error('PHONE_DAY_ENVELOPE_INVALID');
+  const dst=ref('phonePreparationDayReviews',day,'versions',key);
+  const data={envelope,actorUid,reviewerUid,approvedAt:sdk.serverTimestamp()};
+  await sdk.runTransaction(db,async tx=>{
+   if(!stillCurrent())throw Error('PHONE_SESSION_CHANGED');
+   const old=await tx.get(dst);
+   if(old.exists()){
+    const p=old.data();
+    if(p.actorUid!==actorUid||p.reviewerUid!==reviewerUid)throw Error('PHONE_DAY_REVIEW_ALREADY_ASSIGNED');
+    return;
+   }
+   tx.set(dst,data);
+  });
+  const checked=await server(dst);
+  if(!checked||checked.actorUid!==actorUid||checked.reviewerUid!==reviewerUid||dayReviewKey(checked.envelope)!==key)throw Error('PHONE_DAY_REVIEW_READBACK_REQUIRED');
+  return {day,key};
+ }
  async function prepareDay(day){
   if(!/^\d{4}-\d\d-\d\d$/.test(day))throw Error('PHONE_DATE_INVALID');
   const dst=ref('attendanceProjectedDays',day);
@@ -111,7 +144,7 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
   }
   return {state:'COMPLETE',completed,remaining:[]};
  }
- return Object.freeze({preview,stagePlan,resume,prepareDay,approveInitial,reviewerStatus,prepareDays});
+ return Object.freeze({preview,stagePlan,resume,prepareDay,approveInitial,reviewerStatus,prepareDays,inspectDayReview,approveDay});
 }
 
 export function renderPhonePreparation(parent,client,session){

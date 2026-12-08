@@ -322,3 +322,7 @@
 #panel .at-phone-preparation{box-sizing:border-box;width:100%;min-width:0;padding:8px;overflow-wrap:anywhere}
 #panel .at-phone-preparation>button,#panel .at-phone-preparation>input{display:block;box-sizing:border-box;width:100%;min-width:0;max-width:100%;min-height:44px;margin:8px 0;scroll-margin-block:110px 16px}
 #panel .at-phone-preparation>summary{cursor:pointer;padding:10px 0}
+
+/* Explicitly preserve the hidden state despite the phone button display rule. */
+#panel .at-phone-preparation>button[hidden]{display:none!important}
+#panel .at-phone-preparation>textarea{box-sizing:border-box;width:100%;min-width:0;max-width:100%;font-size:16px}
