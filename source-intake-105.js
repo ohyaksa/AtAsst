@@ -61,7 +61,9 @@ async function readXlsx(buf,partId=null){
  }
  if(meta.schema==="atasst-excel-design-v2"){
   const {readFinalDesign}=await import("./atasst-final-excel-candidate.mjs");
-  return readFinalDesign({meta,partId,sheetNames:[...sheets.keys()],table,SPECS});
+  const result=await readFinalDesign({meta,partId,sheetNames:[...sheets.keys()],table,SPECS});
+  if(meta.independent_month!==undefined){req(/^\d{4}-(0[1-9]|1[0-2])$/.test(meta.independent_month)&&/^[a-f0-9]{64}$/.test(meta.independent_digest||''),'독립 임명 기준 오류');result.independentBinding={month:meta.independent_month,digest:meta.independent_digest};}
+  return result;
  }
  if(meta.schema==="atasst-horizontal-duty-v1"){
   req(["guides","sound"].includes(partId)&&meta.part===partId&&sheets.size===2&&sheets.has("임명표"),"가로형 임명표 종류 불일치");
@@ -224,7 +226,7 @@ function exportAppointmentImport(id,rows=[]){
  const cols=SPECS.find(x=>x[1]==="appointments")[2];
  return workbook([["안내",[["schema","atasst-appointment-import-v1"],["part",id],["주의","날짜는 YYYY-MM-DD · 성원 ID 사용 · 임명별 원본 행/열 양의 정수 · 동일 날짜는 확인 후 해당 종류만 수정"]]],["임명표",[cols,...rows.map(x=>cols.map(k=>text(x[k])))]]]);
 }
-async function exportHorizontalDuty(input,id,finalDesign=false){
+async function exportHorizontalDuty(input,id,finalDesign=false,guideRows=[]){
  req(["guides","sound"].includes(id),"가로형 임명표 종류 오류");
  const {DUTIES}=await import("./public-talk-db-candidate.mjs"),roles=DUTIES[id],rows=[];
  if(input){
@@ -241,11 +243,11 @@ async function exportHorizontalDuty(input,id,finalDesign=false){
   }
   for(const [date,g] of [...groups].sort(([a],[b])=>a.localeCompare(b)))rows.push([date,g.type,...roles.map(r=>(g.byRole.get(r)??[]).join("\n"))]);
  }
- return workbook([["안내",[["schema",finalDesign?"atasst-excel-design-v2":"atasst-horizontal-duty-v1"],...(finalDesign?[["spec_version","1.0"]]:[]),["part",id],["주의","날짜 YYYY-MM-DD · 성원 이름 · 동일 담당 여러 명은 줄바꿈 · 동명은 이름 [성원 ID] · 빈 날짜 삭제 금지"]]],["임명표",[["집회일","집회 종류",...roles],...rows]]]);
+ return workbook([["안내",[["schema",finalDesign?"atasst-excel-design-v2":"atasst-horizontal-duty-v1"],...(finalDesign?[["spec_version","1.0"]]:[]),["part",id],...guideRows,["주의","날짜 YYYY-MM-DD · 성원 이름 · 동일 담당 여러 명은 줄바꿈 · 동명은 이름 [성원 ID] · 빈 날짜 삭제 금지"]]],["임명표",[["집회일","집회 종류",...roles],...rows]]]);
 }
-async function exportReferencePart({source,talk},id){
- if(["guides","sound"].includes(id))return exportHorizontalDuty(source,id,true);
- const sheets=[["안내",[["schema","atasst-excel-design-v2"],["spec_version","1.0"],["part",id]]]];
+async function exportReferencePart({source,talk},id,guideRows=[]){
+ if(["guides","sound"].includes(id))return exportHorizontalDuty(source,id,true,guideRows);
+ const sheets=[["안내",[["schema","atasst-excel-design-v2"],["spec_version","1.0"],["part",id],...guideRows]]];
  if(["roster","other"].includes(id)){
   for(const [name,key,cols] of SPECS.filter(([,key])=>partSpec(id).keys.includes(key)))sheets.push([name,[cols,...source[key].map(row=>cols.map(k=>text(row[k])))]]);
   if(id==="other"){
@@ -433,5 +435,5 @@ function create({make,button,authorized,refresh,readState,save,afterSave,restore
  const result=make("p",notice||"파일을 선택하거나 현재 DB를 불러오세요.","at-intake-status");result.setAttribute("role","status");box.append(result);parent.append(box);}
  return {clear,render,openSection,isBusy:()=>busy};
 }
-root.AtSourceIntake105=Object.freeze({readXlsx,canonical,envelope,create,SPECS,PARTS,partData,digestPart,mergePart,mergeAppointmentsByDate,exportPart,exportAppointmentImport,exportHorizontalDuty,exportFull,exportFullBackup,prepareFullRestore,workbook});
+root.AtSourceIntake105=Object.freeze({readXlsx,canonical,envelope,create,SPECS,PARTS,partData,digestPart,mergePart,mergeAppointmentsByDate,exportPart,exportAppointmentImport,exportHorizontalDuty,exportReferencePart,exportFull,exportFullBackup,prepareFullRestore,workbook});
 })(globalThis);

@@ -74,9 +74,9 @@ export function renderPublicTalkCandidate(parent,{source,talk,section='appointme
  }
  monthInput.onchange=draw;search.oninput=draw;root.append(nav,controls,out);parent.append(root);draw();return root;
 }
-export function createPublicTalkUICandidate({reader,authorized,make,button,today}={}){
+export function createPublicTalkUICandidate({reader,authorized,make,button,today,independentExcel=null}={}){
  let epoch=0,selectedMonth=null;
- return {clear(){epoch++;selectedMonth=null},render(parent,section){
+ return {clear(){epoch++;selectedMonth=null;independentExcel?.clear()},render(parent,section){
   if(!authorized())return;
   if(section==="appointments"&&reader.month){
    const label=make("label","임명 조회 월"),input=make("input"),out=make("div");
@@ -115,7 +115,18 @@ export function createPublicTalkUICandidate({reader,authorized,make,button,today
      if(!x.meeting_dates.length)out.textContent="조회 결과 없음";
     }catch{if(e===epoch)out.textContent="월별 자료 조회 실패";}
    }
-   input.onchange=()=>load();parent.append(label,button("월별 임명 조회",()=>load()),out);void load();return;
+   input.onchange=()=>{independentExcel?.clear();void load();};parent.append(label,button("월별 임명 조회",()=>load()));
+   if(independentExcel){
+    const tools=make('details'),scope=make('select'),file=make('input'),status=make('p'),apply=button('담당자 교체 확정',async()=>{const p=preview;preview=null;apply.disabled=true;try{if(!p||!authorized()||!confirm(p.day+' '+p.assignment+' 담당자를 '+p.before+'에서 '+p.after+'로 교체할까요?'))return;const result=await independentExcel.apply(p.token,{confirmed:true});if(authorized()&&tools.isConnected){status.textContent='담당자 교체 저장 확인 · 버전 '+result.revision;await load();}}catch{if(tools.isConnected)status.textContent='저장 결과 확인 필요 · 서버 조회 후 다시 확인하세요.';}});
+    let preview=null;tools.append(make('summary','월별 Excel · 격리 시험'));scope.setAttribute('aria-label','Excel 임명 종류');
+    for(const [id,name] of [['program_weekday','평일 프로'],['program_weekend','주말 프로'],['guides','안내인'],['sound','확성부']]){const o=make('option',name);o.value=id;scope.append(o);}
+    const reset=()=>{preview=null;apply.disabled=true;independentExcel.clear();status.textContent='';};
+    scope.onchange=reset;file.type='file';file.accept='.xlsx';file.setAttribute('aria-label','월별 Excel 파일');file.onchange=reset;apply.disabled=true;
+    const download=button('현재 월 Excel 내보내기',async()=>{if(download.disabled||!authorized())return;download.disabled=true;try{const period=input.value,part=scope.value,result=await independentExcel.exportMonth(period,part);if(!authorized()||!tools.isConnected||input.value!==period||scope.value!==part)return;const url=URL.createObjectURL(result.blob),a=document.createElement('a');a.href=url;a.download=result.filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);status.textContent='검증된 월별 Excel · 비공개 보관';}catch{if(tools.isConnected)status.textContent='내보내기 실패 · 자료 확인 필요';}finally{download.disabled=false;}});
+    const inspect=button('Excel 변경 검토',async()=>{if(inspect.disabled||!authorized())return;reset();inspect.disabled=true;try{const f=file.files?.[0],period=input.value,part=scope.value;if(!f||f.size>8*1024*1024)throw Error('FILE_REQUIRED');const result=await independentExcel.preview(period,part,await f.arrayBuffer());if(!authorized()||!tools.isConnected||input.value!==period||scope.value!==part||file.files?.[0]!==f)return;preview=result.state==='PREVIEW'?result:null;apply.disabled=!preview;status.textContent=preview?preview.day+' · '+preview.assignment+' · '+preview.before+' → '+preview.after:'변경 없음 · 저장하지 않음';}catch{if(tools.isConnected)status.textContent='검토 중단 · 최신 월별 파일, 담당자 한 명 교체 여부를 확인하세요.';}finally{inspect.disabled=false;}});
+    tools.append(scope,download,file,inspect,status,apply);parent.append(tools);
+   }
+   parent.append(out);void load();return;
   }
   const current=++epoch,wrap=make('section'),status=make('p','공개 강연 자료 서버 확인 필요','hint'),out=make('div');
   const load=button('공개 강연 자료 조회',async()=>{const request=++epoch;load.disabled=true;out.replaceChildren();status.textContent='서버 확인 중';

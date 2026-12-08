@@ -11,6 +11,7 @@ import {attendanceMembershipAuthorityRulesCandidate} from './attendance-membersh
 import {createReferenceExcelLab} from '../../server/reference-excel-lab.mjs';
 import {createDirectReferenceReaderCandidate} from '../../atasst-reference-direct-reader-candidate.mjs';
 import {createAppointmentEditRequestCandidate} from '../../atasst-appointment-edit-request-candidate.mjs';
+import {createIndependentExcelCandidate} from '../../atasst-independent-excel-candidate.mjs';
 import {createIndependentAppointmentReaderCandidate} from '../../atasst-independent-appointment-reader-candidate.mjs';
 import {createTypedAppointmentCandidate} from '../../atasst-typed-appointment-candidate.mjs';
 import {reconstructTypedAppointmentDay,reconstructTypedAppointmentAtPin} from '../../atasst-typed-appointment-replay-candidate.mjs';
@@ -580,4 +581,21 @@ test('typed monthly initial preparation resumes, preserves edited day and record
  await db.doc('sparkMembershipEpoch/current').update({version:1,last_correction_id:'synthetic-fence-change'});
  await assert.rejects(api.prepare({...args,count:1}),/PLAN_STALE/);
  assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
+});
+
+test('independent Excel exact month preview and apply, unchanged export basis and no destructive or multi-row replacement',async()=>{
+ const x=await seed('independent-excel',3),latest=(await x.api.load({token:x.token})).sourceState,session=()=>({uid:x.uid,same:()=>true});
+ await prepareTypedAppointmentDayLab({db,auth:getAuth(app),projectId:project,token:x.token,day:x.day,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,confirmed:true,enabled:true});
+ const reader=createDirectReferenceReaderCandidate({db:x.d,sdk,session,enabled:true}),typedReader=createTypedAppointmentCandidate({db:x.d,sdk,session,enabled:true}),independent=createIndependentAppointmentReaderCandidate({reader,typedReader,db:x.d,sdk,session,enabled:true}),excel=createIndependentExcelCandidate({reader:independent,session,enabled:true});
+ const period=x.day.slice(0,7),scope='program_weekend',base=await independent.month(period),out=await excel.exportMonth(period,scope);
+ const names=new Map(base.people.map(p=>[p.person_id,p.display_name+' ['+p.person_id+']']));
+ const candidate={part:scope,import_schema:'atasst-excel-design-v2',independentBinding:{month:period,digest:out.digest},program_rows:globalThis.AtSourceIntake105.partData(base,scope).appointments.map(a=>({date:a.date,name:names.get(a.person_id),assignment_text:a.assignment_text})),public_talk_rows:base.talks.filter(a=>a.status!=='CANCELLED').map(a=>({date:a.date,congregation:a.congregation,speaker_name:a.speaker_name,topic_number:a.topic_number}))};
+ assert(out.blob.size>0);assert.equal((await excel.preview(period,scope,candidate)).state,'UNCHANGED');
+ await assert.rejects(excel.preview(period,scope,{...candidate,program_rows:[]}),/SINGLE_REASSIGN_ONLY/);
+ const next=structuredClone(candidate);next.program_rows[0].name=names.get('p2');
+ const preview=await excel.preview(period,scope,next);assert.equal(preview.state,'PREVIEW');assert.equal((await independent.month(period)).appointments[0].person_id,'p1');
+ assert.equal((await excel.apply(preview.token,{confirmed:true})).state,'REASSIGNED_LAB_ONLY');
+ assert.equal((await independent.month(period)).appointments[0].person_id,'p2');
+ await assert.rejects(excel.preview(period,scope,next),/STALE_OR_NOT_MONTH_EXPORT/);
+ assert.equal((await x.api.load({token:x.token})).sourceState.sha256,latest.sha256);
 });
