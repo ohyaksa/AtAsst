@@ -34,7 +34,7 @@ before(async()=>{
  env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:attendanceMembershipAuthorityRulesCandidate()}});
 });
 after(async()=>{await env?.cleanup();await db?.terminate();if(app)await deleteApp(app);});
-async function seed(label,multiple=false,futureDays=0,appointmentCollision=false){
+async function seed(label,multiple=false,futureDays=0,appointmentCollision=false,rosterSize=0){
  await env.clearFirestore();
  const email='link-'+label+'@example.invalid',res=await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=demo-only',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestUri:'http://localhost',postBody:new URLSearchParams({providerId:'google.com',id_token:JSON.stringify({sub:email,email,email_verified:true})}).toString(),returnSecureToken:true})});
  assert(res.ok);const {localId:uid,idToken:token}=await res.json();
@@ -43,10 +43,15 @@ async function seed(label,multiple=false,futureDays=0,appointmentCollision=false
  for(let i=1;i<=futureDays;i++){const d=new Date(Date.parse(day)+i*7*86400000).toISOString().slice(0,10);source.meeting_dates.push({date:d,meeting_type:type});}
  if(multiple)source.people.push({person_id:'p2',display_name:'Synthetic second',gender:'여자',group_id:g,group_name:'Synthetic group'});
  if(multiple===3)source.people.push({person_id:'p3',display_name:'Synthetic third',gender:'남자',group_id:g,group_name:'Synthetic group'});
+ if(rosterSize){
+  assert(Number.isSafeInteger(rosterSize)&&rosterSize>=3&&rosterSize<=150&&multiple===3);
+  for(let i=4;i<=rosterSize;i++)source.people.push({person_id:'p'+i,display_name:'Synthetic '+i,gender:i%2?'남자':'여자',group_id:g,group_name:'Synthetic group'});
+  source.seats=Array.from({length:300},(_,i)=>({seat_id:'s'+i,kind:['left','center','right'][i%3],label:'S'+i,source_row:1+Math.floor(i/30),source_col:1+i%30,source_col_span:1}));
+ }
  if(appointmentCollision){source.appointments.push({...source.appointments[0],person_id:'p3',source_row:2});source.appointments.push({...source.appointments[0],person_id:'p2',assignment_text:'공개 강연 제1번',source_row:3});}
  const payload_json=JSON.stringify(source),sha256=createHash('sha256').update(payload_json).digest('hex'),raw={schema:source.schema,sha256,payload_json};
  const pointer={sha256,revision:1},t=types.Timestamp.fromMillis(Date.parse('2020-01-01T00:00:00+09:00')),membership={person_id:p,group_id:g,valid_from:t,valid_to:null};
- const b=db.batch(),put=(path,data)=>b.create(db.doc(path),data);
+ const writes=[],put=(path,data)=>writes.push([path,data]);
  put('sourceImportState/current',pointer);put('sourceImportBatches/'+sha256,raw);
  put('sparkSourceActivity/current',{schema:'spark-source-activity-v1',version:0,active_meeting_id:null,active_revision_id:null});put('sparkMembershipEpoch/current',{schema:'spark-membership-epoch-v1',version:0,last_correction_id:null});
  put('userAccounts/'+uid,{role:'MASTER_ADMIN',account_status:'ACTIVE',person_id:p});
@@ -56,7 +61,11 @@ async function seed(label,multiple=false,futureDays=0,appointmentCollision=false
  put('attendanceParticipants/'+p,{display_name:source.people[0].display_name,is_active:true});put('attendanceParticipants/'+p+'/groupMemberships/h1',membership);
  if(multiple){const row={...membership,person_id:'p2'};put('people/p2',{person_id:'p2',display_name:'Synthetic second',is_active:true});put('personMembershipControls/p2',{person_id:'p2',membership_revision:0});put('personGroupMemberships/h2',{...row,membership_id:'h2',revision:1});put('attendanceParticipants/p2',{display_name:'Synthetic second',is_active:true});put('attendanceParticipants/p2/groupMemberships/h2',row);}
  if(multiple===3){const row={...membership,person_id:'p3'};put('people/p3',{person_id:'p3',display_name:'Synthetic third',is_active:true});put('personMembershipControls/p3',{person_id:'p3',membership_revision:0});put('personGroupMemberships/h3',{...row,membership_id:'h3',revision:1});put('attendanceParticipants/p3',{display_name:'Synthetic third',is_active:true});put('attendanceParticipants/p3/groupMemberships/h3',row);}
- await b.commit();
+ if(rosterSize)for(const person of source.people.slice(3)){
+  const k=person.person_id,h='h'+k.slice(1),row={...membership,person_id:k};
+  put('people/'+k,{person_id:k,display_name:person.display_name,is_active:true});put('personMembershipControls/'+k,{person_id:k,membership_revision:0});put('personGroupMemberships/'+h,{...row,membership_id:h,revision:1});put('attendanceParticipants/'+k,{display_name:person.display_name,is_active:true});put('attendanceParticipants/'+k+'/groupMemberships/'+h,row);
+ }
+ for(let i=0;i<writes.length;i+=350){const b=db.batch();for(const [path,data] of writes.slice(i,i+350))b.create(db.doc(path),data);await b.commit();}
  const api=createReferenceExcelLab({db,auth:getAuth(app)});
  const topics=Array.from({length:194},(_,i)=>({number:i+1,title:i<162?'Synthetic title '+i:'사용하지 않음',active:i<162}));
  await api.initialize({token,confirmed:true,candidate:{part:'other',public_talk_topics:topics,derived_talk_dates:topics.map(t=>({number:t.number,dates:[]}))}});
@@ -426,4 +435,28 @@ test('typed appointment immutable event chain reconstructs the precise candidate
  await event.update({previousOperationId:'replay-second'});try{await assert.rejects(reconstructTypedAppointmentDay(options),/REPLAY_CHAIN/);}finally{await event.set(before);}
  await x.update();await assert.rejects(reconstructTypedAppointmentDay(options),/TYPED_SOURCE_STALE|TYPED_REPLAY_STALE/);
  assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
+});
+
+for(const n of [100,150])test('projected source: '+n+' persons, all modes, full capture and protected official closure',{timeout:110000},async()=>{
+ const t0=performance.now(),x=await seed('projected-scale-'+n,3,0,false,n),f=x.flow;
+ await x.update();const latest=(await x.api.load({token:x.token})).sourceState;
+ const q={db,types,projectId:project,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,meetingDate:x.day,meetingType:'WEEKEND',confirmed:true};
+ const staged=await stageAttendanceSourceProjectionLab(q),prepared=await publishProjectedDayLab({...q,auth:getAuth(app),token:x.token,receiptId:staged.receiptId,enabled:true});
+ let s=await f.provision({projectedApproval:true,meetingDate:x.day,meetingType:'WEEKEND',selectedModes:[1,2,3],expectedReceiptId:prepared.receiptId,expectedFullSourceSha:prepared.fullSourceSha,expectedFullSourceRevision:prepared.fullSourceRevision},{confirmed:true});
+ const pinned=await f.pinnedInput(s),binding=bindingFromSource(pinned.source,pinned.sourceSha,s.selectedModes),metrics={transactions:0,attempts:0,gets:0,writes:0,serverGets:0,queryDocuments:0};
+ const instrumented={...sdk,getDocFromServer:async ref=>{metrics.serverGets++;return sdk.getDocFromServer(ref)},getDocsFromServer:async ref=>{const v=await sdk.getDocsFromServer(ref);metrics.queryDocuments+=v.size;return v},runTransaction:(db,fn)=>{metrics.transactions++;return sdk.runTransaction(db,tx=>{metrics.attempts++;return fn({get:r=>{metrics.gets++;return tx.get(r)},set:(...a)=>{metrics.writes++;return tx.set(...a)},update:(...a)=>{metrics.writes++;return tx.update(...a)},delete:(...a)=>{metrics.writes++;return tx.delete(...a)}})})}};
+ const store=createObservationStore({db:x.d,sdk:instrumented,getUid:()=>x.uid,sessionValid:u=>u===x.uid,directSeatSwap:true}),c=await store.connect(s.meetingId,s.revisionId,binding);
+ const counts=[0,0,0,0,0,0];for(let i=0;i<n;i++)counts[1+i%3]++;
+ await store.save(c,1,{counts,expectedRevision:0,operationId:'scale-numbers'});
+ for(const mode of [2,3])await store.save(c,mode,{counts:[0,0],guestCounts:Array(12).fill(0),expectedRevision:0,operationId:'scale-guest-'+mode});
+ const t1=performance.now();
+ for(let i=0;i<n;i+=10)await store.saveMode2Chunk(c,Array.from({length:Math.min(10,n-i)},(_,j)=>({personId:'p'+(i+j+1),value:'IN_PERSON',expectedRevision:0,operationId:'scale-m2-'+(i+j+1)})));
+ for(let i=0;i<n;i++)await store.save(c,3,{personId:'p'+(i+1),value:'s'+i,expectedRevision:0,operationId:'scale-m3-'+(i+1)});
+ const t2=performance.now();assert.equal((await store.load(c,2)).values.size,n);assert.equal((await store.load(c,3)).values.size,n);
+ s=await f.lock(s,{confirmed:true});const v=await f.review(s);assert.equal(v.evidence.totals.total,n);
+ let proof;do{proof=await f.advanceProof(s,{steps:12});}while(!proof.observationProofComplete);
+ const official=await f.close(s,{token:v.token,confirmed:true});assert.equal(official.official,true);assert.equal(official.totals.total,n);assert.equal(official.rows.length,n);
+ assert.equal(new Set(official.rows.map(r=>r.seat_id)).size,n);
+ assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
+ console.log('PROJECTED_SCALE '+JSON.stringify({persons:n,positions:300,preparationMs:Math.round(t1-t0),captureMs:Math.round(t2-t1),closeMs:Math.round(performance.now()-t2),captureClientMetrics:metrics,officialTotal:official.totals.total}));
 });

@@ -1,0 +1,2 @@
+# AT-1209-PROJECTED-SCALE-001
+2026-12-08 KST. Test 100 and 150 synthetic people, 300 seats, exact reference update, protected prepublication, direct three-mode captures, proof, official closure. Capture client SDK counters and elapsed lab times are not billing metrics or device guarantees. All writes remain isolated to emulator; production scale acceptance remains gated. Previous tests retained.
