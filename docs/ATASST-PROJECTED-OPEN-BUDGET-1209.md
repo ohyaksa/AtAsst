@@ -1,0 +1,2 @@
+# AT-1209-PROJECTED-OPEN-BUDGET-002
+2026-12-08 KST. PR59 exact HEAD 43176e8 combined failed after PROJECTED PROVISIONED and before GUEST_SAVED. Legacy three-cycle completed. Optimize OPEN versus COPY_IN_PROGRESS create dispatch and aggregate count validation, retaining exact actor, revision, source, day, range and guest checks. Do not grant any production writes. New CI required. If still over budget, stop and split proof or use a separately verified candidate rather than remove validation.

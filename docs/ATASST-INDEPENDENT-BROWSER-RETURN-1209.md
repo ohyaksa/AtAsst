@@ -1,0 +1,2 @@
+# AT-QA-03 — independent appointment browser return
+2026-12-08 KST. PR74 log confirms successful official close of two people; menu is intentionally disabled while historical source selected (index.html render nav). Use the existing today-return action before changing menus, assert protected lock first. Do not weaken unsaved input or historical navigation safeguards. Run browser regression on PR75 integrated base; no runtime changes or live writes.

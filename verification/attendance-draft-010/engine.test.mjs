@@ -1,0 +1,31 @@
+import {test,before,after} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing';
+import * as sdk from 'firebase/firestore';
+import {createAttendanceDraftEngine,kstDate,normalizeChange} from '../../attendance-draft-engine.mjs';
+const project='demo-atasst-draft-010';let env;
+const m='meeting-1',r='rev-1',mp='attendanceMeetings/'+m,rp=mp+'/attendanceRevisions/'+r;
+const item=p=>rp+'/items/'+p,seat=s=>mp+'/seatOccupancies/'+s;
+const doc=(db,p)=>sdk.doc(db,p);
+const db=uid=>env.authenticatedContext(uid,{firebase:{sign_in_provider:'google.com'}}).firestore();
+const engine=(d,uid='master')=>createAttendanceDraftEngine({db:d,sdk,getUid:()=>uid,sessionValid:x=>x===uid});
+const change=(personId,operationId,expectedRevision=0,extra={})=>({meetingId:m,revisionId:r,personId,operationId,expectedRevision,status:'IN_PERSON',space:'AUDIENCE',...extra});
+async function admin(fn){return env.withSecurityRulesDisabled(c=>fn(c.firestore()));}
+before(async()=>{
+ if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');
+ env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:readFileSync(new URL('./firestore.candidate.rules',import.meta.url),'utf8')}});
+ await admin(async d=>{const b=sdk.writeBatch(d);for(const uid of ['master','master2','admin']){b.set(doc(d,'userAccounts/'+uid),{role:uid==='admin'?'ADMIN':'MASTER_ADMIN',account_status:'ACTIVE',person_id:'identity-'+uid});b.set(doc(d,'people/identity-'+uid),{is_active:true,user_account_uid:uid});}for(let i=1;i<=150;i++)b.set(doc(d,'people/p'+i),{is_active:true});b.set(doc(d,mp),{meeting_id:m,active_revision_id:r,pending_revision_id:null});b.set(doc(d,rp),{meeting_id:m,state:'OPEN'});await b.commit();});
+});
+after(async()=>env?.cleanup());
+test('KST midnight and validation',()=>{assert.equal(kstDate(new Date('2026-12-05T15:00:00Z')),'2026-12-06');assert.throws(()=>normalizeChange(change('p1','bad/id')));assert.throws(()=>normalizeChange(change('p1','op',0,{status:'ZOOM',seatId:'s1'})));});
+test('server read and create, reload',async()=>{const d=db('master'),e=engine(d);assert.equal((await e.load(m,r)).items.length,0);assert.equal((await e.save(change('p1','op1'))).revision,1);assert.equal((await e.load(m,r)).items.length,1);});
+test('same operation replay and different payload rejected',async()=>{const e=engine(db('master'));assert.equal((await e.save(change('p1','op1'))).replayed,true);await assert.rejects(e.save(change('p1','op1',0,{status:'ABSENT',space:null})),/OPERATION_ID_REUSED/);});
+test('same participant stale write and distinct person write',async()=>{const e=engine(db('master')),other=engine(db('master2'),'master2');await e.save(change('p1','op2',1,{status:'ZOOM',space:null}));await assert.rejects(other.save(change('p1','op3',1)),/STALE_ITEM_REVISION/);await other.save(change('p2','op4'));});
+test('seat claim, occupied denial, release, new claim',async()=>{const d=db('master'),e=engine(d);await e.save(change('p3','op5',0,{seatId:'s1'}));await assert.rejects(e.save(change('p4','op6',0,{seatId:'s1'})),/SEAT_OCCUPIED/);await e.save(change('p3','op7',1,{seatId:'s2'}));assert.equal((await sdk.getDocFromServer(doc(d,seat('s1')))).exists(),false);await e.save(change('p4','op8',0,{seatId:'s1'}));});
+test('concurrent seat claim only one succeeds',async()=>{const a=engine(db('master')),b=engine(db('master2'),'master2');const results=await Promise.allSettled([a.save(change('p5','op9',0,{seatId:'s3'})),b.save(change('p6','op10',0,{seatId:'s3'}))]);assert.equal(results.filter(x=>x.status==='fulfilled').length,1);});
+test('explicit unselected preserves document, direct deletion denied',async()=>{const d=db('master'),e=engine(d);await e.save(change('p1','op11',2,{status:'UNSELECTED',space:null}));assert.equal((await sdk.getDocFromServer(doc(d,item('p1')))).data().attendance_status,'UNSELECTED');await assertFails(sdk.deleteDoc(doc(d,item('p1'))));});
+test('direct orphan seat and unlocked item denied',async()=>{const d=db('master');await assertFails(sdk.setDoc(doc(d,seat('orphan')),{revision_id:r,participant_key:'p7',seat_id:'orphan',updated_by:'master',updated_at:sdk.serverTimestamp()}));await assertFails(sdk.setDoc(doc(d,item('p7')),{participant_key:'p7',participant_type:'PERSON',person_id:'p7',attendance_status:'IN_PERSON',space:'AUDIENCE',seat_id:'orphan',item_revision:1,operation_id:'orphan-op',updated_by:'master',updated_at:sdk.serverTimestamp()}));});
+test('wrong or missing person, ADMIN and anonymous denied',async()=>{const e=engine(db('master'));await assert.rejects(e.save(change('missing','op12')));await assert.rejects(engine(db('admin'),'admin').save(change('p8','op13')));await assertFails(sdk.getDocFromServer(doc(env.unauthenticatedContext().firestore(),mp)));});
+test('lost session and CLOSED blocked',async()=>{const d=db('master');await assert.rejects(createAttendanceDraftEngine({db:d,sdk,getUid:()=>null,sessionValid:()=>false}).save(change('p8','op14')));await admin(d=>sdk.updateDoc(doc(d,rp),{state:'CLOSED'}));await assert.rejects(engine(d).save(change('p8','op15')));await assert.rejects(engine(d).load(m,r));await admin(d=>sdk.updateDoc(doc(d,rp),{state:'OPEN'}));});
+test('150 member input boundary, no shared revision writes',async()=>{const e=engine(db('master')),existing=new Set((await e.load(m,r)).items.map(x=>x.person_id));for(let i=1;i<=150;i++){const p='p'+i;if(!existing.has(p))await e.save(change(p,'fill-'+i,0,{status:'ABSENT',space:null}));}assert.equal((await e.load(m,r)).items.length,150);});

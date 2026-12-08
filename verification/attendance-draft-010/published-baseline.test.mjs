@@ -1,0 +1,4 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
+const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
+const tokens=s=>s.match(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\/\/[^\n]*|[A-Za-z0-9_]+|[^\s]/g).filter(x=>!x.startsWith('//'));
+test('operator supplied published baseline equals 105 and integration preserves every original token',()=>{const baseline=read('./firestore.published-baseline-1207-034.rules'),old=read('../source-intake-105/firestore.candidate.rules'),candidate=read('./firestore.integration.rules');const start=candidate.indexOf('  // Integration candidate:'),end=candidate.lastIndexOf('  match /{document=**}');assert(start>=0&&end>start);assert.deepEqual(tokens(baseline),tokens(old));assert.deepEqual(tokens(baseline),tokens(candidate.slice(0,start)+candidate.slice(end)));});

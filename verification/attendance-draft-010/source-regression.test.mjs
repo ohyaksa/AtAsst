@@ -1,0 +1,24 @@
+import {test,before,after} from 'node:test';
+import {readFileSync} from 'node:fs';
+import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing';
+import {doc,collection,getDocFromServer,getDocsFromServer,setDoc,updateDoc,deleteDoc,writeBatch,serverTimestamp,runTransaction} from 'firebase/firestore';
+const project='demo-atasst-draft-010',state='sourceImportState/current',legacy='migrationSources/seatattend-v0292-103';let env;
+const sha=i=>i.toString(16).padStart(64,'0'),path=i=>'sourceImportBatches/'+sha(i);
+before(async()=>{if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:readFileSync(new URL('./firestore.integration.rules',import.meta.url),'utf8')}});await env.clearFirestore();await env.withSecurityRulesDisabled(async c=>{const d=c.firestore(),b=writeBatch(d);for(const [uid,role,status,active,link] of [['master','MASTER_ADMIN','ACTIVE',true,'master'],['admin','ADMIN','ACTIVE',true,'admin'],['suspended','MASTER_ADMIN','SUSPENDED',true,'suspended'],['wrong','MASTER_ADMIN','ACTIVE',true,'other']]){b.set(doc(d,'userAccounts/'+uid),{role,account_status:status,person_id:'p-'+uid});b.set(doc(d,'people/p-'+uid),{is_active:active,user_account_uid:link});}b.set(doc(d,legacy),{fixture:true});await b.commit();});});
+after(async()=>env?.cleanup());
+const db=(uid,provider='google.com')=>env.authenticatedContext(uid,{firebase:{sign_in_provider:provider}}).firestore();
+const master=()=>db('master'),get=(d,p)=>getDocFromServer(doc(d,p));
+const payload=(i,uid='master')=>({schema:'atasst-private-source-v1',sha256:sha(i),payload_json:'{"fixture":true}',created_by:uid,created_at:serverTimestamp()});
+const pointer=(i,revision,uid='master')=>({sha256:sha(i),revision,updated_by:uid,updated_at:serverTimestamp()});
+function both(d,i,rev,uid='master',mutate=x=>x){const b=writeBatch(d);b.set(doc(d,path(i)),mutate(payload(i,uid)));b.set(doc(d,state),pointer(i,rev,uid));return b.commit();}
+test('first version atomically creates both documents',async()=>{const d=master();await assertSucceeds(both(d,1,1));await assertSucceeds(get(d,path(1)));await assertSucceeds(get(d,state));});
+test('second version preserves first',async()=>{const d=master();await assertSucceeds(both(d,2,2));await assertSucceeds(get(d,path(1)));await assertSucceeds(get(d,path(2)));});
+test('stale revision rejected',async()=>await assertFails(both(master(),3,2)));
+test('orphan batch rejected',async()=>await assertFails(setDoc(doc(master(),path(4)),payload(4))));
+test('pointer without new batch rejected',async()=>{const d=master();await assertFails(setDoc(doc(d,state),pointer(5,3)));await assertFails(setDoc(doc(d,state),pointer(1,3)));});
+test('wrong digest or owner or schema rejected',async()=>{const d=master();for(const change of [x=>({...x,sha256:sha(99)}),x=>({...x,created_by:'other'}),x=>({...x,schema:'bad'}),x=>({...x,extra:true})])await assertFails(both(d,6,3,'master',change));});
+test('immutable old batch and legacy',async()=>{const d=master();await assertFails(updateDoc(doc(d,path(1)),{payload_json:'changed'}));await assertFails(deleteDoc(doc(d,path(1))));await assertFails(deleteDoc(doc(d,state)));await assertFails(updateDoc(doc(d,legacy),{fixture:false}));});
+test('nonmaster denied',async()=>{for(const [uid,provider] of [['admin','password'],['suspended','google.com'],['wrong','google.com'],['master','password']]){const d=db(uid,provider);await assertFails(get(d,state));await assertFails(get(d,path(1)));await assertFails(both(d,7,3,uid));}});
+test('anonymous denied',async()=>{const d=env.unauthenticatedContext().firestore();await assertFails(get(d,state));await assertFails(get(d,path(1)));await assertFails(both(d,8,3));});
+test('no list or operational writes',async()=>{const d=master();await assertFails(getDocsFromServer(collection(d,'sourceImportBatches')));await assertFails(setDoc(doc(d,'people/other'),{fixture:true}));await assertFails(updateDoc(doc(d,'userAccounts/master'),{role:'ADMIN'}));});
+test('transaction path permitted',async()=>{const d=master();await assertSucceeds(runTransaction(d,async tx=>{const p=await tx.get(doc(d,state)),b=await tx.get(doc(d,path(9)));if(b.exists()||p.data().revision!==2)throw Error('unexpected');tx.set(doc(d,path(9)),payload(9));tx.set(doc(d,state),pointer(9,3));}));});
