@@ -14,6 +14,7 @@ try{
  app=initializeApp({projectId:project},'phone-publisher-once');db=getFirestore(app);
  const isAppointment=input.action.startsWith('appointment-');
  const api=isAppointment?createFutureAppointmentOperatorLab({db,auth:getAuth(app)}):createOnDemandPhonePublisherLab({db,types:{Timestamp},auth:getAuth(app),projectId:project,enabled:true});
+ // Appointment actions accept either one packet or an explicit bundle of up to four.
  const action=isAppointment?input.action.slice('appointment-'.length):input.action;
  const result=await api[action](input);
  process.stdout.write(JSON.stringify(result)+'\n');

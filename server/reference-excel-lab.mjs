@@ -17,6 +17,9 @@ import {decodeTalk,preserveReferenceSource,preserveTalk,preserveSource} from '..
 const check=(x,c)=>{if(!x)throw Error(c)};
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const json=JSON.stringify;
+// Structural receipts ignore object property order, NOT array order or raw source bytes.
+const stableIntent=x=>Array.isArray(x)?x.map(stableIntent):x!==null&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stableIntent(x[k])])):x;
+const futureIntentDigest=(sourceSha,sourceRevision,operations)=>hash(json([sourceSha,sourceRevision,stableIntent(operations)]));
 const id=x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,120}$/.test(x);
 const project='demo-atasst-draft-010';
 const validGate=g=>g?.schema==='spark-source-activity-v1'&&Number.isSafeInteger(g.version)&&g.version>=0&&((g.active_meeting_id===null&&g.active_revision_id===null)||(id(g.active_meeting_id)&&id(g.active_revision_id)));
@@ -325,8 +328,9 @@ export function createReferenceExcelLab({db,auth}){
  async function applyIndependentRebind({token,operationId,expectedDigest,confirmed=false,...request}){
   check(confirmed===true&&id(operationId)&&/^[a-f0-9]{64}$/.test(expectedDigest),'INDEPENDENT_REBIND_CONFIRMATION');
   return transact(token,async(tx,h,uid,activity)=>{
-   const receipt=obj('receipts',operationId),prior=(await tx.get(receipt)).data(),fingerprint=hash(json(['independent-rebind-v1',expectedDigest,request.expectedSourceSha,request.expectedSourceRevision,request.scope??'NON_APPOINTMENT',request.raw,request.operations??null]));
-   if(prior){check(prior.uid===uid&&prior.fingerprint===fingerprint,'REFERENCE_REPLAY_CONFLICT');return prior.result;}
+   const receipt=obj('receipts',operationId),prior=(await tx.get(receipt)).data(),legacyFingerprint=hash(json(['independent-rebind-v1',expectedDigest,request.expectedSourceSha,request.expectedSourceRevision,request.scope??'NON_APPOINTMENT',request.raw,request.operations??null])),structural=request.scope==='FUTURE_APPOINTMENT_STRUCTURE';
+   const fingerprint=structural?hash(json(['future-rebind-v2',expectedDigest,request.expectedSourceSha,request.expectedSourceRevision,stableIntent(request.raw),stableIntent(request.operations)])):legacyFingerprint;
+   if(prior){check(prior.uid===uid&&(prior.fingerprint===fingerprint||(structural&&prior.fingerprint===legacyFingerprint)),'REFERENCE_REPLAY_CONFLICT');return prior.result;}
    const b=await buildIndependentRebind(tx,h,uid,activity,request);check(b.digest===expectedDigest,'INDEPENDENT_REBIND_PLAN_CHANGED');
    preserveTalk(b.old.talk,b.old.talk,b.next,operationId);
    const result=await publish(tx,h,b.effective,b.old.talk,b.records.length+1);
@@ -335,7 +339,7 @@ export function createReferenceExcelLab({db,auth}){
    const value={...result,days:b.plan.days,state:'INDEPENDENT_REBOUND_LAB_ONLY'};
    if(b.plan.scope==='FUTURE_APPOINTMENT_STRUCTURE'){
     value.changedDates=b.plan.changedDates;value.pendingPreparedDates=b.plan.pendingPreparedDates;value.repreparePendingSourceVersion=true;value.state='FUTURE_APPOINTMENTS_VERSIONED_LAB_ONLY';
-    const intentDigest=hash(json([request.expectedSourceSha,request.expectedSourceRevision,request.operations]));
+    const intentDigest=futureIntentDigest(request.expectedSourceSha,request.expectedSourceRevision,request.operations);
     tx.create(receipt,{uid,fingerprint,result:value,structuralAudit:b.plan.structuralAudit,previousSourceSha:b.plan.sourceSha,previousSourceRevision:b.plan.sourceRevision,expectedDigest,intentDigest});return value;
    }
    tx.create(receipt,{uid,fingerprint,result:value});return value;
@@ -349,7 +353,7 @@ export function createReferenceExcelLab({db,auth}){
   return transact(token,async(tx,h,uid)=>{
    const prior=(await tx.get(obj('receipts',operationId))).data();
    if(!prior)return {state:'NOT_FOUND',operationId,requiresFreshPreview:true};
-   check(prior.uid===uid&&prior.expectedDigest===expectedDigest&&prior.intentDigest===hash(json([sourceSha,sourceRevision,operations]))&&prior.result?.state==='FUTURE_APPOINTMENTS_VERSIONED_LAB_ONLY','FUTURE_RECEIPT_CONFLICT');
+   check(prior.uid===uid&&prior.expectedDigest===expectedDigest&&(prior.intentDigest===futureIntentDigest(sourceSha,sourceRevision,operations)||prior.intentDigest===hash(json([sourceSha,sourceRevision,operations])))&&prior.result?.state==='FUTURE_APPOINTMENTS_VERSIONED_LAB_ONLY','FUTURE_RECEIPT_CONFLICT');
    return {state:'COMMITTED',operationId,result:prior.result,currentSourceMatches:h?.sourceSha===prior.result.sourceSha&&h.sourceRevision===prior.result.sourceRevision};
   });
  }
