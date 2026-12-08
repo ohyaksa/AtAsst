@@ -12,6 +12,7 @@ on:
       - 'source-intake-105.js'
       - 'public-talk-db-candidate.mjs'
       - 'atasst-final-excel-candidate.mjs'
+      - 'atasst-independent-excel-candidate.mjs'
       - 'atasst-reference-backup-candidate.mjs'
       - 'atasst-reference-direct-reader-candidate.mjs'
       - 'atasst-independent-appointment-reader-candidate.mjs'
