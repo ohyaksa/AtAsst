@@ -21,8 +21,12 @@ export function createDirectReferenceReaderCandidate({db,sdk,session,enabled=fal
   guard(g);return JSON.parse(body);
  }
  async function many(rows,fn){const result=[];for(let i=0;i<rows.length;i+=16)result.push(...await Promise.all(rows.slice(i,i+16).map(fn)));return result;}
- async function start(){
-  const g=session?.();guard(g);const h=await read(g,'excelReferenceLab','current');
+ async function start(pin=null){
+  const g=session?.();guard(g);
+  if(pin!==null)check(sha(pin.sourceSha)&&rev(pin.sourceRevision)&&rev(pin.talkRevision),'REFERENCE_DIRECT_PIN');
+  const headPath=pin===null?['excelReferenceLab','current']:['excelReferenceLab','current','versions',String(pin.talkRevision)];
+  const h=await read(g,...headPath);
+  if(pin!==null)check(h.sourceSha===pin.sourceSha&&h.sourceRevision===pin.sourceRevision&&h.talkRevision===pin.talkRevision,'REFERENCE_DIRECT_PIN_MISMATCH');
   check(['sourceSha','talkSha','manifest','inventory','original','layout'].every(k=>sha(h[k]))&&rev(h.sourceRevision)&&rev(h.talkRevision),'REFERENCE_DIRECT_HEAD');
   const [m,inventory]=await Promise.all([object(g,'manifests',h.manifest),object(g,'inventories',h.inventory)]);
   check(m?.schema==='atasst-source-partition-v2-candidate'&&Array.isArray(m.index)&&m.index.length<=10000&&Array.isArray(m.fields)&&sha(m.logical_sha256)&&typeof m.metadata_json==='string','REFERENCE_DIRECT_MANIFEST');
@@ -35,9 +39,9 @@ export function createDirectReferenceReaderCandidate({db,sdk,session,enabled=fal
   for(const e of m.index){check(counts.has(e.key)&&sha(e.sha256)&&sha(e.object)&&!used.has(e.sha256)&&Number.isSafeInteger(e.count)&&e.count>0&&(dated.has(e.key)?/^\d{4}-(0[1-9]|1[0-2])$/.test(e.period):e.period==='base'),'REFERENCE_DIRECT_INDEX');used.add(e.sha256);totals.set(e.key,(totals.get(e.key)??0)+e.count);}
   check([...counts].every(([k,v])=>(totals.get(k)??0)===v),'REFERENCE_DIRECT_INVENTORY');
   check(Array.isArray(inventory)&&inventory.length<=10000&&inventory.every(e=>sha(e.object)&&typeof e.path==='string'&&/^(publicTalkTopics\/[1-9]\d*|externalSpeakers\/[A-Za-z0-9_-]{1,120}|publicTalkAssignments\/\d{4}-\d{2}-\d{2}|publicTalkHistory\/\d{4}-\d{2}-\d{2}\/versions\/[1-9]\d*)$/.test(e.path))&&new Set(inventory.map(e=>e.path)).size===inventory.length,'REFERENCE_DIRECT_TALK_INDEX');
-  return {g,h,m,manifest,counts,inventory};
+  return {g,h,m,manifest,counts,inventory,headPath};
  }
- async function end(x){const again=await read(x.g,'excelReferenceLab','current');check(same(again,x.h),'REFERENCE_DIRECT_HEAD_CHANGED');guard(x.g);}
+ async function end(x){const again=await read(x.g,...x.headPath);check(same(again,x.h),'REFERENCE_DIRECT_HEAD_CHANGED');guard(x.g);}
  async function chunk(x,e){
   const c=await object(x.g,'chunks',e.object);
   check(c?.schema==='atasst-source-chunk-v2-candidate'&&c.sha256===e.sha256&&typeof c.payload_json==='string'&&enc.encode(c.payload_json).length<=65536&&await hash(c.payload_json)===c.sha256,'REFERENCE_DIRECT_CHUNK');
@@ -60,8 +64,8 @@ export function createDirectReferenceReaderCandidate({db,sdk,session,enabled=fal
   for(const t of talks){const entry=catalog.get('publicTalkTopics/'+t.topic_number);check(entry,'REFERENCE_DIRECT_TOPIC_MISSING');const d=(await talkDoc(x,entry)).data;check(d.schema==='atasst-public-talk-row-v1'&&d.row?.active===true&&d.row.number===t.topic_number&&d.row.title===t.title,'REFERENCE_DIRECT_TOPIC_MISMATCH');}
   await end(x);return {month:period,revision:x.h.sourceRevision,people,meeting_dates,appointments,talks};
  }
- async function load(){
-  const x=await start(),chunks=await many(x.m.index,e=>chunk(x,e)),source=await reconstructSourcePartition({manifest:x.manifest,manifest_sha256:x.h.layout,chunks}),original=await object(x.g,'originals',x.h.original);
+ async function loadSnapshot(pin=null){
+  const x=await start(pin),chunks=await many(x.m.index,e=>chunk(x,e)),source=await reconstructSourcePartition({manifest:x.manifest,manifest_sha256:x.h.layout,chunks}),original=await object(x.g,'originals',x.h.original);
   check(original?.schema==='atasst-private-source-v1'&&original.sha256===x.h.sourceSha&&Array.isArray(original.parts)&&original.parts.length>=1&&original.parts.length<=128,'REFERENCE_DIRECT_ORIGINAL');
   const parts=await many(original.parts,k=>object(x.g,'sourceSegments',k));check(parts.every(p=>typeof p==='string'),'REFERENCE_DIRECT_SEGMENT');
   const raw={schema:original.schema,sha256:original.sha256,payload_json:parts.join('')};
@@ -70,5 +74,5 @@ export function createDirectReferenceReaderCandidate({db,sdk,session,enabled=fal
   check(await hash(JSON.stringify(talk))===x.h.talkSha,'REFERENCE_DIRECT_TALK_HASH');await end(x);
   return {source:decoded,talk,sourceState:{data:decoded,raw,revision:x.h.sourceRevision,sha256:x.h.sourceSha},talkRevision:x.h.talkRevision,talkSha:x.h.talkSha};
  }
- return Object.freeze({month,load});
+ return Object.freeze({month,load:()=>loadSnapshot(),loadPinned:pin=>{check(pin!==null&&typeof pin==='object','REFERENCE_DIRECT_PIN');return loadSnapshot(pin);}});
 }

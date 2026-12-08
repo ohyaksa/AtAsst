@@ -125,6 +125,7 @@ export function attendanceMembershipAuthorityRulesCandidate(){
  attendance=once(attendance,"allow create: if provisionBundle(date,'day');","allow create: if exists(projectedDayPath(date)) ? preparedDay(date,request.resource.data) : provisionBundle(date,'day');");
  const directRead=`  // MASTER-only exact reads. Immutable object writes remain trusted-only.
   match /excelReferenceLab/current {allow get: if master();allow list,create,update,delete: if false;
+   match /versions/{v}{allow get: if master() && v.matches('^[1-9][0-9]{0,15}$');allow list,create,update,delete: if false;}
    match /{bucket}/{key}{
     allow get: if master() && sha(key) && bucket in ['manifests','chunks','inventories','originals','sourceSegments','publicTalkTopics','externalSpeakers','publicTalkAssignments','publicTalkHistory'];
     allow list,create,update,delete: if false;
@@ -242,7 +243,7 @@ export function attendanceMembershipAuthorityRulesCandidate(){
   function typedReassign(k,v,b){
    let op=b.lastOperationId;let x=getAfter(typedEventPath(k,op)).data;
    return master() && typedCurrent(v) && safeId(op) && op!=v.lastOperationId &&
-    b.diff(v).affectedKeys().hasOnly(['rows','claims','revision','lastOperationId']) && b.revision==v.revision+1 &&
+    b.diff(v).affectedKeys().hasOnly(['rows','claims','revision','lastOperationId']) && v.revision is int && v.revision>=0 && v.revision<300 && b.revision==v.revision+1 &&
     !exists(typedEventPath(k,op)) && typedEventShape(v,b,op,x) && typedRows(v,b,x);
   }
   match /typedAppointmentDaysLab/{k}{
