@@ -1,0 +1,2 @@
+# AT-DEV-09 bounded atomic multi-day Excel
+2026-12-08 KST. Two distinct dates with one existing ordinary assignee replacement each, one transaction (four writes), same current base/epoch/idle gate, exact paired immutable events, server readback. No Rules expansion or same-day multi-row changes. Entire batch is rejected before writes on invalid/stale row. Workbook preview lists all changes, no silent partial save; files with more changes are rejected. Existing one-row path remains. Technical limit for first verified candidate only; no production data or deployment change.

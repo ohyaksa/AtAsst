@@ -14,25 +14,41 @@ export function createTypedAppointmentCandidate({db,sdk,session,enabled=false}={
  async function inspect(key){const d=await inspectOptional(key);check(d,'TYPED_DAY_MISSING');return d;}
  async function readHistoricalDay({day,sourceSha}){const g=session?.();guard(g);const d=read(await sdk.getDocFromServer(ref('typedAppointmentDaysLab',appointmentDayKey(sourceSha,day))));guard(g);check(d?.schema==='atasst-typed-appointment-day-lab-v1'&&d.day===day&&d.sourceSha===sourceSha,'TYPED_HISTORY_MISSING');return d;}
  async function readEvent({day,sourceSha,operationId}){const g=session?.();guard(g);check(id(operationId),'TYPED_EVENT_ID');const e=read(await sdk.getDocFromServer(ref('typedAppointmentDaysLab',appointmentDayKey(sourceSha,day),'events',operationId)));guard(g);check(e?.operationId===operationId&&e.sourceSha===sourceSha,'TYPED_EVENT_MISSING');return e;}
- async function reassign({day,sourceSha,rowId,expectedRevision,expectedPersonId,personId,operationId,confirmed=false}){
-  const g=session?.();guard(g);check(confirmed===true&&/^r[0-9]{1,3}$/.test(rowId)&&Number.isSafeInteger(expectedRevision)&&expectedRevision>=0&&expectedRevision<300&&[expectedPersonId,personId,operationId].every(id)&&expectedPersonId!==personId,'TYPED_REASSIGN_INVALID');
-  const key=appointmentDayKey(sourceSha,day),p=ref('typedAppointmentDaysLab',key),ev=ref('typedAppointmentDaysLab',key,'events',operationId);
-  let result;
-  await sdk.runTransaction(db,async tx=>{
-   const [d0,h,e,a,prior]=await Promise.all([p,head,epoch,gate,ev].map(z=>tx.get(z)));guard(g);
-   const d=d0.data();binding(d,h.data(),e.data());const activity=a.data();
-   check(activity?.schema==='spark-source-activity-v1'&&activity.active_meeting_id===null&&activity.active_revision_id===null&&Number.isSafeInteger(activity.version),'TYPED_ATTENDANCE_ACTIVE');
-   check(!prior.exists()&&d.revision===expectedRevision,'TYPED_STALE_OR_REPLAY');
-   const row=d.rows[rowId];check(d.editableIds.includes(rowId)&&row?.person_id===expectedPersonId&&d.rosterIds.includes(personId),'TYPED_ROW_INVALID');
-   const oldClaim=await appointmentClaim(expectedPersonId,row.assignment_text),newClaim=await appointmentClaim(personId,row.assignment_text);
-   check(d.claims[oldClaim]===rowId&&!Object.hasOwn(d.claims,newClaim),'TYPED_DUPLICATE');
-   const claims={...d.claims,[newClaim]:rowId};delete claims[oldClaim];
-   const event={schema:'atasst-typed-appointment-event-lab-v1',operationId,actor:g.uid,rowId,sourceSha,revision:expectedRevision+1,previousOperationId:d.lastOperationId,beforePersonId:expectedPersonId,afterPersonId:personId,activityVersion:activity.version,createdAt:sdk.serverTimestamp()};
-   const rows={...d.rows,[rowId]:{...row,person_id:personId}};
-   tx.update(p,{rows,claims,revision:expectedRevision+1,lastOperationId:operationId});tx.set(ev,event);result={rows,claims,revision:expectedRevision+1,lastOperationId:operationId};
+ // Bounded atomic multi-day reassignment: exactly one ordinary row per
+ // day, at most two days. Keep the existing per-day Rules and event contract.
+ async function reassignBatch({edits,confirmed=false}){
+  const g=session?.();guard(g);
+  check(confirmed===true&&Array.isArray(edits)&&edits.length>=1&&edits.length<=2&&new Set(edits.map(x=>x.day)).size===edits.length&&new Set(edits.map(x=>x.operationId)).size===edits.length&&new Set(edits.map(x=>x.sourceSha)).size===1,'TYPED_BATCH_SCOPE');
+  const entries=edits.map(x=>{
+   const {day,sourceSha,rowId,expectedRevision,expectedPersonId,personId,operationId}=x;
+   check(/^r[0-9]{1,3}$/.test(rowId)&&Number.isSafeInteger(expectedRevision)&&expectedRevision>=0&&expectedRevision<300&&[expectedPersonId,personId,operationId].every(id)&&expectedPersonId!==personId,'TYPED_REASSIGN_INVALID');
+   const key=appointmentDayKey(sourceSha,day);
+   return {x,p:ref('typedAppointmentDaysLab',key),ev:ref('typedAppointmentDaysLab',key,'events',operationId)};
   });
-  try{const [d,event]=await Promise.all([p,ev].map(async z=>read(await sdk.getDocFromServer(z))));guard(g);check(Object.entries(result).every(([k,v])=>eq(d?.[k],v))&&event?.actor===g.uid&&event.operationId===operationId&&event.rowId===rowId&&event.beforePersonId===expectedPersonId&&event.afterPersonId===personId&&event.revision===result.revision,'TYPED_COMMIT_UNKNOWN');}catch{throw Error('TYPED_COMMIT_UNKNOWN');}
-  return {revision:result.revision,operationId,state:'TYPED_CANDIDATE_SAVED',authoritative:false};
+  let results;
+  await sdk.runTransaction(db,async tx=>{
+   const [h,e,a,...snapshots]=await Promise.all([head,epoch,gate,...entries.flatMap(z=>[z.p,z.ev])].map(z=>tx.get(z)));guard(g);
+   const activity=a.data();check(activity?.schema==='spark-source-activity-v1'&&activity.active_meeting_id===null&&activity.active_revision_id===null&&Number.isSafeInteger(activity.version),'TYPED_ATTENDANCE_ACTIVE');
+   const staged=[];
+   for(const [i,{x,p,ev}] of entries.entries()){
+    const {rowId,sourceSha,expectedRevision,expectedPersonId,personId,operationId}=x,d=snapshots[i*2].data(),prior=snapshots[i*2+1];
+    binding(d,h.data(),e.data());check(!prior.exists()&&d.revision===expectedRevision,'TYPED_STALE_OR_REPLAY');
+    const row=d.rows[rowId];check(d.editableIds.includes(rowId)&&row?.person_id===expectedPersonId&&d.rosterIds.includes(personId),'TYPED_ROW_INVALID');
+    const oldClaim=await appointmentClaim(expectedPersonId,row.assignment_text),newClaim=await appointmentClaim(personId,row.assignment_text);
+    check(d.claims[oldClaim]===rowId&&!Object.hasOwn(d.claims,newClaim),'TYPED_DUPLICATE');
+    const claims={...d.claims,[newClaim]:rowId};delete claims[oldClaim];
+    const event={schema:'atasst-typed-appointment-event-lab-v1',operationId,actor:g.uid,rowId,sourceSha,revision:expectedRevision+1,previousOperationId:d.lastOperationId,beforePersonId:expectedPersonId,afterPersonId:personId,activityVersion:activity.version,createdAt:sdk.serverTimestamp()};
+    const result={rows:{...d.rows,[rowId]:{...row,person_id:personId}},claims,revision:expectedRevision+1,lastOperationId:operationId};
+    staged.push({p,ev,event,result});
+   }
+   guard(g);for(const z of staged){tx.update(z.p,z.result);tx.set(z.ev,z.event);}results=staged.map(z=>z.result);
+  });
+  try{
+   const snapshots=await Promise.all(entries.flatMap(z=>[z.p,z.ev]).map(async z=>read(await sdk.getDocFromServer(z))));guard(g);
+   for(const [i,{x}] of entries.entries()){const d=snapshots[i*2],event=snapshots[i*2+1],result=results[i];check(Object.entries(result).every(([k,v])=>eq(d?.[k],v))&&event?.actor===g.uid&&event.operationId===x.operationId&&event.rowId===x.rowId&&event.beforePersonId===x.expectedPersonId&&event.afterPersonId===x.personId&&event.revision===result.revision,'TYPED_COMMIT_UNKNOWN');}
+  }catch{throw Error('TYPED_COMMIT_UNKNOWN');}
+  return {state:'TYPED_BATCH_SAVED',authoritative:false,results:entries.map(({x},i)=>({day:x.day,revision:results[i].revision,operationId:x.operationId,state:'TYPED_CANDIDATE_SAVED',authoritative:false}))};
  }
- return Object.freeze({inspect,inspectOptional,reassign,readEvent,readHistoricalDay});
+ async function reassign(args){return (await reassignBatch({edits:[args],confirmed:args.confirmed})).results[0];}
+ return Object.freeze({inspect,inspectOptional,reassign,reassignBatch,readEvent,readHistoricalDay});
 }
