@@ -704,3 +704,28 @@ test('same-hash membership epoch refresh preserves all typed event revisions and
  assert.equal((await typed.inspect(edit)).revision,2);assert.equal((await reconstructTypedAppointmentAtPin({reader,typedReader:typed,pin})).candidate.appointments[0].person_id,'p2');
  assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
 });
+
+test('verified group-only rebind requires canonical group name and current membership, preserves old group and appointment history',async()=>{
+ const x=await seed('group-rebind',3),old=await x.api.load({token:x.token}),latest=old.sourceState,session=()=>({uid:x.uid,same:()=>true}),day=x.day;
+ await prepareTypedAppointmentDayLab({db,auth:getAuth(app),projectId:project,token:x.token,day,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,confirmed:true,enabled:true});
+ const typed=createTypedAppointmentCandidate({db:x.d,sdk,session,enabled:true}),reader=createDirectReferenceReaderCandidate({db:x.d,sdk,session,enabled:true});
+ const edit={day,sourceSha:latest.sha256,rowId:'r0',expectedRevision:0,expectedPersonId:'p1',personId:'p2',operationId:'group-first',confirmed:true};
+ await typed.reassign(edit);const previous=await typed.readHistoricalDay(edit);
+ const p=structuredClone(old.source);p.people[1].group_id='g2';p.people[1].group_name='Synthetic second group';
+ const rawFor=data=>{const payload_json=JSON.stringify(data);return {schema:data.schema,sha256:createHash('sha256').update(payload_json).digest('hex'),payload_json};};
+ const req={token:x.token,raw:rawFor(p),expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,scope:'GROUP_CORRECTION'};
+ await assert.rejects(x.api.previewIndependentRebind(req),/GROUP_NAME_UNVERIFIED/);
+ await db.doc('groups/g2').create({group_id:'g2',group_name:'Synthetic second group'});
+ await assert.rejects(x.api.previewIndependentRebind(req),/MEMBERSHIP_AT_DAY/);
+ const start=types.Timestamp.fromMillis(Date.parse(day+'T00:00:00+09:00')),m={person_id:'p2',group_id:'g2',valid_from:start,valid_to:null};
+ const b=db.batch();b.update(db.doc('personGroupMemberships/h2'),{valid_to:start,revision:2});b.update(db.doc('attendanceParticipants/p2/groupMemberships/h2'),{valid_to:start});b.create(db.doc('personGroupMemberships/h2new'),{...m,membership_id:'h2new',revision:1});b.create(db.doc('attendanceParticipants/p2/groupMemberships/h2new'),m);b.update(db.doc('personMembershipControls/p2'),{membership_revision:1});b.update(db.doc('sparkMembershipEpoch/current'),{version:1,last_correction_id:'group-corrected'});await b.commit();
+ const bad=structuredClone(p);bad.people[1].display_name='Unapproved name';
+ await assert.rejects(x.api.previewIndependentRebind({...req,raw:rawFor(bad)}),/GROUP_ONLY/);
+ const preview=await x.api.previewIndependentRebind(req),result=await x.api.applyIndependentRebind({...req,operationId:'group-rebind',expectedDigest:preview.digest,confirmed:true});
+ assert.equal(result.state,'INDEPENDENT_REBOUND_LAB_ONLY');const current=await reader.load();assert.equal(current.source.people[1].group_id,'g2');assert.equal(current.source.appointments[0].person_id,'p2');
+ assert.deepEqual(await typed.readHistoricalDay(edit),previous);
+ const past=await reconstructTypedAppointmentAtPin({reader,typedReader:typed,pin:{day,sourceSha:latest.sha256,sourceRevision:latest.revision,talkRevision:old.talkRevision,revision:1,lastOperationId:'group-first'}});
+ assert.equal(past.candidate.people[1].group_id,'g1');assert.equal(past.candidate.appointments[0].person_id,'p2');
+ assert.equal((await typed.inspect({day,sourceSha:result.sourceSha})).membershipEpoch,1);
+ assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
+});
