@@ -12,6 +12,7 @@ import {layoutSourcePartition,reconstructSourcePartition} from '../source-partit
 import {layoutTalkState,reconstructTalkState} from '../public-talk-physical-migration-candidate.mjs';
 import {planIsolatedReferenceRecovery} from '../atasst-reference-backup-candidate.mjs';
 import {emptyTalkState} from '../public-talk-db-candidate.mjs';
+import {planTalkInput} from '../atasst-official-input-candidate.mjs';
 import {isLegacyPublicTalkAssignment,planCatalogImport} from '../atasst-final-excel-candidate.mjs';
 import {decodeTalk,preserveReferenceSource,preserveTalk,preserveSource} from '../atasst-spark-weekend-commit-candidate.mjs';
 const check=(x,c)=>{if(!x)throw Error(c)};
@@ -146,6 +147,15 @@ export function createReferenceExcelLab({db,auth}){
    if(plan.raw.sha256!==h.sourceSha)await requireNoPreparedTyped(tx,h);
    const next=JSON.parse(plan.raw.payload_json),talk=plan.talkState;
    if(plan.schema==='atasst-reference-rebind-plan-v1'){preserveReferenceSource(old.source,next);check(json(talk)===json(old.talk),'REFERENCE_TALK_MUTATION_FORBIDDEN')}
+   else if(plan.schema==='atasst-official-talk-plan-v1'){
+    // Recompute the reviewed Excel intent on the trusted, current snapshot.
+    // No arbitrary replacement talk state or source mutation is accepted.
+    check(plan.raw.sha256===h.sourceSha&&plan.raw.payload_json===old.sourceState.raw.payload_json&&plan.raw.schema===old.sourceState.raw.schema,'OFFICIAL_TALK_SOURCE_CHANGED');
+    check(Array.isArray(plan.reviewed)&&plan.reviewed.length<=3000&&new Set(plan.reviewed).size===plan.reviewed.length&&plan.reviewed.every(k=>typeof k==='string'&&k.length<=150),'OFFICIAL_TALK_REVIEW');
+    const selected=new Set(plan.reviewed),used=new Set();
+    const calculated=await planTalkInput(plan.candidate,{source:old.source,current:old.talk,operationId:plan.operationId,confirmed:true,decide:info=>{const k=info.kind==='NEW_SPEAKER'?'speaker:'+info.row.speaker_id:'date:'+info.row.date;if(!selected.has(k))return false;used.add(k);return true;}});
+    check(used.size===selected.size&&isDeepStrictEqual(calculated.state,talk),'OFFICIAL_TALK_PLAN_CHANGED');
+   }
    else{check(plan.schema==='atasst-unified-weekend-plan-v1','INVALID_WEEKEND_PLAN');preserveSource(old.source,next)}
    preserveExtendedRows(old.source,next);
    preserveTalk(old.talk,talk,next,plan.operationId);

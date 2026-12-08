@@ -1,6 +1,7 @@
 // Disabled workflow adapter over verified snapshot reader and atomic writer.
 // UI previews are not commits. Never fall back to a source-only write on failure.
 import {planUnifiedWeekend} from './atasst-final-excel-candidate.mjs';
+import {planTalkInput} from './atasst-official-input-candidate.mjs';
 import {talkBatchCandidate} from './atasst-spark-weekend-commit-candidate.mjs';
 import {createReferenceBackup} from './atasst-reference-backup-candidate.mjs';
 const check=(x,c)=>{if(!x)throw Error(c)};
@@ -8,7 +9,7 @@ const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const clone=x=>JSON.parse(JSON.stringify(x));
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const idle=g=>g?.schema==='spark-source-activity-v1'&&g.active_meeting_id===null&&g.active_revision_id===null&&Number.isSafeInteger(g.version)&&g.version>=0;
-export function createUnifiedReferenceWorkflow({reader,writer,readActivity,session,canWrite,operationId=()=>crypto.randomUUID(),enabled=false}={}){
+export function createUnifiedReferenceWorkflow({reader,writer,readActivity,session,canWrite,operationId=()=>crypto.randomUUID(),enabled=false,officialTalkEnabled=false}={}){
  let generation=0,staged=null,busy=false;
  const guard=g=>check(enabled===true&&g?.same()&&g.uid,'REFERENCE_WORKFLOW_NOT_AUTHORIZED');
  function clear(){generation++;staged=null;}
@@ -29,6 +30,21 @@ export function createUnifiedReferenceWorkflow({reader,writer,readActivity,sessi
    staged={token,plan,g,n};
    const dates=plan.decisions.map(d=>{const a=plan.talkState.assignments.find(a=>a.date===d.date);return {...d,...(a?{topic_number:a.topic_number,title:a.title,speaker_name:a.speaker_name,congregation:a.congregation}: {})}});
    return {token,dates,warnings:clone(plan.warnings??[]),sourceChanged:plan.sourceChanged,talkChanged:plan.talkChanged};
+  }finally{busy=false}
+ }
+ async function previewOfficialTalk(candidate,{decide}={}){
+  check(officialTalkEnabled===true,'OFFICIAL_TALK_LAB_ONLY');
+  const g=start();clear();const n=generation;
+  try{
+   const x=await snapshot(g);current(g,n);
+   const reviewed=[],op=operationId(),input=clone(candidate);
+   const planned=await planTalkInput(input,{source:x.sourceState.data,current:x.talk,confirmed:true,operationId:op,decide:async info=>{current(g,n);const yes=await decide?.(clone(info))===true;current(g,n);if(yes)reviewed.push(info.kind==='NEW_SPEAKER'?'speaker:'+info.row.speaker_id:'date:'+info.row.date);return yes;}});
+   current(g,n);
+   const plan={schema:'atasst-official-talk-plan-v1',operationId:op,requiresAtomicCommit:true,expected:{source_sha256:x.sourceState.sha256,source_revision:x.sourceState.revision,talk_sha256:x.talkSha,talk_revision:x.talkRevision,activity_version:x.activity.version},raw:clone(x.sourceState.raw),talkState:planned.state,candidate:input,reviewed};
+   check(plan.raw?.sha256===x.sourceState.sha256,'OFFICIAL_TALK_SOURCE_RAW_REQUIRED');
+   const token=operationId(),talkChanged=!same(x.talk,planned.state);
+   staged=talkChanged?{token,plan,g,n}:null;
+   return {kind:'officialTalk',token:talkChanged?token:null,dates:planned.decisions.map(d=>{const a=planned.state.assignments.find(a=>a.date===d.date);return {...d,...(a?{topic_number:a.topic_number,title:a.title,speaker_name:a.speaker_name,congregation:a.congregation,status:a.status}:{})}}),warnings:[],newSpeakers:planned.state.speakers.length-x.talk.speakers.length,sourceChanged:false,talkChanged};
   }finally{busy=false}
  }
  async function commitWeekend(token,{confirmed=false}={}){
@@ -59,5 +75,5 @@ export function createUnifiedReferenceWorkflow({reader,writer,readActivity,sessi
    const blob=await createReferenceBackup({sourceState:x.sourceState,talkState:x.talk,talkRevision:x.talkRevision,readback:{sourceRevision:again.sourceState.revision,sourceSha:again.sourceState.sha256,talkRevision:again.talkRevision,talkSha:again.talkSha}});guard(g);check(n===generation,'REFERENCE_WORKFLOW_STALE');return {blob,revision:x.sourceState.revision,talkRevision:x.talkRevision};
   }finally{busy=false}
  }
- return Object.freeze({previewWeekend,commitWeekend,saveReference,backup,clear});
+ return Object.freeze({previewWeekend,previewOfficialTalk,commitWeekend,saveReference,backup,clear});
 }
