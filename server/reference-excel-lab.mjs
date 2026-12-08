@@ -16,7 +16,9 @@ const hash=x=>createHash('sha256').update(x).digest('hex');
 const json=JSON.stringify;
 const id=x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,120}$/.test(x);
 const project='demo-atasst-draft-010';
-const activity={schema:'spark-source-activity-v1',version:0,active_meeting_id:null,active_revision_id:null};
+const validGate=g=>g?.schema==='spark-source-activity-v1'&&Number.isSafeInteger(g.version)&&g.version>=0&&((g.active_meeting_id===null&&g.active_revision_id===null)||(id(g.active_meeting_id)&&id(g.active_revision_id)));
+const idleGate=g=>validGate(g)&&g.active_meeting_id===null&&g.active_revision_id===null;
+const requireIdle=g=>check(idleGate(g),'REFERENCE_ATTENDANCE_ACTIVE');
 // With no approved identity mapping for extension columns, preserve every
 // extended row intact or reject the import before publishing either pointer.
 function preserveExtendedRows(old,next){
@@ -43,7 +45,9 @@ export function createReferenceExcelLab({db,auth}){
    requireCurrentSession(account,claims.auth_time);
    const person=(await tx.get(db.doc('people/'+account.person_id))).data();
    check(person?.is_active&&person.user_account_uid===claims.uid,'MASTER_REQUIRED');
-   return fn(tx,(await tx.get(root)).data(),claims.uid);
+   const [head,gate]=await tx.getAll(root,db.doc('sparkSourceActivity/current'));
+   const activity=gate.data();check(validGate(activity),'REFERENCE_ACTIVITY_MISSING');
+   return fn(tx,head.data(),claims.uid,activity);
   });
  }
  async function requireEmptyTarget(tx){
@@ -51,7 +55,7 @@ export function createReferenceExcelLab({db,auth}){
    check((await tx.get(root.collection(name).limit(1))).empty,'ISOLATED_EMPTY_RECOVERY_REQUIRED');
   }
  }
- async function decode(tx,h,period){
+ async function decode(tx,h,period,activity){
   check(h,'REFERENCE_NOT_INITIALIZED');
   const read=async(bucket,key)=>{const body=(await tx.get(obj(bucket,key))).data()?.body;check(typeof body==='string'&&hash(body)===key,'REFERENCE_OBJECT_INVALID');return JSON.parse(body)};
   const manifest=await read('manifests',h.manifest);
@@ -105,12 +109,13 @@ export function createReferenceExcelLab({db,auth}){
  }
  async function commit({token,plan,confirmed}){
   check(confirmed===true&&id(plan?.operationId),'REFERENCE_CONFIRMATION_REQUIRED');
-  const result=await transact(token,async(tx,h,uid)=>{
+  const result=await transact(token,async(tx,h,uid,activity)=>{
    const receipt=obj('receipts',plan.operationId),prior=(await tx.get(receipt)).data();
    const fingerprint=hash(json(plan));
    if(prior){check(prior.uid===uid&&prior.fingerprint===fingerprint,'REFERENCE_REPLAY_CONFLICT');return prior.result}
-   const old=await decode(tx,h),ex=plan.expected;
-   check(ex?.source_sha256===h.sourceSha&&ex.source_revision===h.sourceRevision&&ex.talk_sha256===h.talkSha&&ex.talk_revision===h.talkRevision&&ex.activity_version===0,'STALE_REFERENCE_BASE');
+   requireIdle(activity);
+   const old=await decode(tx,h,undefined,activity),ex=plan.expected;
+   check(ex?.source_sha256===h.sourceSha&&ex.source_revision===h.sourceRevision&&ex.talk_sha256===h.talkSha&&ex.talk_revision===h.talkRevision&&ex.activity_version===activity.version,'STALE_REFERENCE_BASE');
    const next=JSON.parse(plan.raw.payload_json),talk=plan.talkState;
    if(plan.schema==='atasst-reference-rebind-plan-v1'){preserveReferenceSource(old.source,next);check(json(talk)===json(old.talk),'REFERENCE_TALK_MUTATION_FORBIDDEN')}
    else{check(plan.schema==='atasst-unified-weekend-plan-v1','INVALID_WEEKEND_PLAN');preserveSource(old.source,next)}
@@ -124,7 +129,7 @@ export function createReferenceExcelLab({db,auth}){
   commit,
   updateAppointment:({token,period,index,revision,personId,assignment,operationId,requestId=null,confirmed})=>{
    check(confirmed===true&&id(operationId)&&id(personId)&&typeof assignment==='string'&&assignment.trim()&&assignment.length<=2000&&Number.isSafeInteger(index)&&index>=0&&/^\d{4}-(0[1-9]|1[0-2])$/.test(period),'INVALID_MONTH_SAVE');
-   return transact(token,async(tx,h,uid)=>{
+   return transact(token,async(tx,h,uid,activity)=>{
     const receipt=obj('receipts',operationId),prior=(await tx.get(receipt)).data();
     let staged=null;
     if(requestId!==null){
@@ -134,9 +139,10 @@ export function createReferenceExcelLab({db,auth}){
     }
     const fingerprint=hash(json(['appointment',period,index,revision,personId,assignment,...(staged?[staged.sourceSha,staged.beforeDigest,staged.reason,staged.activityVersion]:[])]));
     if(prior){check(prior.uid===uid&&prior.fingerprint===fingerprint,'REFERENCE_REPLAY_CONFLICT');return prior.result}
+    requireIdle(activity);
     check(h&&h.sourceRevision===revision,'STALE_REFERENCE_BASE');
-    if(staged){const gate=(await tx.get(db.doc('sparkSourceActivity/current'))).data();check(h.sourceSha===staged.sourceSha&&gate?.schema==='spark-source-activity-v1'&&gate.version===staged.activityVersion&&gate.active_meeting_id===null&&gate.active_revision_id===null,'EDIT_REQUEST_FENCE_CHANGED');}
-    const {source,talk}=await decode(tx,h);
+    if(staged){check(h.sourceSha===staged.sourceSha&&activity.version===staged.activityVersion&&idleGate(activity),'EDIT_REQUEST_FENCE_CHANGED');}
+    const {source,talk}=await decode(tx,h,undefined,activity);
     const row=source.appointments.filter(x=>x.date.startsWith(period+'-'))[index];
     check(row&&source.people.some(p=>p.person_id===personId),'REFERENCE_LINK_INVALID');
     if(staged)check(await appointmentRowDigest(row)===staged.beforeDigest,'EDIT_REQUEST_ROW_CHANGED');
@@ -152,10 +158,11 @@ export function createReferenceExcelLab({db,auth}){
     tx.create(receipt,{uid,fingerprint,result});return result;
    });
   },
-  load:({token})=>transact(token,(tx,h)=>decode(tx,h)),
-  month:({token,period})=>{check(/^\d{4}-(0[1-9]|1[0-2])$/.test(period),'INVALID_MONTH');return transact(token,(tx,h)=>decode(tx,h,period))},
-  initialize:({token,candidate,confirmed})=>transact(token,async(tx,h)=>{
-   check(!h,'REFERENCE_ALREADY_INITIALIZED');await requireEmptyTarget(tx);
+  load:({token})=>transact(token,(tx,h,uid,activity)=>decode(tx,h,undefined,activity)),
+  activity:({token})=>transact(token,(tx,h,uid,activity)=>activity),
+  month:({token,period})=>{check(/^\d{4}-(0[1-9]|1[0-2])$/.test(period),'INVALID_MONTH');return transact(token,(tx,h,uid,activity)=>decode(tx,h,period,activity))},
+  initialize:({token,candidate,confirmed})=>transact(token,async(tx,h,uid,activity)=>{
+   requireIdle(activity);check(!h,'REFERENCE_ALREADY_INITIALIZED');await requireEmptyTarget(tx);
    const p=(await tx.get(db.doc('sourceImportState/current'))).data();
    check(/^[a-f0-9]{64}$/.test(p?.sha256),'SOURCE_MISSING');
    const b=(await tx.get(db.doc('sourceImportBatches/'+p.sha256))).data();
@@ -179,8 +186,8 @@ export function createReferenceExcelLab({db,auth}){
    check((await tx.get(db.collectionGroup('versions').where('schema','==','atasst-public-talk-row-v1').limit(1))).empty,'EXISTING_TALK_MIGRATION_REQUIRED');
    return publish(tx,null,raw,emptyTalkState(catalog.topics));
   }),
-  restore:({token,backup,confirmed})=>transact(token,async(tx,h)=>{
-   check(!h,'ISOLATED_EMPTY_RECOVERY_REQUIRED');await requireEmptyTarget(tx);
+  restore:({token,backup,confirmed})=>transact(token,async(tx,h,uid,activity)=>{
+   requireIdle(activity);check(!h,'ISOLATED_EMPTY_RECOVERY_REQUIRED');await requireEmptyTarget(tx);
    const plan=await planIsolatedReferenceRecovery(backup,{projectId:project,inventory:[],confirmed,sourceLimit:2097152});
    return publish(tx,null,plan.sourceRaw,plan.talk);
   })

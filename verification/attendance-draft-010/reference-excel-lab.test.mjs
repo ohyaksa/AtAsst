@@ -22,6 +22,7 @@ test('Excel weekend commit, stale concurrent import, replay, monthly read and em
   const raw=await AtSourceIntake105.envelope(source);
   await db.doc('userAccounts/'+uid).set({role:'MASTER_ADMIN',account_status:'ACTIVE',person_id:'owner'});
   await db.doc('people/owner').set({is_active:true,user_account_uid:uid});
+  await db.doc('sparkSourceActivity/current').set({schema:'spark-source-activity-v1',version:0,active_meeting_id:null,active_revision_id:null});
   await db.doc('sourceImportState/current').set({sha256:raw.sha256,revision:1});await db.doc('sourceImportBatches/'+raw.sha256).set(raw);
   await assert.rejects(api.load({token:(await signIn('excel-reader@example.invalid')).idToken}),/MASTER_REQUIRED/);
   const topics=Array.from({length:194},(_,i)=>({number:i+1,title:i<162?'Title '+i:'미사용',active:i<162})).map(t=>t.active?t:{...t,title:'사용하지 않음'});
