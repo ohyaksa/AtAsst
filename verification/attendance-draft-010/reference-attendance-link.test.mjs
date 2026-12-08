@@ -777,6 +777,8 @@ if(process.env.ATASST_PHONE_PREP==='1')test('phone preparation: reviewed bootstr
  const author=createInitialMembershipApplyLab({db,types,enabled:true});
  await author.stage({...x.req,actorUid:x.uid,referenceDay:x.day,confirmedInventory:true,evidence},{operationId:job,confirmed:true});
  const packet=await author.approvePhonePlan({operationId:job,confirmed:true});
+ await assert.rejects(author.applyNext({operationId:job,expectedIndex:0,confirmed:true}),/BOOTSTRAP_PHONE_AUTHORITY_ACTIVE/);
+ await assert.rejects(author.finalize({operationId:job,confirmed:true}),/BOOTSTRAP_PHONE_AUTHORITY_ACTIVE/);
  assert.equal((await db.collection('phonePreparationPlans/'+job+'/steps').get()).size,0);
  const {preparePhonePacket}=await import('../../attendance-phone-inventory-candidate.mjs');
  const oldPeople=(await db.collection('people').get()).docs.map(d=>d.data());
@@ -819,6 +821,10 @@ if(process.env.ATASST_PHONE_PREP==='1')test('phone preparation: reviewed bootstr
  const dest=sdk.doc(x.d,'attendanceProjectedDays',future);
  await assert.rejects(phone.prepareDay(future)); // trusted proposal is not an independent approval
  const proposed=await reviewer.inspectDayReview(future),todayProposal=await reviewer.inspectDayReview(x.day);
+ const checked=await reviewer.verifyDayProposal({day:future,uid:reviewerUid});assert.equal(checked.verified,true);assert.equal(checked.projectionSha,proposed.envelope.binding.projectionSha);
+ await assert.rejects(phone.verifyDayProposal({day:future,uid:x.uid}));
+ const damagedBatch=db.doc('attendanceProjectedBatches/'+checked.projectionSha),originalBatch=(await damagedBatch.get()).data();
+ await damagedBatch.update({payload_json:'{}'});try{await assert.rejects(reviewer.verifyDayProposal({day:future,uid:reviewerUid}),/PHONE_PROJECTION_MISMATCH/);}finally{await damagedBatch.set(originalBatch);}
  const reviewArgs={review:proposed,actorUid:x.uid,reviewerUid,confirmed:true};
  const reviewPath=sdk.doc(rd,'phonePreparationDayReviews',future,'versions',proposed.key);
  const reviewData={envelope:proposed.envelope,actorUid:x.uid,reviewerUid,approvedAt:sdk.serverTimestamp()};
@@ -902,6 +908,8 @@ if(process.env.ATASST_PHONE_PREP==='1')test('phone preparation: separate designa
  await assertFails(sdk.setDoc(reviewerDest,{...approval,sourceRevision:2}));
  await assertFails(sdk.setDoc(reviewerDest,{...approval,actorUid:reviewerUid}));
  await assertFails(sdk.setDoc(reviewerDest,{...approval,reviewerUid:x.uid}));
+ await db.doc('membershipBootstrapLab/current').create({state:'STAGED'});
+ await assert.rejects(reviewer.approveInitial(req));await db.doc('membershipBootstrapLab/current').delete();
  const result=await reviewer.approveInitial(req);assert.equal(result.rootHash,packet.rootHash);
  assert.equal((await db.doc('phonePreparationAuthority/current').get()).data().reviewerUid,reviewerUid);
  await assertFails(sdk.updateDoc(reviewerDest,{rootHash:'1'.repeat(64)}));

@@ -60,6 +60,7 @@ export function createInitialMembershipApplyLab({db,types,enabled=false}={}){
   const pre=await prepareInitialMembershipLab({...req,db});
   const registeredAt=new Date().toISOString();
   return db.runTransaction(async tx=>{
+   check(!(await tx.get(ref('phonePreparationAuthority/current'))).exists,'BOOTSTRAP_PHONE_AUTHORITY_ACTIVE');
    check(!(await tx.get(root)).exists&&(await tx.get(chunks.limit(1))).empty,'BOOTSTRAP_STAGE_EXISTS');
    const [people,accounts]=await Promise.all([tx.get(db.collection('people').limit(151)),tx.get(db.collection('userAccounts').limit(151))]);
    const pm=map(people),am=map(accounts);
@@ -80,6 +81,7 @@ export function createInitialMembershipApplyLab({db,types,enabled=false}={}){
   ready();check(confirmed===true&&Number.isSafeInteger(expectedIndex),'BOOTSTRAP_APPLY_CONFIRMATION');
   return db.runTransaction(async tx=>{
    const h=(await tx.get(root)).data();validHead(h,operationId);
+   check(!(await tx.get(ref('phonePreparationAuthority/current'))).exists,'BOOTSTRAP_PHONE_AUTHORITY_ACTIVE');
    check(['STAGED','APPLYING'].includes(h.state)&&expectedIndex===h.nextIndex&&expectedIndex<h.chunkHashes.length,'BOOTSTRAP_STALE_CURSOR');
    const {people}=await common(tx,h),plan=await loadPlan(tx,h),rows=plan[expectedIndex];
    const prior=plan.slice(0,expectedIndex).flat().filter(x=>x.path.startsWith('people/'));
@@ -92,7 +94,9 @@ export function createInitialMembershipApplyLab({db,types,enabled=false}={}){
  async function finalize({operationId,confirmed=false}){
   ready();check(confirmed===true,'BOOTSTRAP_FINAL_CONFIRMATION');
   return db.runTransaction(async tx=>{
-   const h=(await tx.get(root)).data();validHead(h,operationId);check(h.state==='APPLYING'&&h.nextIndex===h.chunkHashes.length,'BOOTSTRAP_APPLY_INCOMPLETE');
+   const h=(await tx.get(root)).data();validHead(h,operationId);
+   check(!(await tx.get(ref('phonePreparationAuthority/current'))).exists,'BOOTSTRAP_PHONE_AUTHORITY_ACTIVE');
+   check(h.state==='APPLYING'&&h.nextIndex===h.chunkHashes.length,'BOOTSTRAP_APPLY_INCOMPLETE');
    const {people,base}=await common(tx,h),plan=(await loadPlan(tx,h)).flat();
    const expected=new Map(plan.map(x=>[x.path,materialize(x)]));
    const actual=new Map([...people].filter(([p])=>!base.has(p)).map(([p,data])=>['people/'+p,data]));

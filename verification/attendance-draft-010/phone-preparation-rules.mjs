@@ -86,7 +86,8 @@ export function phonePreparationRules(){
    a.count is int && a.count>0 && a.count<=4600 && sha(a.rootHash) && sha(a.sourceSha) &&
    a.sourceRevision is int && a.sourceRevision>0 && a.sourceSha==source.sha256 && a.sourceRevision==source.revision &&
    getAfter(/databases/$(database)/documents/sourceImportState/current).data==source &&
-   a.approvedAt==request.time && !exists(ppCursor()) && !exists(ppEpoch()) && !exists(ppGate());
+   a.approvedAt==request.time && !exists(ppCursor()) && !exists(ppEpoch()) && !exists(ppGate()) &&
+   !existsAfter(/databases/$(database)/documents/membershipBootstrapLab/current);
  }
  match /phonePreparationAuthority/current {
   allow get: if ppMaster();
@@ -94,6 +95,8 @@ export function phonePreparationRules(){
   allow update,delete,list: if false;
  }
  match /phonePreparationReviewers/{uid}{allow get: if ppMaster() && request.auth.uid==uid;allow list,create,update,delete: if false;}
+ function ppDesignatedReviewer(){let a=get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data;let d=get(/databases/$(database)/documents/phonePreparationReviewers/$(request.auth.uid)).data;return ppMaster() && d.enabled==true && d.personId==a.person_id;}
+ match /people/{p}{allow get: if ppDesignatedReviewer();}
  function ppHash(s){return hashing.sha256(s.toUtf8()).toHexString().lower();}
  ${checks.join('\n')}
  ${digests.join('\n')}
