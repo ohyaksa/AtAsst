@@ -32,7 +32,7 @@ export function createIndependentExcelCandidate({reader,session,enabled=false,in
   const g=session();guard(g);check(!busy,'INDEPENDENT_EXCEL_BUSY');clear();const n=generation;busy=true;
   try{
    const {x,sha}=await snapshot(g,period,scope);
-   const c=input instanceof ArrayBuffer?await intake.readXlsx(input,scope):input;
+   const c=input instanceof ArrayBuffer?await intake.readXlsx(input,scope,{independent:true}):input;
    check(c?.part===scope&&c.import_schema==='atasst-excel-design-v2'&&c.independentBinding?.month===period&&c.independentBinding.digest===sha,'INDEPENDENT_EXCEL_STALE_OR_NOT_MONTH_EXPORT');
    const old=intake.partData(x,scope).appointments,ctx={people:x.people,meetingDates:x.meeting_dates};
    const incoming=['guides','sound'].includes(scope)?expandDutyRows(c.horizontal_rows,scope,ctx):expandProgramRows(c.program_rows,scope,ctx);

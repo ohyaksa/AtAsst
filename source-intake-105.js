@@ -39,7 +39,7 @@ async function unzipXlsx(buf){
  if(z.method===8){req(typeof DecompressionStream==="function","이 브라우저의 XLSX 압축 해제 미지원");const reader=new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();const parts=[];let n=0;try{for(;;){const a=await reader.read();if(a.done)break;n+=a.value.length;req(n<=z.plain,"압축 해제 크기 오류");parts.push(a.value);}}finally{await reader.cancel().catch(()=>{});}raw=new Uint8Array(n);let at=0;for(const a of parts){raw.set(a,at);at+=a.length;}}
  req(raw.length===z.plain,"ZIP 데이터 길이 오류");return utf.decode(raw);};
 }
-async function readXlsx(buf,partId=null){
+async function readXlsx(buf,partId=null,{independent=false}={}){
  const get=await unzipXlsx(buf),book=xml(await get("xl/workbook.xml")),rels=xml(await get("xl/_rels/workbook.xml.rels"));const rel=new Map();
  for(const x of tags(rels,"Relationship")){req(attr(x,"TargetMode")!=="External","외부 연결 금지");let path=attr(x,"Target");req(path,"관계 오류");path=path.startsWith("/")?path.slice(1):"xl/"+path;req(!path.includes(".."),"관계 경로 오류");rel.set(attr(x,"Id"),{path,type:attr(x,"Type")});}
  const sharedRel=[...rel.values()].find(x=>x.type?.endsWith("/sharedStrings"));
@@ -55,6 +55,9 @@ async function readXlsx(buf,partId=null){
  }
  const data={schema:SCHEMA,source_note:"AtAsst 엑셀 입력 후보"};
  const guide=await table("안내");const meta=Object.fromEntries(guide.map(r=>r.values.slice(0,2)));const part=partSpec(partId);
+ const annotated=meta.independent_month!==undefined||meta.independent_digest!==undefined;
+ req(!annotated||independent===true&&meta.schema==='atasst-excel-design-v2','독립 임명 Excel은 월별 임명관리 메뉴에서만 불러오세요');
+ req(!independent||annotated,'최신 월별 독립 임명 Excel 필요');
  if(meta.schema==="atasst-full-reference-backup-v2"){
   const {readReferenceBackup}=await import("./atasst-reference-backup-candidate.mjs");
   return readReferenceBackup({meta,partId,sheetNames:[...sheets.keys()],table,SPECS,canonical});
