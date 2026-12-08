@@ -68,7 +68,7 @@ try{
    for(let j=0;j<30&&await b('공식 참석 확정').isDisabled();j++)await click('검증 증빙 진행','검증 증빙');
    await click('공식 참석 확정','공식 확정 완료');
    await page.getByText('공식 기록: 버전 rev-1 · 총 '+(projected?2:1)+'명',{exact:true}).waitFor();
-   if(projected){await b('임명관리').click();await page.getByText('합성 갱신 임명 · 시험 성원 둘',{exact:true}).waitFor();await page.getByText('임명 수정',{exact:true}).click();await page.getByLabel('담당 성원',{exact:true}).selectOption('lab');await b('월별 임명 저장').click();await page.getByText('독립 임명자료 버전 2 · 격리 시험',{exact:true}).waitFor();await b('당시 임명자료 조회').click();await page.getByText('집회 당시 임명자료 버전 1',{exact:true}).waitFor();await page.getByText('당시: 합성 갱신 임명 · 시험 성원 둘',{exact:true}).waitFor();console.log('INDEPENDENT APPOINTMENT UI CURRENT AND HISTORICAL PASS');}
+   if(projected){assert.equal(await b('임명관리').isDisabled(),true);await click('오늘 화면으로 돌아가기','오늘 화면 · 서버 상태 조회 필요');await b('임명관리').click();await page.getByText('합성 갱신 임명 · 시험 성원 둘',{exact:true}).waitFor();await page.getByText('임명 수정',{exact:true}).click();await page.getByLabel('담당 성원',{exact:true}).selectOption('lab');await b('월별 임명 저장').click();await page.getByText('독립 임명자료 버전 2 · 격리 시험',{exact:true}).waitFor();await b('당시 임명자료 조회').click();await page.getByText('집회 당시 임명자료 버전 1',{exact:true}).waitFor();await page.getByText('당시: 합성 갱신 임명 · 시험 성원 둘',{exact:true}).waitFor();console.log('INDEPENDENT APPOINTMENT UI CURRENT AND HISTORICAL PASS');}
    console.log('SPARK COMBINATION '+modes.join('+')+' PASS');
   }catch(e){console.error('COMBINATION '+modes.join('+'),(await page.locator('body').innerText()).slice(-4000));throw e;}
   finally{await ctx.close();}
