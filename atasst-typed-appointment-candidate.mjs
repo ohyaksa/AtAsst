@@ -10,7 +10,8 @@ export function createTypedAppointmentCandidate({db,sdk,session,enabled=false}={
  const ref=(...p)=>sdk.doc(db,...p),head=ref('excelReferenceLab','current'),epoch=ref('sparkMembershipEpoch','current'),gate=ref('sparkSourceActivity','current');
  const read=s=>{check(s.metadata?.fromCache===false&&!s.metadata.hasPendingWrites,'TYPED_UNVERIFIED');return s.exists()?s.data():null;};
  function binding(d,h,e){check(d?.schema==='atasst-typed-appointment-day-lab-v1'&&d.sourceSha===h?.sourceSha&&d.sourceRevision===h.sourceRevision&&e?.schema==='spark-membership-epoch-v1'&&d.membershipEpoch===e.version,'TYPED_SOURCE_STALE');}
- async function inspect({day,sourceSha}){const g=session?.();guard(g);const [d,h,e]=await Promise.all([ref('typedAppointmentDaysLab',appointmentDayKey(sourceSha,day)),head,epoch].map(async p=>read(await sdk.getDocFromServer(p))));guard(g);binding(d,h,e);return d;}
+ async function inspectOptional({day,sourceSha}){const g=session?.();guard(g);const [d,h,e]=await Promise.all([ref('typedAppointmentDaysLab',appointmentDayKey(sourceSha,day)),head,epoch].map(async p=>read(await sdk.getDocFromServer(p))));guard(g);check(h?.sourceSha===sourceSha&&e?.schema==='spark-membership-epoch-v1','TYPED_SOURCE_STALE');if(d===null)return null;binding(d,h,e);return d;}
+ async function inspect(key){const d=await inspectOptional(key);check(d,'TYPED_DAY_MISSING');return d;}
  async function readHistoricalDay({day,sourceSha}){const g=session?.();guard(g);const d=read(await sdk.getDocFromServer(ref('typedAppointmentDaysLab',appointmentDayKey(sourceSha,day))));guard(g);check(d?.schema==='atasst-typed-appointment-day-lab-v1'&&d.day===day&&d.sourceSha===sourceSha,'TYPED_HISTORY_MISSING');return d;}
  async function readEvent({day,sourceSha,operationId}){const g=session?.();guard(g);check(id(operationId),'TYPED_EVENT_ID');const e=read(await sdk.getDocFromServer(ref('typedAppointmentDaysLab',appointmentDayKey(sourceSha,day),'events',operationId)));guard(g);check(e?.operationId===operationId&&e.sourceSha===sourceSha,'TYPED_EVENT_MISSING');return e;}
  async function reassign({day,sourceSha,rowId,expectedRevision,expectedPersonId,personId,operationId,confirmed=false}){
@@ -33,5 +34,5 @@ export function createTypedAppointmentCandidate({db,sdk,session,enabled=false}={
   try{const [d,event]=await Promise.all([p,ev].map(async z=>read(await sdk.getDocFromServer(z))));guard(g);check(Object.entries(result).every(([k,v])=>eq(d?.[k],v))&&event?.actor===g.uid&&event.operationId===operationId&&event.rowId===rowId&&event.beforePersonId===expectedPersonId&&event.afterPersonId===personId&&event.revision===result.revision,'TYPED_COMMIT_UNKNOWN');}catch{throw Error('TYPED_COMMIT_UNKNOWN');}
   return {revision:result.revision,operationId,state:'TYPED_CANDIDATE_SAVED',authoritative:false};
  }
- return Object.freeze({inspect,reassign,readEvent,readHistoricalDay});
+ return Object.freeze({inspect,inspectOptional,reassign,readEvent,readHistoricalDay});
 }

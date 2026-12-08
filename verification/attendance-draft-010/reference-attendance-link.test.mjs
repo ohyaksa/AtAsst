@@ -11,6 +11,7 @@ import {attendanceMembershipAuthorityRulesCandidate} from './attendance-membersh
 import {createReferenceExcelLab} from '../../server/reference-excel-lab.mjs';
 import {createDirectReferenceReaderCandidate} from '../../atasst-reference-direct-reader-candidate.mjs';
 import {createAppointmentEditRequestCandidate} from '../../atasst-appointment-edit-request-candidate.mjs';
+import {createIndependentAppointmentReaderCandidate} from '../../atasst-independent-appointment-reader-candidate.mjs';
 import {createTypedAppointmentCandidate} from '../../atasst-typed-appointment-candidate.mjs';
 import {reconstructTypedAppointmentDay,reconstructTypedAppointmentAtPin} from '../../atasst-typed-appointment-replay-candidate.mjs';
 import {prepareTypedAppointmentDayLab} from '../../server/typed-appointment-day-lab.mjs';
@@ -511,8 +512,11 @@ test('independent appointment version pinned atomically on prepared projected me
  const session=()=>({uid:x.uid,same:()=>true}),typedReader=createTypedAppointmentCandidate({db:x.d,sdk,session,enabled:true}),reader=createDirectReferenceReaderCandidate({db:x.d,sdk,session,enabled:true});
  const req={...q,meetingDate:x.day,meetingType:'WEEKEND'},staged=await stageAttendanceSourceProjectionLab(req),prepared=await publishProjectedDayLab({...req,receiptId:staged.receiptId});
  const edit={day:x.day,sourceSha:latest.sha256,rowId:'r0',expectedRevision:0,expectedPersonId:'p1',personId:'p2',operationId:'independent-first',confirmed:true};
+ const independent=createIndependentAppointmentReaderCandidate({reader,typedReader,db:x.d,sdk,session,enabled:true});
+ const month0=await independent.month(x.day.slice(0,7));assert.equal(month0.appointments[0].person_id,'p1');assert.equal(month0.independentDays[x.day].revision,0);
  const old=await f.inspectProjectedApproval(x.day);assert.equal(old.appointmentPin.revision,0);
- await typedReader.reassign(edit);
+ await independent.reassignAppointment(edit);
+ const month1=await independent.month(x.day.slice(0,7));assert.equal(month1.appointments[0].person_id,'p2');assert.equal(month1.independentDays[x.day].revision,1);assert.equal(month1.binding.sourceSha,month0.binding.sourceSha);
  const input=a=>({projectedApproval:true,meetingDate:x.day,meetingType:'WEEKEND',selectedModes:[1],expectedReceiptId:a.receiptId,expectedFullSourceSha:a.fullSourceSha,expectedFullSourceRevision:a.fullSourceRevision,expectedAppointmentPin:a.appointmentPin});
  await assert.rejects(f.provision(input(old),{confirmed:true}),/APPOINTMENT_PIN_CHANGED/);await f.inspect(x.day);
  const approval=await f.inspectProjectedApproval(x.day);assert.equal(approval.receiptId,prepared.receiptId);assert.equal(approval.appointmentPin.revision,1);
@@ -525,7 +529,8 @@ test('independent appointment version pinned atomically on prepared projected me
  s=await f.lock(s,{confirmed:true});const review=await f.review(s);let proof;do{proof=await f.advanceProof(s,{steps:4});}while(!proof.observationProofComplete);
  await f.close(s,{token:review.token,confirmed:true});
  await typedReader.reassign({...edit,expectedRevision:1,expectedPersonId:'p2',personId:'p3',operationId:'independent-later'});
- const historical=await reconstructTypedAppointmentAtPin({reader,typedReader,pin});assert.equal(historical.candidate.appointments[0].person_id,'p2');
+ const historical=await independent.historical(x.day);assert.equal(historical.appointments[0].person_id,'p2');assert.deepEqual(historical.pin,pin);
+ assert.equal((await independent.month(x.day.slice(0,7))).appointments[0].person_id,'p3');
  assert.equal((await typedReader.inspect(edit)).rows.r0.person_id,'p3');
  assert.equal((await x.api.load({token:x.token})).sourceState.sha256,latest.sha256);
  s=await f.inspect(x.day);s=await f.beginReopen(s,{confirmed:true});assert.equal(s.state,'COPY_IN_PROGRESS');assert.deepEqual((await sdk.getDocFromServer(pinDoc)).data(),pin);
