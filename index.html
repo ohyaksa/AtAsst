@@ -92,7 +92,7 @@ function sampleRoster(n=6){
 function kstDate(){return new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());}
 
 let historical=null,historyRequest=0;
-let rosterLab=sampleRoster(),rosterNotice="",settingsEpoch=0,settingsCheck=null,sourceRead=null,sourceStateRead=null,sourceSave=null,draftBridge=null,closedStats=null,publicTalkUI=null,unifiedReferenceWorkflow=null;
+let rosterLab=sampleRoster(),rosterNotice="",settingsEpoch=0,settingsCheck=null,sourceRead=null,sourceStateRead=null,diagnosticAttendanceRead=null,sourceSave=null,draftBridge=null,closedStats=null,publicTalkUI=null,unifiedReferenceWorkflow=null;
 const nav=document.getElementById("nav"), panel=document.getElementById("panel"), state=document.getElementById("session");
 function setVerified(value) {historical=null;historyRequest++;if(verified&&!value)counts.fill(0);pendingModes.clear();if(value&&counts.some(Boolean))pendingModes.add(1);viewPositions.clear();renderedKey=null;draftBridge?.clear();lifecycleMenu?.clear();closedStats?.clear();publicTalkUI?.clear();unifiedReferenceWorkflow?.clear();ops?.clear();intake?.clear();settingsMenu?.clear();verified=value;mode=value?2:1;selectedModes=[mode];trialOn=false;trial=newTrial();rosterLab=sampleRoster();rosterNotice="";settingsEpoch++;page="attendance";render();}
 function vibrate(step){globalThis.AtHaptic?.play(step>0?"plus":"minus");}
@@ -147,7 +147,7 @@ function renderSettingsCandidate(){
  const locked=trialButton("실제 명단 등록 (잠금)",()=>{});locked.disabled=true;lab.append(locked);const link=demoMenuLink("settings");lab.append(link);panel.append(lab);
 }
 let draftMeeting="",draftRevision="",draftMessage="";
-const settingsMenu=globalThis.AtSettings?.create({make,button:trialButton,authorized:()=>verified,refresh:()=>render(),intake,readState:()=>sourceStateRead(),checkRole:()=>settingsCheck(),...(localRelease?{versionManager:{versions:()=>releaseCall("/source/versions",{}),restore:r=>releaseCall("/source/restore",r)},adminManager:{inspect:r=>releaseCall("/admin/inspect",r),change:r=>releaseCall("/admin/status",r),permission:r=>releaseCall("/settings/appointment-permission/inspect",r),setPermission:r=>releaseCall("/settings/appointment-permission",r)}}:{})});
+const settingsMenu=globalThis.AtSettings?.create({make,button:trialButton,authorized:()=>verified,refresh:()=>render(),intake,readState:()=>sourceStateRead(),checkRole:()=>settingsCheck(),inspectAttendance:()=>{if(!diagnosticAttendanceRead)throw Error('DIAGNOSTIC_UNAVAILABLE');return diagnosticAttendanceRead();},...(localRelease?{versionManager:{versions:()=>releaseCall("/source/versions",{}),restore:r=>releaseCall("/source/restore",r)},adminManager:{inspect:r=>releaseCall("/admin/inspect",r),change:r=>releaseCall("/admin/status",r),permission:r=>releaseCall("/settings/appointment-permission/inspect",r),setPermission:r=>releaseCall("/settings/appointment-permission",r)}}:{})});
 const viewPositions=new Map(),pendingModes=new Set();let renderedKey=null;
 function markInput(n){pendingModes.add(n);updateSaveStatus();}
 function unsavedInput(){return pendingModes.size>0||!!draftBridge?.dirty();}
@@ -409,6 +409,14 @@ try {
   releaseMenu=createReleaseMenu({selectHistory,historyDate:()=>historical?.date,call:releaseCall,session:()=>sessionGuard().same,dirty:unsavedInput,source:()=>sourceStateRead(),today:()=>ops.todayMeeting(historical?.date??kstDate()),modes:()=>[...selectedModes],read:async(...parts)=>(await checkedServer(dbSdk.doc(db,...parts))).data()});
  }
  const checkedServer=async ref=>{const snap=await dbSdk.getDocFromServer(ref);if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)throw Error("UNVERIFIED_SOURCE");return snap;};
+ diagnosticAttendanceRead=async()=>{
+  const g=sessionGuard();if(!g.same())throw Error("STALE_SESSION");
+  const snap=await dbSdk.getDocsFromServer(dbSdk.query(dbSdk.collection(db,"attendanceMeetings"),dbSdk.limit(1)));
+  if(!g.same()||snap.metadata.fromCache||snap.metadata.hasPendingWrites||snap.size>1)throw Error("DIAGNOSTIC_UNVERIFIED");
+  if(snap.empty)return "EMPTY";
+  const row=snap.docs[0];if(row.metadata.fromCache||row.metadata.hasPendingWrites||row.data()?.meeting_id!==row.id)throw Error("DIAGNOSTIC_INVALID_SAMPLE");
+  return "SAMPLE";
+ };
  sourceStateRead=async()=>{
   const g=sessionGuard();if(!g.same())throw Error("STALE_SESSION");await settingsCheck();if(!g.same())throw Error("STALE_SESSION");
   const ptr=await checkedServer(stateRef);let raw=null,revision=0,sha256=null;
