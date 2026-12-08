@@ -178,8 +178,72 @@ export function createReferenceExcelLab({db,auth}){
    tx.create(receipt,{uid,fingerprint,result:value});return value;
   });
  }
+ // Option A: changing non-appointment base data must not discard the
+ // independent day view. Rebind is an explicit trusted lab operation, not a
+ // hidden fallback from a failed standard Excel commit.
+ async function buildIndependentRebind(tx,h,uid,activity,{raw,expectedSourceSha,expectedSourceRevision}){
+  requireIdle(activity);
+  check(h?.sourceSha===expectedSourceSha&&h.sourceRevision===expectedSourceRevision,'INDEPENDENT_REBIND_STALE');
+  const old=await decode(tx,h,undefined,activity),candidate=await globalThis.AtRealSource103.decode(raw,2097152);
+  check(raw.sha256!==h.sourceSha,'INDEPENDENT_REBIND_NO_CHANGE');
+  // Narrow first candidate: seats/vehicles/source metadata only. A roster,
+  // date or appointment change needs a separately verified reconciliation.
+  for(const k of ['people','meeting_dates','appointments'])check(isDeepStrictEqual(candidate[k],old.source[k]),'INDEPENDENT_REBIND_SCOPE');
+  preserveReferenceSource(old.source,candidate);preserveExtendedRows(old.source,candidate);
+  const epoch=(await tx.get(db.doc('sparkMembershipEpoch/current'))).data();
+  check(epoch?.schema==='spark-membership-epoch-v1'&&Number.isSafeInteger(epoch.version)&&epoch.version>=0,'INDEPENDENT_REBIND_EPOCH');
+  const roster=old.source.people.map(p=>p.person_id),people=await tx.getAll(...roster.map(p=>db.doc('people/'+p)));
+  check(people.every((d,i)=>d.exists&&d.data().person_id===roster[i]&&d.data().is_active===true&&d.data().display_name===old.source.people[i].display_name),'INDEPENDENT_REBIND_ROSTER');
+  const docs=await tx.get(db.collection('typedAppointmentDaysLab').where('sourceSha','==',h.sourceSha).limit(126));
+  check(docs.size>=1&&docs.size<=125,'INDEPENDENT_REBIND_DAY_LIMIT');
+  const entries=docs.docs.map(d=>({ref:d.ref,data:d.data()})).sort((a,b)=>a.data.day.localeCompare(b.data.day));
+  check(entries.every(({ref,data:d})=>d?.schema==='atasst-typed-appointment-day-lab-v1'&&ref.id===appointmentDayKey(h.sourceSha,d.day)&&d.sourceRevision===h.sourceRevision&&d.membershipEpoch===epoch.version&&Number.isSafeInteger(d.revision)&&d.revision>=0&&d.revision<=300&&Number.isSafeInteger(d.appliedRevision??0)&&(d.appliedRevision??0)>=0&&(d.appliedRevision??0)<=d.revision)&&entries.reduce((n,{data:d})=>n+d.revision,0)<=600,'INDEPENDENT_REBIND_INVENTORY');
+  const byDay=new Map();
+  for(const entry of entries){
+   const d=entry.data;
+   const replay=await reconstructTypedAppointmentDay({reader:{load:async()=>old},typedReader:{inspect:async()=>d,readEvent:async({operationId})=>(await tx.get(entry.ref.collection('events').doc(operationId))).data()},day:d.day,sourceSha:h.sourceSha,expectedRevision:d.revision,maxEvents:300});
+   check(replay.verified===true,'INDEPENDENT_REBIND_REPLAY');
+   byDay.set(d.day,replay.candidate.appointments.filter(a=>a.date===d.day));
+  }
+  const cursors=new Map(),next=structuredClone(candidate);
+  next.appointments=next.appointments.map(row=>{
+   if(!byDay.has(row.date))return row;
+   const i=cursors.get(row.date)??0,value=byDay.get(row.date)[i];check(value,'INDEPENDENT_REBIND_ROW_COUNT');cursors.set(row.date,i+1);return value;
+  });
+  check([...byDay].every(([day,rows])=>(cursors.get(day)??0)===rows.length),'INDEPENDENT_REBIND_ROW_COUNT');
+  const payload_json=json(next),effective={schema:next.schema,sha256:hash(payload_json),payload_json};
+  check(effective.sha256!==h.sourceSha,'INDEPENDENT_REBIND_NO_CHANGE');
+  await globalThis.AtRealSource103.decode(effective,2097152);
+  const records=entries.map(({data:d})=>{
+   const ref=db.doc('typedAppointmentDaysLab/'+appointmentDayKey(effective.sha256,d.day));
+   const reboundFrom={sourceSha:d.sourceSha,sourceRevision:d.sourceRevision,revision:d.revision,lastOperationId:d.lastOperationId};
+   const data={...d,sourceSha:effective.sha256,sourceRevision:h.sourceRevision+1,revision:0,lastOperationId:null,appliedRevision:0,reboundFrom};
+   return {ref,data};
+  });
+  check(records.reduce((n,{data})=>n+Buffer.byteLength(json(data)),0)<=5*1024*1024,'INDEPENDENT_REBIND_WRITE_BYTES');
+  for(let i=0;i<records.length;i+=40)check((await tx.getAll(...records.slice(i,i+40).map(x=>x.ref))).every(d=>!d.exists),'INDEPENDENT_REBIND_TARGET_EXISTS');
+  const plan={schema:'atasst-independent-rebind-plan-lab-v1',actor:uid,sourceSha:h.sourceSha,sourceRevision:h.sourceRevision,talkSha:h.talkSha,talkRevision:h.talkRevision,activityVersion:activity.version,membershipEpoch:epoch.version,inputSha:raw.sha256,newSourceSha:effective.sha256,days:entries.map(({data:d})=>({day:d.day,revision:d.revision,lastOperationId:d.lastOperationId}))};
+  return {plan,digest:hash(json(plan)),effective,records,old,next};
+ }
+ async function previewIndependentRebind({token,...request}){
+  return transact(token,async(tx,h,uid,activity)=>{const b=await buildIndependentRebind(tx,h,uid,activity,request);return {plan:b.plan,digest:b.digest,activationAllowed:false};});
+ }
+ async function applyIndependentRebind({token,operationId,expectedDigest,confirmed=false,...request}){
+  check(confirmed===true&&id(operationId)&&/^[a-f0-9]{64}$/.test(expectedDigest),'INDEPENDENT_REBIND_CONFIRMATION');
+  return transact(token,async(tx,h,uid,activity)=>{
+   const receipt=obj('receipts',operationId),prior=(await tx.get(receipt)).data(),fingerprint=hash(json(['independent-rebind-v1',expectedDigest,request.expectedSourceSha,request.expectedSourceRevision,request.raw]));
+   if(prior){check(prior.uid===uid&&prior.fingerprint===fingerprint,'REFERENCE_REPLAY_CONFLICT');return prior.result;}
+   const b=await buildIndependentRebind(tx,h,uid,activity,request);check(b.digest===expectedDigest,'INDEPENDENT_REBIND_PLAN_CHANGED');
+   preserveTalk(b.old.talk,b.old.talk,b.next,operationId);
+   const result=await publish(tx,h,b.effective,b.old.talk,b.records.length+1);
+   check(result.sourceSha===b.plan.newSourceSha&&result.sourceRevision===h.sourceRevision+1,'INDEPENDENT_REBIND_PUBLISH');
+   for(const {ref,data} of b.records)tx.create(ref,data);
+   const value={...result,days:b.plan.days,state:'INDEPENDENT_REBOUND_LAB_ONLY'};
+   tx.create(receipt,{uid,fingerprint,result:value});return value;
+  });
+ }
  return {
-  commit,materializeTyped,
+  commit,materializeTyped,previewIndependentRebind,applyIndependentRebind,
   updateAppointment:({token,period,index,revision,personId,assignment,operationId,requestId=null,confirmed})=>{
    check(confirmed===true&&id(operationId)&&id(personId)&&typeof assignment==='string'&&assignment.trim()&&assignment.length<=2000&&Number.isSafeInteger(index)&&index>=0&&/^\d{4}-(0[1-9]|1[0-2])$/.test(period),'INVALID_MONTH_SAVE');
    return transact(token,async(tx,h,uid,activity)=>{

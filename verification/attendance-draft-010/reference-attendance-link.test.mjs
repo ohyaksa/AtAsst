@@ -599,3 +599,31 @@ test('independent Excel exact month preview and apply, unchanged export basis an
  await assert.rejects(excel.preview(period,scope,next),/STALE_OR_NOT_MONTH_EXPORT/);
  assert.equal((await x.api.load({token:x.token})).sourceState.sha256,latest.sha256);
 });
+
+test('independent rebind preserves edited days and immutable old history on non-appointment source change',async()=>{
+ const x=await seed('independent-rebind',3,1),old=await x.api.load({token:x.token}),latest=old.sourceState,session=()=>({uid:x.uid,same:()=>true});
+ for(const day of x.source.meeting_dates)await prepareTypedAppointmentDayLab({db,auth:getAuth(app),projectId:project,token:x.token,day:day.date,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,confirmed:true,enabled:true});
+ const reader=createDirectReferenceReaderCandidate({db:x.d,sdk,session,enabled:true}),typedReader=createTypedAppointmentCandidate({db:x.d,sdk,session,enabled:true}),independent=createIndependentAppointmentReaderCandidate({reader,typedReader,db:x.d,sdk,session,enabled:true});
+ const edit={day:x.day,sourceSha:latest.sha256,rowId:'r0',expectedRevision:0,expectedPersonId:'p1',personId:'p2',operationId:'rebind-first',confirmed:true};
+ await typedReader.reassign(edit);
+ const rawFor=source=>{const payload_json=JSON.stringify(source);return {schema:source.schema,sha256:createHash('sha256').update(payload_json).digest('hex'),payload_json};};
+ const candidate=structuredClone(old.source);candidate.seats[0].label='Synthetic changed seat';
+ const request={token:x.token,raw:rawFor(candidate),expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision};
+ const p=await x.api.previewIndependentRebind(request);assert.equal(p.plan.days.length,2);assert.equal(p.plan.days[0].revision,1);
+ const originalPin={day:x.day,sourceSha:latest.sha256,sourceRevision:latest.revision,talkRevision:old.talkRevision,revision:1,lastOperationId:'rebind-first'};
+ await typedReader.reassign({...edit,expectedRevision:1,expectedPersonId:'p2',personId:'p3',operationId:'rebind-later'});
+ await assert.rejects(x.api.applyIndependentRebind({...request,operationId:'stale-rebind',expectedDigest:p.digest,confirmed:true}),/INDEPENDENT_REBIND_PLAN_CHANGED/);
+ assert.equal((await x.api.load({token:x.token})).sourceState.sha256,latest.sha256);
+ const forbidden=structuredClone(candidate);forbidden.appointments[0].person_id='p2';
+ await assert.rejects(x.api.previewIndependentRebind({...request,raw:rawFor(forbidden)}),/INDEPENDENT_REBIND_SCOPE/);
+ const oldDay=await typedReader.readHistoricalDay(edit),fresh=await x.api.previewIndependentRebind(request),args={...request,operationId:'apply-rebind',expectedDigest:fresh.digest,confirmed:true};
+ const result=await x.api.applyIndependentRebind(args);assert.equal(result.state,'INDEPENDENT_REBOUND_LAB_ONLY');assert.deepEqual(await x.api.applyIndependentRebind(args),result);
+ const after=await x.api.load({token:x.token});assert.equal(after.sourceState.sha256,result.sourceSha);assert.equal(after.source.appointments[0].person_id,'p3');assert.equal(after.source.seats[0].label,'Synthetic changed seat');assert.deepEqual(after.talk,old.talk);
+ const current=await independent.month(x.day.slice(0,7));assert.equal(current.appointments[0].person_id,'p3');assert.equal(current.independentDays[x.day].revision,0);
+ assert.deepEqual(await typedReader.readHistoricalDay(edit),oldDay);
+ const historical=await reconstructTypedAppointmentAtPin({reader,typedReader,pin:originalPin});assert.equal(historical.candidate.appointments[0].person_id,'p2');
+ await typedReader.reassign({...edit,sourceSha:result.sourceSha,expectedRevision:0,expectedPersonId:'p3',personId:'p1',operationId:'rebind-new-base'});
+ assert.equal((await independent.month(x.day.slice(0,7))).appointments[0].person_id,'p1');
+ assert.deepEqual(await typedReader.readHistoricalDay(edit),oldDay);
+ assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
+});
