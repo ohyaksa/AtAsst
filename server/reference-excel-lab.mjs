@@ -209,12 +209,20 @@ export function createReferenceExcelLab({db,auth}){
   check(raw.sha256!==h.sourceSha,'INDEPENDENT_REBIND_NO_CHANGE');
   // Narrow first candidate: seats/vehicles/source metadata only. A roster,
   // date or appointment change needs a separately verified reconciliation.
-  const additive=scope==='ADDITIVE_ROSTER_SCHEDULE';
-  check(scope==='NON_APPOINTMENT'||additive,'INDEPENDENT_REBIND_SCOPE');
+  const additive=scope==='ADDITIVE_ROSTER_SCHEDULE',groupCorrection=scope==='GROUP_CORRECTION',reconcile=additive||groupCorrection;
+  check(scope==='NON_APPOINTMENT'||reconcile,'INDEPENDENT_REBIND_SCOPE');
   check(isDeepStrictEqual(candidate.appointments,old.source.appointments),'INDEPENDENT_REBIND_SCOPE');
   const prefix=(a,b)=>a.length>=b.length&&isDeepStrictEqual(a.slice(0,b.length),b);
   if(additive){
    check(prefix(candidate.people,old.source.people)&&prefix(candidate.meeting_dates,old.source.meeting_dates)&&(candidate.people.length>old.source.people.length||candidate.meeting_dates.length>old.source.meeting_dates.length),'INDEPENDENT_REBIND_ADDITIVE_ONLY');
+  }else if(groupCorrection){
+   const strip=({group_id,group_name,...p})=>p;
+   check(isDeepStrictEqual(candidate.people.map(strip),old.source.people.map(strip))&&Object.keys(candidate).length===Object.keys(old.source).length&&Object.keys(old.source).filter(k=>k!=='people').every(k=>isDeepStrictEqual(candidate[k],old.source[k])),'INDEPENDENT_REBIND_GROUP_ONLY');
+   const changed=candidate.people.filter((p,i)=>p.group_id!==old.source.people[i].group_id||p.group_name!==old.source.people[i].group_name);
+   check(changed.length>0,'INDEPENDENT_REBIND_GROUP_NO_CHANGE');
+   const ids=[...new Set(changed.map(p=>p.group_id))],groups=await tx.getAll(...ids.map(id=>db.doc('groups/'+id)));
+   const names=new Map(groups.map((d,i)=>[ids[i],d.exists&&d.data().group_id===ids[i]?d.data().group_name:null]));
+   check(changed.every(p=>typeof names.get(p.group_id)==='string'&&names.get(p.group_id)===p.group_name),'INDEPENDENT_REBIND_GROUP_NAME_UNVERIFIED');
   }else for(const k of ['people','meeting_dates'])check(isDeepStrictEqual(candidate[k],old.source[k]),'INDEPENDENT_REBIND_SCOPE');
   const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),dates=candidate.meeting_dates;
   const addedDates=additive?dates.slice(old.source.meeting_dates.length):[];
@@ -229,8 +237,8 @@ export function createReferenceExcelLab({db,auth}){
   const docs=await tx.get(db.collection('typedAppointmentDaysLab').where('sourceSha','==',h.sourceSha).limit(126));
   check(docs.size>=1&&docs.size<=125,'INDEPENDENT_REBIND_DAY_LIMIT');
   const entries=docs.docs.map(d=>({ref:d.ref,data:d.data()})).sort((a,b)=>a.data.day.localeCompare(b.data.day));
-  check(entries.every(({ref,data:d})=>d?.schema==='atasst-typed-appointment-day-lab-v1'&&ref.id===appointmentDayKey(h.sourceSha,d.day)&&d.sourceRevision===h.sourceRevision&&(additive?Number.isSafeInteger(d.membershipEpoch)&&d.membershipEpoch>=0&&d.membershipEpoch<=epoch.version:d.membershipEpoch===epoch.version)&&Number.isSafeInteger(d.revision)&&d.revision>=0&&d.revision<=300&&Number.isSafeInteger(d.appliedRevision??0)&&(d.appliedRevision??0)>=0&&(d.appliedRevision??0)<=d.revision)&&entries.reduce((n,{data:d})=>n+d.revision,0)<=600,'INDEPENDENT_REBIND_INVENTORY');
-  if(additive)await verifyIndependentMembership(tx,candidate,people,[...entries.map(x=>x.data.day),...addedDates.map(d=>d.date)],today);
+  check(entries.every(({ref,data:d})=>d?.schema==='atasst-typed-appointment-day-lab-v1'&&ref.id===appointmentDayKey(h.sourceSha,d.day)&&d.sourceRevision===h.sourceRevision&&(reconcile?Number.isSafeInteger(d.membershipEpoch)&&d.membershipEpoch>=0&&d.membershipEpoch<=epoch.version:d.membershipEpoch===epoch.version)&&Number.isSafeInteger(d.revision)&&d.revision>=0&&d.revision<=300&&Number.isSafeInteger(d.appliedRevision??0)&&(d.appliedRevision??0)>=0&&(d.appliedRevision??0)<=d.revision)&&entries.reduce((n,{data:d})=>n+d.revision,0)<=600,'INDEPENDENT_REBIND_INVENTORY');
+  if(reconcile)await verifyIndependentMembership(tx,candidate,people,[...entries.map(x=>x.data.day),...addedDates.map(d=>d.date)],today);
   const byDay=new Map();
   for(const entry of entries){
    const d=entry.data;
