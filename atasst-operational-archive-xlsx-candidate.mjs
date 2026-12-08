@@ -1,6 +1,6 @@
 // Lossless XLSX transport of the existing typed Firestore archive. No database I/O.
 export const FULL_BACKUP_SCHEMA='atasst-full-backup-xlsx-v3';
-const RAW_SCHEMA='atasst-firestore-archive-lab-v1',SCOPE='firestore-documents-only',MAX_BYTES=8*1024*1024,ROWS=400,CHUNK=6000;
+const RAW_SCHEMA='atasst-firestore-archive-lab-v1',SCOPE='firestore-documents-only',MAX_BYTES=50*1024*1024,MAX_XLSX_BYTES=80*1024*1024,ROWS=400,CHUNK=6000;
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true}),check=(v,c)=>{if(!v)throw Error(c)},sha=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x),json=JSON.stringify;
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(s))),x=>x.toString(16).padStart(2,'0')).join('');
 const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString()===x;
@@ -43,14 +43,14 @@ function partitions(rows,prefix,header){const out=[];for(let i=0;i<Math.max(1,ro
 export async function archiveSheets(archive,{createdAt}){
  check(date(createdAt),'FULL_BACKUP_TIME');const {manifest:m,documents:docs}=await inspectTypedArchive(archive),encoded=base64(archive.payload_json),chunks=[];
  for(let i=0;i<encoded.length;i+=CHUNK)chunks.push([String(chunks.length),encoded.slice(i,i+CHUNK)]);
- const inventory=await Promise.all(docs.map(async (d,i)=>[String(i),d.path,d.path.split('/')[0],await hash(json(d.value))]));
+ const inventory=[];for(let i=0;i<docs.length;i+=64)inventory.push(...await Promise.all(docs.slice(i,i+64).map(async (d,j)=>[String(i+j),d.path,d.path.split('/')[0],await hash(json(d.value))])));
  const meta={schema:FULL_BACKUP_SCHEMA,spec_version:'3.0',scope:SCOPE,source_project:m.source_project,created_at_utc:createdAt,timezone:'UTC',document_count:String(docs.length),archive_schema:RAW_SCHEMA,archive_sha256:archive.sha256,archive_bytes:String(enc.encode(archive.payload_json).length),auth_credentials_included:'false',environment:'EMULATOR_ONLY'};
  const guide=['안내',[...Object.entries(meta),['manifest_sha256',await hash(json(meta))],['주의','격리 시험용 전체 Firestore 문서 백업 · 편집 금지 · 인증/Rules/IAM/인덱스 제외']]];
  return [guide,['컬렉션 목록',[['collection','document_count'],...Object.entries(m.collection_counts).map(([k,v])=>[k,String(v)])]],...partitions(inventory,'문서목록_',['index','path','collection','value_sha256']),...partitions(chunks,'DB원본_',['index','payload_base64'])];
 }
-export async function exportOperationalArchiveWorkbook(archive,{createdAt,workbook=globalThis.AtSourceIntake105?.workbook}={}){
+export async function exportOperationalArchiveWorkbook(archive,{createdAt,workbook=globalThis.AtSourceIntake105?.compressedArchiveWorkbook}={}){
  check(typeof workbook==='function','FULL_BACKUP_WRITER');const sheets=await archiveSheets(archive,{createdAt});check(sheets.length<=290,'FULL_BACKUP_SHEET_LIMIT');
- const blob=workbook(sheets);check(blob.size<=MAX_BYTES,'FULL_BACKUP_XLSX_CAPACITY');return blob;
+ const blob=await workbook(sheets);check(blob.size<=MAX_XLSX_BYTES,'FULL_BACKUP_XLSX_CAPACITY');return blob;
 }
 export async function readOperationalArchiveWorkbook({meta,partId,sheetNames,table}){
  check(!partId&&meta?.schema===FULL_BACKUP_SCHEMA&&meta.spec_version==='3.0'&&meta.scope===SCOPE&&meta.archive_schema===RAW_SCHEMA&&meta.auth_credentials_included==='false'&&meta.environment==='EMULATOR_ONLY'&&meta.timezone==='UTC'&&date(meta.created_at_utc)&&sha(meta.archive_sha256)&&sha(meta.manifest_sha256),'FULL_BACKUP_METADATA');

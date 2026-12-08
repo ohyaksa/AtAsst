@@ -83,9 +83,9 @@ try{
      const intake=globalThis.AtSourceIntake105,raw=Uint8Array.from(bytes).buffer;
      let denied=false;try{await intake.readXlsx(raw,'program_weekend');}catch(e){denied=e.message.includes('독립 임명 Excel');}if(!denied)throw Error('INDEPENDENT_EXCEL_LEGACY_IMPORT_BYPASS');
      const c=await intake.readXlsx(raw,'program_weekend',{independent:true});
-     if(c.program_rows.length!==1||!c.independentBinding)throw Error('EXCEL_ROUNDTRIP_FIXTURE');
-     const row=c.program_rows[0];row.name='시험 성원 [lab]';
-     const blob=intake.workbook([['안내',[['schema','atasst-excel-design-v2'],['spec_version','1.0'],['part','program_weekend'],['independent_month',c.independentBinding.month],['independent_digest',c.independentBinding.digest]]],['주말 프로',[['집회일','이름','임명 내용'],...c.program_rows.map(r=>[r.date,r.name,r.assignment_text])]],['공개 강연',[['연설일','회중명','연사 이름','강연 번호'],...c.public_talk_rows.map(r=>[r.date,r.congregation,r.speaker_name,r.topic_number])]]]);
+     if(c.appointments.length!==1||!c.independentBinding||c.import_schema!=='atasst-initial-part-xlsx-v1')throw Error('EXCEL_ROUNDTRIP_FIXTURE');
+     c.appointments[0].person_id='lab';const cols=intake.SPECS.find(([,k])=>k==='appointments')[2];
+     const blob=intake.workbook([['안내',[['schema','atasst-initial-part-xlsx-v1'],['spec_version','1.0'],['part','program_weekend'],['independent_month',c.independentBinding.month],['independent_digest',c.independentBinding.digest]]],['임명표',[cols,...c.appointments.map(r=>cols.map(k=>String(r[k]??'')))]]]);
      return Array.from(new Uint8Array(await blob.arrayBuffer()));
     },Array.from(weekend));
     const upload={name:'edited-synthetic-weekend.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(edited)};
