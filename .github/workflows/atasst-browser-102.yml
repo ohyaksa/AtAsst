@@ -77,3 +77,6 @@ jobs:
       - name: Verify preapproved updated reference in actual three-mode UI
         working-directory: verification/attendance-draft-010
         run: node release-lab.mjs --spark-projected-check
+      - name: Verify private phone plan review and missing-authority rejection
+        working-directory: verification/attendance-draft-010
+        run: node release-lab.mjs --phone-check

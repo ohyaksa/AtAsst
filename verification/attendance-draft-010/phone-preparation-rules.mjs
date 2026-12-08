@@ -1,0 +1,120 @@
+// Additional grants for a demo-only Rules composition. Reviewed instructions,
+// source pointers and approval packages are never writable through this adapter.
+import {phoneRowFields,phoneEnd} from '../../attendance-phone-plan-format.mjs';
+import {attendanceMembershipAuthorityRulesCandidate} from './attendance-membership-authority-rules-candidate.mjs';
+
+export function phonePreparationRules(){
+ const baseline=attendanceMembershipAuthorityRulesCandidate();
+ const pos=baseline.indexOf('match /databases/{database}/documents {');
+ if(pos<0)throw Error('RULES_SCOPE_CHANGED');
+ const open=baseline.indexOf('{',baseline.indexOf('/documents',pos))+1;
+ // Generate type checks and ordered digests from the same closed field list as
+ // the offline encoder. The emulator independently evaluates the generated Rules.
+ const checks=[],digests=[];
+ for(const [kind,fields] of Object.entries(phoneRowFields)){
+  const types=[],atoms=[];
+  for(const [k,t] of Object.entries(fields)){
+   const v='r.'+k;
+   const stamp=v+' is timestamp && '+v+'==timestamp.value('+v+'.toMillis())';
+   types.push({s:v+' is string',i:v+' is int',b:v+' is bool',n:v+'==null',t:stamp,'?':'('+v+'==null || ('+stamp+'))'}[t]);
+   atoms.push('ppHash('+{s:"'s'+"+v,i:"'i'+string("+v+")",b:v+"?'b1':'b0'",n:"'n'",t:"'t'+string("+v+".toMillis())",'?':v+"==null?'n':'t'+string("+v+".toMillis())"}[t]+')');
+  }
+  checks.push('function ppType'+kind+'(r){return r.keys().hasOnly('+JSON.stringify(Object.keys(fields))+') && '+types.join(' && ')+';}');
+  digests.push('function ppAtoms'+kind+'(r){return '+atoms.join('+')+';}');
+ }
+ const choose=(prefix,fallback)=>Object.keys(phoneRowFields).reduceRight((rest,k)=>"d.kind=='"+k+"' ? pp"+prefix+k+"(d.row) : "+rest,fallback);
+ const extra=`
+ function ppRoot(){return /databases/$(database)/documents/phonePreparationAuthority/current;}
+ function ppCursor(){return /databases/$(database)/documents/phonePreparationState/bootstrap;}
+ function ppEpoch(){return /databases/$(database)/documents/sparkMembershipEpoch/current;}
+ function ppGate(){return /databases/$(database)/documents/sparkSourceActivity/current;}
+ function ppMaster(){
+  let a=get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data;
+  return master() && a.get('must_change_password',false)==false &&
+   (!('auth_not_before' in a) || request.auth.token.auth_time>a.auth_not_before);
+ }
+ function ppBound(){
+  let a=get(ppRoot()).data;
+  let s=getAfter(/databases/$(database)/documents/sourceImportState/current).data;
+  return request.auth.uid==a.actorUid && a.job is string && a.count is int && a.count>0 && a.count<=4600 &&
+   s.sha256==a.sourceSha && s.revision==a.sourceRevision;
+ }
+ function ppStep(n){
+  let job=get(ppRoot()).data.job;
+  return get(/databases/$(database)/documents/phonePreparationPlans/$(job)/steps/$(string(n))).data;
+ }
+ function ppAdvance(){
+  let a=get(ppRoot()).data;
+  let c=get(ppCursor()).data;
+  return c.job==a.job && c.next>=0 && c.next<a.count && !exists(ppEpoch()) && !exists(ppGate()) &&
+   getAfter(ppCursor()).data=={'job':a.job,'next':c.next+1,'ready':false};
+ }
+ function ppRow(kind,key,parent){
+  let i=ppStep(get(ppCursor()).data.next);
+  return ppMaster() && ppBound() && ppAdvance() &&
+   i.kind==kind && i.key==key && i.parent==parent && request.resource.data==i.row;
+ }
+ function ppMaterialized(n){
+  let i=ppStep(n);
+  let path=i.kind=='projection'
+   ? /databases/$(database)/documents/attendanceParticipants/$(i.parent)/groupMemberships/$(i.key)
+   : /databases/$(database)/documents/$(i.kind)/$(i.key);
+  return i.kind in ['people','groups','personMembershipControls','attendanceParticipants','personGroupMemberships','projection'] &&
+    !exists(path) && getAfter(path).data==i.row;
+ }
+ function ppFinish(){
+  let a=get(ppRoot()).data;
+  return get(ppCursor()).data=={'job':a.job,'next':a.count,'ready':false} &&
+   getAfter(ppCursor()).data=={'job':a.job,'next':a.count,'ready':true} &&
+   !exists(ppEpoch()) && !exists(ppGate()) &&
+   getAfter(ppEpoch()).data=={'schema':'spark-membership-epoch-v1','version':0,'last_correction_id':null} &&
+   getAfter(ppGate()).data=={'schema':'spark-source-activity-v1','version':0,'active_meeting_id':null,'active_revision_id':null};
+ }
+ match /phonePreparationAuthority/current {allow get: if ppMaster();}
+ function ppHash(s){return hashing.sha256(s.toUtf8()).toHexString().lower();}
+ ${checks.join('\n')}
+ ${digests.join('\n')}
+ function ppDigest(d){
+  return ppHash(ppHash('phone-row-v1')+ppHash('i'+string(d.index))+ppHash('s'+d.kind)+ppHash('s'+d.key)+
+   ppHash('s'+d.parent)+ppHash(d.nextHash)+(${choose('Atoms',"''")}));
+ }
+ function ppTicket(d,a,n,job){
+  let expected=d.index==0?a.rootHash:getAfter(/databases/$(database)/documents/phonePreparationPlans/$(job)/steps/$(string(d.index-1))).data.nextHash;
+  return a.job==job && d.keys().hasOnly(['kind','key','parent','index','row','nextHash']) && d.index is int && d.index>=0 &&
+   string(d.index)==n && d.index<a.count && d.nextHash.matches('^[a-f0-9]{64}$') &&
+   (d.index!=a.count-1 || d.nextHash=='${phoneEnd}') && (${choose('Type','false')}) && ppDigest(d)==expected;
+ }
+ match /phonePreparationPlans/{job}/steps/{n}{
+  allow get: if ppMaster() && job==get(ppRoot()).data.job;
+  allow create: if ppMaster() && ppBound() && ppTicket(request.resource.data,get(ppRoot()).data,n,job);
+ }
+ match /phonePreparationState/bootstrap{
+  allow get: if ppMaster();
+  allow create: if ppMaster() && ppBound() && !exists(ppEpoch()) && !exists(ppGate()) &&
+   request.resource.data=={'job':get(ppRoot()).data.job,'next':0,'ready':false};
+  allow update: if ppMaster() && ppBound() && (ppAdvance() && ppMaterialized(resource.data.next) || ppFinish());
+ }
+ match /sparkSourceActivity/current {allow create: if ppMaster() && ppBound() && ppFinish();}
+ match /sparkMembershipEpoch/current {allow create: if ppMaster() && ppBound() && ppFinish();}
+ match /attendanceParticipants/{p}/groupMemberships/{m}{allow create: if ppRow('projection',m,p);}
+ `+['people','groups','personMembershipControls','attendanceParticipants','personGroupMemberships'].map(k=>
+  'match /'+k+'/{key}{allow create: if ppRow("'+k+'",key,"");}').join('\n')+`
+ match /phonePreparationDays/{day}{allow get: if ppMaster();}
+ function ppDay(day){
+  let a=get(/databases/$(database)/documents/phonePreparationDays/$(day)).data;
+  let p=request.resource.data;
+  let w=getAfter(/databases/$(database)/documents/excelReferenceLab/current).data;
+  let s=getAfter(/databases/$(database)/documents/sourceImportState/current).data;
+  let t=getAfter(/databases/$(database)/documents/typedAppointmentDaysLab/$(p.fullSourceSha+'_'+day)).data;
+  let g=getAfter(ppGate()).data;
+  return p==a.binding && p.day==day && p.preparedOnly==true && p.independentAppointmentsRequired==true &&
+   request.time<p.dayStart+duration.value(1,'d') && !existsAfter(/databases/$(database)/documents/attendanceMeetingDays/$(day)) &&
+   w.sourceSha==p.fullSourceSha && w.sourceRevision==p.fullSourceRevision && s.sha256==p.legacySourceSha && s.revision==p.legacySourceRevision &&
+   t.day==day && t.sourceSha==p.fullSourceSha && t.sourceRevision==p.fullSourceRevision && t.meetingType==p.meetingType &&
+   t.revision==a.appointmentRevision && t.lastOperationId==a.appointmentOperation && t.membershipEpoch==p.membershipEpoch &&
+   getAfter(ppEpoch()).data.version==p.membershipEpoch && g.active_meeting_id==null && g.active_revision_id==null && g.version==p.activityVersion;
+ }
+ match /attendanceProjectedDays/{day}{allow create,update: if ppMaster() && ppDay(day);}
+ `;
+ return baseline.slice(0,open)+extra+baseline.slice(open);
+}

@@ -317,3 +317,8 @@
 #panel .real-sound-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:5px}
 #panel .real-sound-cell{min-width:0;display:flex;flex-direction:column;gap:2px;overflow-wrap:anywhere;padding:4px;background:#fff;border-radius:4px}
 #panel .real-sound-cell strong{font-size:11px}
+
+/* Keep the private plan digest and controls within the phone viewport. */
+#panel .at-phone-preparation{box-sizing:border-box;width:100%;min-width:0;padding:8px;overflow-wrap:anywhere}
+#panel .at-phone-preparation>button,#panel .at-phone-preparation>input{display:block;box-sizing:border-box;width:100%;min-width:0;max-width:100%;min-height:44px;margin:8px 0;scroll-margin-block:110px 16px}
+#panel .at-phone-preparation>summary{cursor:pointer;padding:10px 0}
