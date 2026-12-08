@@ -4,7 +4,15 @@ import {phoneRowFields,phoneEnd} from '../../attendance-phone-plan-format.mjs';
 import {attendanceMembershipAuthorityRulesCandidate} from './attendance-membership-authority-rules-candidate.mjs';
 
 export function phonePreparationRules(){
- const baseline=attendanceMembershipAuthorityRulesCandidate();
+ let baseline=attendanceMembershipAuthorityRulesCandidate();
+ // Pin creation is a mandatory companion write of projected OPEN.
+ // Bind it to the independent review, not just the latest mutable typed day.
+ const pin='appointmentPinShape(day,get(projectedDayPath(day)).data,get(typedDayPath(appointmentTypedKey(get(projectedDayPath(day)).data))).data,request.resource.data);';
+ const legacy='return master() && approvedDay(day) &&';
+ for(const [before,after] of [[pin,pin.slice(0,-1)+' && (!exists(ppRoot()) || ppOpeningPin(day,request.resource.data));'],[legacy,'return master() && !exists(ppRoot()) && approvedDay(day) &&']]){
+  if(baseline.split(before).length!==2)throw Error('PHONE_OPEN_RULES_ANCHOR');
+  baseline=baseline.replace(before,after);
+ }
  const pos=baseline.indexOf('match /databases/{database}/documents {');
  if(pos<0)throw Error('RULES_SCOPE_CHANGED');
  const open=baseline.indexOf('{',baseline.indexOf('/documents',pos))+1;
@@ -148,6 +156,13 @@ export function phonePreparationRules(){
   allow get: if ppMaster();
   allow create: if ppIssueDayReview(day,key,request.resource.data);
   allow list,update,delete: if false;
+ }
+ function ppOpeningPin(day,pin){
+  let a=get(/databases/$(database)/documents/phonePreparationDays/$(day)).data;
+  let approval=get(ppDayReviewPath(day,a)).data;
+  return a.binding==get(projectedDayPath(day)).data && approval.envelope==a &&
+   approval.actorUid!=approval.reviewerUid &&
+   pin.revision==a.appointmentRevision && pin.lastOperationId==a.appointmentOperation;
  }
  function ppDay(day){
   let a=get(/databases/$(database)/documents/phonePreparationDays/$(day)).data;

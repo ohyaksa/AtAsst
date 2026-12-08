@@ -873,7 +873,20 @@ if(process.env.ATASST_PHONE_PREP==='1')test('phone preparation: reviewed bootstr
  const done=await peer.prepareDays({days:[future,x.day],confirmed:true});
  assert.equal(done.state,'COMPLETE');assert.equal(done.completed.length,2);
  const linked=await reviewer.inspectReviewRange({from:x.day,to:future,uid:reviewerUid});assert.deepEqual(linked.results.map(x=>x.state),['LINKED','LINKED']);
- const f=x.flow;await f.inspect(x.day);const pin=await f.inspectProjectedApproval(x.day);
+ const f=x.flow;await f.inspect(x.day);
+ // A valid ordinary appointment reassignment after linking must not silently
+ // change the reviewed appointment version at OPEN.
+ const typedClient=createTypedAppointmentCandidate({db:x.d,sdk,session:()=>({uid:x.uid,same:()=>true}),enabled:true});
+ await typedClient.reassign({day:x.day,sourceSha:x.raw.sha256,rowId:'r0',expectedRevision:0,expectedPersonId:'p1',personId:'p2',operationId:'phone-before-open',confirmed:true});
+ const changedPin=await f.inspectProjectedApproval(x.day);
+ assert.equal(changedPin.appointmentPin.revision,1);
+ await assert.rejects(f.provision({projectedApproval:true,meetingDate:x.day,meetingType:'WEEKEND',selectedModes:[1],expectedReceiptId:changedPin.receiptId,expectedFullSourceSha:changedPin.fullSourceSha,expectedFullSourceRevision:changedPin.fullSourceRevision,expectedAppointmentPin:changedPin.appointmentPin},{confirmed:true}));
+ assert.equal((await db.doc('attendanceMeetingDays/'+x.day).get()).exists,false);
+ const updatedReview=await publisher.preview(request);
+ assert.equal((await publisher.publish({token:x.token,review:updatedReview,expectedDigest:updatedReview.digest,confirmed:true,count:1})).state,'PARTIAL');
+ const updated=await reviewer.inspectDayReview(x.day);assert.equal(updated.envelope.appointmentRevision,1);
+ await reviewer.approveDay({...reviewArgs,review:updated});await phone.prepareDay(x.day);
+ const pin=await f.inspectProjectedApproval(x.day);
  let s=await f.provision({projectedApproval:true,meetingDate:x.day,meetingType:'WEEKEND',selectedModes:[1],expectedReceiptId:pin.receiptId,expectedFullSourceSha:pin.fullSourceSha,expectedFullSourceRevision:pin.fullSourceRevision,expectedAppointmentPin:pin.appointmentPin},{confirmed:true});
  async function inputAndClose(count,revision){
   const p=await f.pinnedInput(s),store=createObservationStore({db:x.d,sdk,getUid:()=>x.uid,sessionValid:u=>u===x.uid});

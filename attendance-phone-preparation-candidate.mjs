@@ -101,6 +101,8 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
   if(confirmed!==true||!review||typeof actorUid!=='string'||typeof reviewerUid!=='string'||actorUid===reviewerUid||!stillCurrent())throw Error('PHONE_INDEPENDENT_REVIEW_REQUIRED');
   const {day,key,envelope}=review;
   if(key!==dayReviewKey(envelope)||envelope.binding.day!==day)throw Error('PHONE_DAY_ENVELOPE_INVALID');
+  const checkedProposal=await verifyDayProposal({day,uid:reviewerUid,stillCurrent});
+  if(checkedProposal.receiptId!==envelope.binding.receiptId||checkedProposal.projectionSha!==envelope.binding.projectionSha||checkedProposal.manifestSha!==envelope.binding.manifestSha||checkedProposal.appointmentRevision!==envelope.appointmentRevision||checkedProposal.appointmentOperation!==envelope.appointmentOperation)throw Error('PHONE_DAY_REVIEW_STALE');
   const dst=ref('phonePreparationDayReviews',day,'versions',key);
   const data={envelope,actorUid,reviewerUid,approvedAt:sdk.serverTimestamp()};
   await sdk.runTransaction(db,async tx=>{
