@@ -59,7 +59,7 @@ async function reproduce({db,sdk,day,uid,stillCurrent=()=>true,requirePublished}
  check(replay.verified===true,'PHONE_PROJECTION_APPOINTMENT');
  const [head,l,e,g,a,t,existing]=await Promise.all([read('excelReferenceLab','current'),read('sourceImportState','current'),read('sparkMembershipEpoch','current'),read('sparkSourceActivity','current'),read('phonePreparationDays',day),read('typedAppointmentDaysLab',p.fullSourceSha+'_'+day),read('attendanceMeetingDays',day)]);
  guard();check(head?.sourceSha===p.fullSourceSha&&head.sourceRevision===p.fullSourceRevision&&same(l,legacy)&&same(e,epoch)&&same(g,gate)&&same(a,envelope)&&same(t,existingTyped)&&!existing,'PHONE_PROJECTION_FENCE');
- const result={day,verified:true,projectionSha:plan.raw.sha256,manifestSha:manifest.manifestSha,receiptId:p.receiptId,appointmentRevision:typed.revision,authorityVerified:false};
+ const result={day,verified:true,projectionSha:plan.raw.sha256,manifestSha:manifest.manifestSha,receiptId:p.receiptId,appointmentRevision:typed.revision,appointmentOperation:typed.lastOperationId,authorityVerified:false};
  return requirePublished?result:{...result,reviewOnly:true,publicationAllowed:false,batch:plan.raw,anchor:expectedAnchor,typed,envelope:candidateEnvelope};
 }
 
