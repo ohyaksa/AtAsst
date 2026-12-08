@@ -987,3 +987,27 @@ test('same-date distinct duties may be reassigned to one person; monthly import 
  const saved=await excel.apply(preview.token,{confirmed:true});assert.equal(saved.count,2);assert.deepEqual(saved.results.map(a=>a.revision),[1,2]);const actual=await independent.month(period);assert(actual.appointments.every(a=>a.person_id==='p2'));assert.equal(actual.independentDays[x.day].revision,2);
  assert.equal(globalThis.AtRealSource103.multipleAppointments(actual.appointments).get(JSON.stringify([x.day,'p2'])).size,2);
 });
+
+test('future appointment add update cancel versioned explicitly; prior source and typed events remain immutable',async()=>{
+ const x=await seed('future-structure',3,2,false,0,3),old=await x.api.load({token:x.token}),s=old.sourceState,session=()=>({uid:x.uid,same:()=>true}),days=x.source.meeting_dates.map(d=>d.date),day=days[1],other=days[2];
+ for(const d of days)await prepareTypedAppointmentDayLab({db,auth:getAuth(app),projectId:project,token:x.token,day:d,expectedSourceSha:s.sha256,expectedSourceRevision:s.revision,confirmed:true,enabled:true});
+ const typed=createTypedAppointmentCandidate({db:x.d,sdk,session,enabled:true});
+ const edit={day,sourceSha:s.sha256,rowId:'r0',expectedRevision:0,expectedPersonId:'p1',personId:'p2',operationId:'structure-prior-edit',confirmed:true};
+ await typed.reassign(edit);const prev=await typed.readHistoricalDay(edit),event=await typed.readEvent(edit),otherOld=await typed.inspect({day:other,sourceSha:s.sha256});
+ const {appointmentRowDigest}=await import('../../atasst-appointment-edit-request-candidate.mjs');
+ const update={action:'UPDATE',day,reason:'explicit future correction',expectedRevision:1,rowId:'r0',beforeDigest:await appointmentRowDigest(prev.rows.r0),personId:'p2',assignment:'기도'};
+ const add={action:'ADD',day,reason:'explicit extra duty',expectedRevision:1,personId:'p2',assignment:'실내 안내'};
+ const cancel={action:'CANCEL',day:other,reason:'explicit cancellation',expectedRevision:0,rowId:'r0',beforeDigest:await appointmentRowDigest(otherOld.rows.r0)};
+ const q={token:x.token,raw:s.raw,expectedSourceSha:s.sha256,expectedSourceRevision:s.revision,scope:'FUTURE_APPOINTMENT_STRUCTURE'};
+ await assert.rejects(x.api.previewIndependentRebind({...q,operations:[{...add,day:x.day,expectedRevision:0}]}),/FUTURE_ONLY/);
+ await assert.rejects(x.api.previewIndependentRebind({...q,operations:[add,{...add,reason:'duplicate'}]}),/DUPLICATE/);
+ await assert.rejects(x.api.previewIndependentRebind({...q,operations:[{...cancel,beforeDigest:'0'.repeat(64)}]}),/ROW_STALE/);
+ const req={...q,operations:[update,add,cancel]},p=await x.api.previewIndependentRebind(req);assert.deepEqual(p.plan.changedDates,[day,other]);assert.equal((await x.api.load({token:x.token})).sourceState.sha256,s.sha256);
+ await assert.rejects(x.api.applyIndependentRebind({...req,expectedDigest:p.digest,operationId:'structure-unconfirmed',confirmed:false}),/CONFIRMATION/);
+ const args={...req,expectedDigest:p.digest,operationId:'structure-apply',confirmed:true},done=await x.api.applyIndependentRebind(args);assert.equal(done.state,'FUTURE_APPOINTMENTS_VERSIONED_LAB_ONLY');assert.deepEqual(await x.api.applyIndependentRebind(args),done);
+ const current=await x.api.load({token:x.token});assert.deepEqual(current.source.appointments.filter(a=>a.date===day).map(a=>[a.person_id,a.assignment_text]),[['p2','기도'],['p2','실내 안내']]);assert.equal(current.source.appointments.filter(a=>a.date===other).length,0);
+ assert.deepEqual(await typed.readHistoricalDay(edit),prev);assert.deepEqual(await typed.readEvent(edit),event);
+ const newDay=await typed.inspect({day,sourceSha:done.sourceSha});assert.equal(newDay.revision,0);assert.equal(Object.keys(newDay.rows).length,2);
+ const receipt=(await db.doc('excelReferenceLab/current/receipts/structure-apply').get()).data();assert.equal(receipt.structuralAudit[2].action,'CANCEL');assert.deepEqual(receipt.structuralAudit[2].before,otherOld.rows.r0);assert.equal(receipt.structuralAudit[2].after,null);
+ assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
+});

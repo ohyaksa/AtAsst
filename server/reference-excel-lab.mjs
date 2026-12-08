@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {requireCurrentSession} from './account-session.mjs';
 import {reconstructTypedAppointmentDay} from '../atasst-typed-appointment-replay-candidate.mjs';
 import {verifyProjectionInventory} from './manifest-publisher-lab.mjs';
-import {appointmentDayKey} from '../atasst-typed-appointment-candidate.mjs';
+import {appointmentDayKey,appointmentClaim} from '../atasst-typed-appointment-candidate.mjs';
 import {appointmentRowDigest} from '../atasst-appointment-edit-request-candidate.mjs';
 import {layoutSourcePartition,reconstructSourcePartition} from '../source-partition-candidate.mjs';
 import {layoutTalkState,reconstructTalkState} from '../public-talk-physical-migration-candidate.mjs';
@@ -202,15 +202,17 @@ export function createReferenceExcelLab({db,auth}){
  // Option A: changing non-appointment base data must not discard the
  // independent day view. Rebind is an explicit trusted lab operation, not a
  // hidden fallback from a failed standard Excel commit.
- async function buildIndependentRebind(tx,h,uid,activity,{raw,expectedSourceSha,expectedSourceRevision,scope='NON_APPOINTMENT'}){
+ async function buildIndependentRebind(tx,h,uid,activity,{raw,expectedSourceSha,expectedSourceRevision,scope='NON_APPOINTMENT',operations=null}){
   requireIdle(activity);
   check(h?.sourceSha===expectedSourceSha&&h.sourceRevision===expectedSourceRevision,'INDEPENDENT_REBIND_STALE');
   const old=await decode(tx,h,undefined,activity),candidate=await globalThis.AtRealSource103.decode(raw,2097152);
-  check(raw.sha256!==h.sourceSha,'INDEPENDENT_REBIND_NO_CHANGE');
+  const structural=scope==='FUTURE_APPOINTMENT_STRUCTURE';
+  check(structural?raw.sha256===h.sourceSha&&isDeepStrictEqual(candidate,old.source):raw.sha256!==h.sourceSha,'INDEPENDENT_REBIND_NO_CHANGE');
+  check(structural?Array.isArray(operations)&&operations.length>=1&&operations.length<=100:operations===null,'INDEPENDENT_STRUCTURE_OPERATIONS');
   // Narrow first candidate: seats/vehicles/source metadata only. A roster,
   // date or appointment change needs a separately verified reconciliation.
   const additive=scope==='ADDITIVE_ROSTER_SCHEDULE',groupCorrection=scope==='GROUP_CORRECTION',reconcile=additive||groupCorrection;
-  check(scope==='NON_APPOINTMENT'||reconcile,'INDEPENDENT_REBIND_SCOPE');
+  check(scope==='NON_APPOINTMENT'||reconcile||structural,'INDEPENDENT_REBIND_SCOPE');
   check(isDeepStrictEqual(candidate.appointments,old.source.appointments),'INDEPENDENT_REBIND_SCOPE');
   const prefix=(a,b)=>a.length>=b.length&&isDeepStrictEqual(a.slice(0,b.length),b);
   if(additive){
@@ -252,19 +254,64 @@ export function createReferenceExcelLab({db,auth}){
    const i=cursors.get(row.date)??0,value=byDay.get(row.date)[i];check(value,'INDEPENDENT_REBIND_ROW_COUNT');cursors.set(row.date,i+1);return value;
   });
   check([...byDay].every(([day,rows])=>(cursors.get(day)??0)===rows.length),'INDEPENDENT_REBIND_ROW_COUNT');
+  const structuralAudit=[],changedDates=[];
+  if(structural){
+   const targets=new Set(),selected=new Map(),additions=[];
+   for(const op of operations){
+    check(op&&['ADD','UPDATE','CANCEL'].includes(op.action)&&typeof op.day==='string'&&op.day>today&&dates.some(d=>d.date===op.day)&&typeof op.reason==='string'&&op.reason.trim()===op.reason&&op.reason.length>0&&op.reason.length<=300,'INDEPENDENT_STRUCTURE_FUTURE_ONLY');
+    const base=entries.find(z=>z.data.day===op.day)?.data;
+    check(base&&op.expectedRevision===base.revision,'INDEPENDENT_STRUCTURE_DAY_STALE');
+    if(!changedDates.includes(op.day))changedDates.push(op.day);
+    const type=dates.find(d=>d.date===op.day).meeting_type;
+    const allowed=op.action==='ADD'?['action','day','reason','expectedRevision','personId','assignment']:op.action==='CANCEL'?['action','day','reason','expectedRevision','rowId','beforeDigest']:['action','day','reason','expectedRevision','rowId','beforeDigest','personId','assignment'];
+    check(Object.keys(op).length===allowed.length&&allowed.every(k=>Object.hasOwn(op,k)),'INDEPENDENT_STRUCTURE_FIELDS');
+    let before=null,after=null;
+    if(op.action!=='ADD'){
+     check(/^r[0-9]{1,3}$/.test(op.rowId)&&/^[a-f0-9]{64}$/.test(op.beforeDigest),'INDEPENDENT_STRUCTURE_ROW');
+     const key=op.day+'_'+op.rowId;check(!targets.has(key),'INDEPENDENT_STRUCTURE_REPEAT_ROW');targets.add(key);
+     const rows=next.appointments.filter(a=>a.date===op.day),i=Number(op.rowId.slice(1));before=rows[i];
+     check(before&&base.editableIds.includes(op.rowId)&&!isLegacyPublicTalkAssignment(before.assignment_text)&&await appointmentRowDigest(before)===op.beforeDigest,'INDEPENDENT_STRUCTURE_ROW_STALE');
+     if(op.action==='CANCEL')check(Object.keys(before).every(k=>['date','meeting_type','person_id','assignment_text','source_row','source_column'].includes(k)),'INDEPENDENT_STRUCTURE_EXTENSION');
+    }
+    if(op.action!=='CANCEL'){
+     check(roster.includes(op.personId)&&typeof op.assignment==='string'&&op.assignment.trim()===op.assignment&&op.assignment.length>0&&op.assignment.length<=2000&&!isLegacyPublicTalkAssignment(op.assignment),'INDEPENDENT_STRUCTURE_ASSIGNMENT');
+     after={...(before??{date:op.day,meeting_type:type}),person_id:op.personId,assignment_text:op.assignment};
+     check(!before||!isDeepStrictEqual(before,after),'INDEPENDENT_STRUCTURE_NO_CHANGE');
+    }
+    if(before)selected.set(before,after);else additions.push(after);
+    structuralAudit.push({action:op.action,day:op.day,rowId:op.rowId??null,reason:op.reason,before,after});
+   }
+   check((await tx.getAll(...changedDates.map(d=>db.doc('attendanceMeetingDays/'+d)))).every(d=>!d.exists),'INDEPENDENT_STRUCTURE_DAY_EXISTS');
+   next.appointments=next.appointments.flatMap(a=>selected.has(a)?(selected.get(a)?[selected.get(a)]:[]):[a]);
+   next.appointments.push(...additions);
+   for(const day of changedDates){
+    const rows=next.appointments.filter(a=>a.date===day),claims=new Set();
+    check(rows.length<=100,'INDEPENDENT_STRUCTURE_DAY_LIMIT');
+    for(const row of rows){const claim=await appointmentClaim(row.person_id,row.assignment_text);check(!claims.has(claim),'INDEPENDENT_STRUCTURE_DUPLICATE');claims.add(claim);}
+   }
+   preserveReferenceSource(old.source,next);
+  }
   const payload_json=json(next),effective={schema:next.schema,sha256:hash(payload_json),payload_json};
   check(effective.sha256!==h.sourceSha,'INDEPENDENT_REBIND_NO_CHANGE');
   await globalThis.AtRealSource103.decode(effective,2097152);
-  const records=entries.map(({data:d})=>{
+  const records=await Promise.all(entries.map(async({data:d})=>{
    const ref=db.doc('typedAppointmentDaysLab/'+appointmentDayKey(effective.sha256,d.day));
    const reboundFrom={sourceSha:d.sourceSha,sourceRevision:d.sourceRevision,revision:d.revision,lastOperationId:d.lastOperationId};
    const data={...d,sourceSha:effective.sha256,sourceRevision:h.sourceRevision+1,membershipEpoch:epoch.version,rosterIds:roster,revision:0,lastOperationId:null,appliedRevision:0,reboundFrom};
+   if(structural&&changedDates.includes(d.day)){
+    data.rows={};data.claims={};data.editableIds=[];
+    for(const [i,row] of next.appointments.filter(a=>a.date===d.day).entries()){
+     const k='r'+i,claim=await appointmentClaim(row.person_id,row.assignment_text);check(!Object.hasOwn(data.claims,claim),'INDEPENDENT_STRUCTURE_DUPLICATE');
+     data.rows[k]=row;data.claims[claim]=k;if(!isLegacyPublicTalkAssignment(row.assignment_text))data.editableIds.push(k);
+    }
+   }
    return {ref,data};
-  });
+  }));
   for(const d of addedDates){const ref=db.doc('typedAppointmentDaysLab/'+appointmentDayKey(effective.sha256,d.date));records.push({ref,data:{schema:'atasst-typed-appointment-day-lab-v1',day:d.date,meetingType:d.meeting_type,sourceSha:effective.sha256,sourceRevision:h.sourceRevision+1,membershipEpoch:epoch.version,rosterIds:roster,editableIds:[],rows:{},claims:{},revision:0,lastOperationId:null,appliedRevision:0}});}
   check(records.length<=125&&records.reduce((n,{data})=>n+Buffer.byteLength(json(data)),0)<=5*1024*1024,'INDEPENDENT_REBIND_WRITE_BYTES');
   for(let i=0;i<records.length;i+=40)check((await tx.getAll(...records.slice(i,i+40).map(x=>x.ref))).every(d=>!d.exists),'INDEPENDENT_REBIND_TARGET_EXISTS');
   const plan={schema:'atasst-independent-rebind-plan-lab-v1',scope,addedPeople:candidate.people.length-old.source.people.length,addedDates:addedDates.map(d=>d.date),actor:uid,sourceSha:h.sourceSha,sourceRevision:h.sourceRevision,talkSha:h.talkSha,talkRevision:h.talkRevision,activityVersion:activity.version,membershipEpoch:epoch.version,inputSha:raw.sha256,newSourceSha:effective.sha256,days:entries.map(({data:d})=>({day:d.day,revision:d.revision,lastOperationId:d.lastOperationId}))};
+  if(structural){plan.structuralAudit=structuralAudit;plan.changedDates=changedDates.sort();plan.repreparePendingSourceVersion=true;}
   return {plan,digest:hash(json(plan)),effective,records,old,next};
  }
  async function previewIndependentRebind({token,...request}){
@@ -273,7 +320,7 @@ export function createReferenceExcelLab({db,auth}){
  async function applyIndependentRebind({token,operationId,expectedDigest,confirmed=false,...request}){
   check(confirmed===true&&id(operationId)&&/^[a-f0-9]{64}$/.test(expectedDigest),'INDEPENDENT_REBIND_CONFIRMATION');
   return transact(token,async(tx,h,uid,activity)=>{
-   const receipt=obj('receipts',operationId),prior=(await tx.get(receipt)).data(),fingerprint=hash(json(['independent-rebind-v1',expectedDigest,request.expectedSourceSha,request.expectedSourceRevision,request.scope??'NON_APPOINTMENT',request.raw]));
+   const receipt=obj('receipts',operationId),prior=(await tx.get(receipt)).data(),fingerprint=hash(json(['independent-rebind-v1',expectedDigest,request.expectedSourceSha,request.expectedSourceRevision,request.scope??'NON_APPOINTMENT',request.raw,request.operations??null]));
    if(prior){check(prior.uid===uid&&prior.fingerprint===fingerprint,'REFERENCE_REPLAY_CONFLICT');return prior.result;}
    const b=await buildIndependentRebind(tx,h,uid,activity,request);check(b.digest===expectedDigest,'INDEPENDENT_REBIND_PLAN_CHANGED');
    preserveTalk(b.old.talk,b.old.talk,b.next,operationId);
@@ -281,6 +328,10 @@ export function createReferenceExcelLab({db,auth}){
    check(result.sourceSha===b.plan.newSourceSha&&result.sourceRevision===h.sourceRevision+1,'INDEPENDENT_REBIND_PUBLISH');
    for(const {ref,data} of b.records)tx.create(ref,data);
    const value={...result,days:b.plan.days,state:'INDEPENDENT_REBOUND_LAB_ONLY'};
+   if(b.plan.scope==='FUTURE_APPOINTMENT_STRUCTURE'){
+    value.changedDates=b.plan.changedDates;value.repreparePendingSourceVersion=true;value.state='FUTURE_APPOINTMENTS_VERSIONED_LAB_ONLY';
+    tx.create(receipt,{uid,fingerprint,result:value,structuralAudit:b.plan.structuralAudit,previousSourceSha:b.plan.sourceSha,previousSourceRevision:b.plan.sourceRevision});return value;
+   }
    tx.create(receipt,{uid,fingerprint,result:value});return value;
   });
  }

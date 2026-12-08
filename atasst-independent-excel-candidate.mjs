@@ -77,7 +77,7 @@ export function createIndependentExcelCandidate({reader,session,enabled=false,in
  async function apply(token,{confirmed=false}={}){
   const g=session();guard(g);check(!busy,'INDEPENDENT_EXCEL_BUSY');busy=true;const p=pending;pending=null;
   try{
-   check(confirmed===true&&p?.token===token&&p.g.uid===g.uid&&p.g.same()&&p.n===generation,'INDEPENDENT_EXCEL_PREVIEW_REQUIRED');
+   check(confirmed===true&&p!==null&&typeof token==='string'&&p.token===token&&p.g.uid===g.uid&&p.g.same()&&p.n===generation,'INDEPENDENT_EXCEL_PREVIEW_REQUIRED');
    const before=await snapshot(g,p.period,p.scope);check(before.sha===p.sha&&p.n===generation,'INDEPENDENT_EXCEL_STALE');
    const results=[],expected=structuredClone(before.x);
    for(const [i,edits] of p.chunks.entries()){
