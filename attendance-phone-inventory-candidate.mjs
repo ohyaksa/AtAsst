@@ -44,6 +44,20 @@ export function buildRows(evidence,existing,actor,registeredAt){
   rows.sort((a,b)=>a.path.localeCompare(b.path));check(rows.length<=4600&&new Set(rows.map(x=>x.path)).size===rows.length,'BOOTSTRAP_PLAN_LIMIT');return rows;
  }
 
+// Excel supplies evidence only. Trusted source and existing account inventory
+// remain from the separate private basis; never accept an Excel grant.
+export async function attachMembershipEvidence(inventory,workbook){
+ check(inventory?.schema==='phone-private-inventory-v1'&&workbook?.schema==='atasst-membership-evidence-xlsx-v1'&&workbook.evidence,'PHONE_EVIDENCE_FORMAT');
+ const evidence=workbook.evidence,keys=['people','groups','memberships'];
+ check(Object.keys(evidence).length===3&&keys.every(k=>Array.isArray(evidence[k])),'PHONE_EVIDENCE_FORMAT');
+ const normalized=structuredClone(evidence);
+ const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
+ // A separately supplied existing evidence is not silently replaced.
+ if(inventory.evidence)check(keys.every(k=>JSON.stringify(stable(inventory.evidence[k]))===JSON.stringify(stable(normalized[k]))),'PHONE_EVIDENCE_CONFLICT');
+ const source=await globalThis.AtRealSource103.decode(inventory.raw);
+ validateInventory(source,normalized,inventory.referenceDay);
+ return {...inventory,evidence:normalized};
+}
 // The operator supplies a private read-only inventory. Completeness and approval
 // of that inventory are distinct from the consistency checks performed here.
 export async function preparePhonePacket({job,raw,sourceRevision,actorUid,registeredAt,referenceDay,meetingType,evidence,existingPeople,existingAccounts}){
