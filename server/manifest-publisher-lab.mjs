@@ -44,6 +44,7 @@ export async function publishManifestLab({db,types,projectId,meetingDate,meeting
  const ref=p=>db.doc(p);
  return db.runTransaction(async tx=>{
   const [p,g,m]=await Promise.all(['sourceImportState/current','sparkSourceActivity/current','attendanceMeetingDays/'+meetingDate].map(path=>tx.get(ref(path))));
+  check(!(await tx.get(ref('phonePreparationAuthority/current'))).exists,'PHONE_PUBLISHER_BOUNDARY');
   const pointer=p.data(),gate=g.data();
   const epoch=requireMembershipEpoch?(await tx.get(ref('sparkMembershipEpoch/current'))).data():null;
   if(requireMembershipEpoch)check(epoch?.schema==='spark-membership-epoch-v1'&&Number.isSafeInteger(epoch.version)&&epoch.version>=0,'MANIFEST_MEMBERSHIP_EPOCH_MISSING');
