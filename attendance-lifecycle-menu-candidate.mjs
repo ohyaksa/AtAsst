@@ -47,9 +47,10 @@ export function createAttendanceLifecycleMenu({flow,enabled=false,session,canMut
   if(selection.state==='MISSING'&&selection.day===today().date){
    if(!approvalChecked)root.append(make('p','신규 집회 원본 확인 필요 · 서버 상태를 다시 조회하세요.','hint'));
    if(approval)root.append(make('p','사전 승인 원본 · '+approval.meetingType+' · 기초자료 버전 '+approval.fullSourceRevision,'hint'));
+   if(approval?.appointmentPin)root.append(make('p','독립 임명자료 버전 '+approval.appointmentPin.revision+' · 집회 생성 시 고정','hint'));
    action('신규 집회 생성',async()=>{
     check(approvalChecked,'집회 원본 확인 필요');
-    if(approval){change(await flow.provision({projectedApproval:true,meetingDate:approval.day,meetingType:approval.meetingType,selectedModes:modes(),expectedReceiptId:approval.receiptId,expectedFullSourceSha:approval.fullSourceSha,expectedFullSourceRevision:approval.fullSourceRevision},{confirmed:true}));approval=null;}
+    if(approval){change(await flow.provision({projectedApproval:true,meetingDate:approval.day,meetingType:approval.meetingType,selectedModes:modes(),expectedReceiptId:approval.receiptId,expectedFullSourceSha:approval.fullSourceSha,expectedFullSourceRevision:approval.fullSourceRevision,expectedAppointmentPin:approval.appointmentPin??null},{confirmed:true}));approval=null;}
     else{const d=today(),s=await source();check(d.state==='ONE'&&d.date===selection.day,'오늘 집회 일정 확인 필요');
      change(await flow.provision({meetingDate:d.date,meetingType:d.types[0],selectedModes:modes(),expectedSourceSha:s.sha256,expectedSourceRevision:s.revision},{confirmed:true}));}
     return '신규 집회 생성 완료 · 원본 연결 필요';

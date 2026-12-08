@@ -90,7 +90,7 @@ export function attendanceMembershipAuthorityRulesCandidate(){
   // acquired activity. That acquisition prevents same-commit source/epoch edits.
   function preparedRevision(day,m,r,x){
    let p=get(projectedDayPath(day)).data;let a=get(manifestVersionPath(p.manifestSha)).data;let h=a.manifest;let modes=x.selected_modes;
-   return master() && preparedProjectionReady(day,p,a) && !exists(mt(m)) && existsAfter(mt(m)) &&
+   return master() && preparedProjectionReady(day,p,a) && !exists(mt(m)) && existsAfter(mt(m)) && independentAppointmentPinReady(day,p) &&
     modes is list && modes.size()>0 && modes.size()<=3 && modes.hasOnly([1,2,3]) && modes.toSet().size()==modes.size() &&
     h.roster_ids is list && h.roster_ids.size()>0 && h.roster_ids.size()<=150 && h.roster_ids.toSet().size()==h.roster_ids.size() &&
     h.seat_ids is list && h.seat_ids.size()<=300 && h.seat_ids.toSet().size()==h.seat_ids.size() &&
@@ -260,6 +260,30 @@ export function attendanceMembershipAuthorityRulesCandidate(){
   }
 `;
  attendance=once(attendance,'  function approvedDay(day){',typed+'  function approvedDay(day){');
+ const appointmentPins=`  function appointmentPinPath(day){return /databases/$(database)/documents/attendanceAppointmentPinsLab/$(day);}
+  function appointmentTypedKey(p){return p.fullSourceSha+'_'+p.day;}
+  function appointmentPinShape(day,p,t,x){
+   return t.schema=='atasst-typed-appointment-day-lab-v1' && t.day==day && t.meetingType==p.meetingType &&
+    t.sourceSha==p.fullSourceSha && t.sourceRevision==p.fullSourceRevision && t.membershipEpoch==p.membershipEpoch &&
+    t.revision is int && t.revision>=0 && t.revision<=300 && (t.revision==0?t.lastOperationId==null:safeId(t.lastOperationId)) &&
+    x=={'schema':'atasst-meeting-appointment-pin-lab-v1','day':day,'meetingId':p.meetingId,'sourceSha':p.fullSourceSha,
+     'sourceRevision':p.fullSourceRevision,'talkRevision':get(stagedReferencePath()).data.talkRevision,'membershipEpoch':p.membershipEpoch,
+     'revision':t.revision,'lastOperationId':t.lastOperationId};
+  }
+  function independentAppointmentPinReady(day,p){
+   let k=typedDayPath(appointmentTypedKey(p));let a=appointmentPinPath(day);
+   return !exists(a) && (!exists(k)?!existsAfter(a):(getAfter(k).data==get(k).data && appointmentPinShape(day,p,get(k).data,getAfter(a).data)));
+  }
+  match /attendanceAppointmentPinsLab/{day}{
+   allow get: if master();
+   allow create: if master() && exists(projectedDayPath(day)) &&
+    !exists(mt('meeting-'+day)) && getAfter(mt('meeting-'+day)).data.meeting_date==day &&
+    getAfter(rv('meeting-'+day,'rev-1')).data.projected_source_receipt_id==get(projectedDayPath(day)).data.receiptId &&
+    appointmentPinShape(day,get(projectedDayPath(day)).data,get(typedDayPath(appointmentTypedKey(get(projectedDayPath(day)).data))).data,request.resource.data);
+   allow list,update,delete: if false;
+  }
+`;
+ attendance=once(attendance,'  function approvedDay(day){',appointmentPins+'  function approvedDay(day){');
  let member=readFileSync(new URL('./firestore.membership-admin-lab.rules',import.meta.url),'utf8');
  const predicate="a.get('must_change_password', a.role == 'ADMIN') == false && ((a.role != 'ADMIN' && a.get('auth_not_before', null) == null) || (a.auth_not_before is int && a.auth_not_before > 0 && request.auth.token.get('auth_time',0) is int && request.auth.token.get('auth_time',0) > a.auth_not_before))";
  member=once(member,'return safe(a.person_id)','return safe(a.person_id) && '+predicate);
