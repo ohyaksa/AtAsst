@@ -28,7 +28,7 @@ export async function prepareTypedAppointmentDayLab({db,auth,projectId,token,day
   const people=await tx.getAll(...rosterIds.map(p=>db.doc('people/'+p)));
   check(people.every((d,i)=>d.exists&&d.data().person_id===rosterIds[i]&&d.data().is_active===true&&d.data().display_name===source.people[i].display_name),'TYPED_CANONICAL_ROSTER');
   check(!existing.exists,'TYPED_TARGET_EXISTS');
-  const record={schema:'atasst-typed-appointment-day-lab-v1',day,meetingType,sourceSha:expectedSourceSha,sourceRevision:expectedSourceRevision,membershipEpoch:e.version,rosterIds,editableIds,rows:typed,claims,revision:0,lastOperationId:null};
+  const record={schema:'atasst-typed-appointment-day-lab-v1',day,meetingType,sourceSha:expectedSourceSha,sourceRevision:expectedSourceRevision,membershipEpoch:e.version,rosterIds,editableIds,rows:typed,claims,revision:0,lastOperationId:null,appliedRevision:0};
   tx.create(target,record);return {key,record,activationAllowed:false};
  });
 }

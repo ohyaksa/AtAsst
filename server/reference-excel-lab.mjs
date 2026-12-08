@@ -4,6 +4,8 @@ import '../source-intake-105.js';
 import {isDeepStrictEqual} from 'node:util';
 import {createHash} from 'node:crypto';
 import {requireCurrentSession} from './account-session.mjs';
+import {reconstructTypedAppointmentDay} from '../atasst-typed-appointment-replay-candidate.mjs';
+import {appointmentDayKey} from '../atasst-typed-appointment-candidate.mjs';
 import {appointmentRowDigest} from '../atasst-appointment-edit-request-candidate.mjs';
 import {layoutSourcePartition,reconstructSourcePartition} from '../source-partition-candidate.mjs';
 import {layoutTalkState,reconstructTalkState} from '../public-talk-physical-migration-candidate.mjs';
@@ -79,7 +81,7 @@ export function createReferenceExcelLab({db,auth}){
   const source=JSON.parse(raw.payload_json);check(isDeepStrictEqual(rebuilt,source),'REFERENCE_LAYOUT_MISMATCH');
   return {source,talk,sourceState:{data:source,raw,revision:h.sourceRevision,sha256:h.sourceSha},talkRevision:h.talkRevision,talkSha:h.talkSha,activity};
  }
- async function publish(tx,old,raw,talk){
+ async function publish(tx,old,raw,talk,extraWrites=1){
   check(raw?.schema==='atasst-private-source-v1'&&typeof raw.payload_json==='string'&&hash(raw.payload_json)===raw.sha256,'REFERENCE_SOURCE_INVALID');
   const source=await globalThis.AtRealSource103.decode(raw,2097152),partition=await layoutSourcePartition(source),docs=layoutTalkState(talk);
   const objects=new Map();
@@ -102,18 +104,36 @@ export function createReferenceExcelLab({db,auth}){
     else missing.push(slice[j]);
    }
   }
-  check(missing.length<=497,'REFERENCE_TRANSACTION_CAPACITY');
+  check(Number.isSafeInteger(extraWrites)&&extraWrites>=0&&missing.length+2+extraWrites<=500,'REFERENCE_TRANSACTION_CAPACITY');
   for(const item of missing)tx.create(item.ref,{body:item.body});
   tx.create(obj('versions',String(result.talkRevision)),h);
   tx.set(root,h);return result;
  }
+ // Fail closed rather than allow another reference writer to hide unsynced
+ // typed changes. Query exact base hash; the typed client also reads head.
+ async function pendingTyped(tx,h){
+  if(!h)return [];
+  const q=await tx.get(db.collection('typedAppointmentDaysLab').where('sourceSha','==',h.sourceSha).limit(501));
+  check(q.size<=500,'TYPED_INVENTORY_LIMIT');
+  const pending=[];
+  for(const snap of q.docs){
+   const v=snap.data(),applied=v.appliedRevision??0;
+   check(v.schema==='atasst-typed-appointment-day-lab-v1'&&snap.id===appointmentDayKey(v.sourceSha,v.day)&&Number.isSafeInteger(v.revision)&&v.revision>=0&&Number.isSafeInteger(applied)&&applied>=0&&applied<=v.revision,'TYPED_INVENTORY_INVALID');
+   if(v.revision>applied){
+    check(v.sourceRevision===h.sourceRevision,'TYPED_PENDING_STALE_BASE');
+    pending.push({ref:snap.ref,data:v});
+   }
+  }
+  return pending.sort((a,b)=>a.data.day.localeCompare(b.data.day));
+ }
+ async function requireNoPendingTyped(tx,h){check((await pendingTyped(tx,h)).length===0,'TYPED_PENDING_MATERIALIZATION');}
  async function commit({token,plan,confirmed}){
   check(confirmed===true&&id(plan?.operationId),'REFERENCE_CONFIRMATION_REQUIRED');
   const result=await transact(token,async(tx,h,uid,activity)=>{
    const receipt=obj('receipts',plan.operationId),prior=(await tx.get(receipt)).data();
    const fingerprint=hash(json(plan));
    if(prior){check(prior.uid===uid&&prior.fingerprint===fingerprint,'REFERENCE_REPLAY_CONFLICT');return prior.result}
-   requireIdle(activity);
+   requireIdle(activity);await requireNoPendingTyped(tx,h);
    const old=await decode(tx,h,undefined,activity),ex=plan.expected;
    check(ex?.source_sha256===h.sourceSha&&ex.source_revision===h.sourceRevision&&ex.talk_sha256===h.talkSha&&ex.talk_revision===h.talkRevision&&ex.activity_version===activity.version,'STALE_REFERENCE_BASE');
    const next=JSON.parse(plan.raw.payload_json),talk=plan.talkState;
@@ -125,8 +145,41 @@ export function createReferenceExcelLab({db,auth}){
   });
   return result;
  }
+ async function materializeTyped({token,operationId,expectedSourceSha,expectedSourceRevision,expectedActivityVersion,expectedDays,confirmed=false}){
+  check(confirmed===true&&id(operationId)&&/^[a-f0-9]{64}$/.test(expectedSourceSha)&&Number.isSafeInteger(expectedSourceRevision)&&expectedSourceRevision>0&&Number.isSafeInteger(expectedActivityVersion)&&expectedActivityVersion>=0&&Array.isArray(expectedDays)&&expectedDays.length>0&&expectedDays.length<=32&&expectedDays.every(d=>typeof d.day==='string'&&Number.isSafeInteger(d.revision)&&d.revision>0&&id(d.lastOperationId)),'TYPED_MATERIALIZE_CONFIRMATION');
+  return transact(token,async(tx,h,uid,activity)=>{
+   const receipt=obj('receipts',operationId),prior=(await tx.get(receipt)).data(),fingerprint=hash(json(['typed-materialize-v1',expectedSourceSha,expectedSourceRevision,expectedActivityVersion,expectedDays]));
+   if(prior){check(prior.uid===uid&&prior.fingerprint===fingerprint,'REFERENCE_REPLAY_CONFLICT');return prior.result;}
+   requireIdle(activity);
+   check(h?.sourceSha===expectedSourceSha&&h.sourceRevision===expectedSourceRevision&&activity.version===expectedActivityVersion,'TYPED_MATERIALIZE_STALE');
+   const pending=await pendingTyped(tx,h);
+   check(pending.length<=32&&isDeepStrictEqual(expectedDays,pending.map(({data:d})=>({day:d.day,revision:d.revision,lastOperationId:d.lastOperationId}))),'TYPED_MATERIALIZE_PLAN_CHANGED');
+   const epoch=(await tx.get(db.doc('sparkMembershipEpoch/current'))).data();
+   check(epoch?.schema==='spark-membership-epoch-v1'&&Number.isSafeInteger(epoch.version)&&pending.every(({data:d})=>d.membershipEpoch===epoch.version),'TYPED_MATERIALIZE_EPOCH_CHANGED');
+   const old=await decode(tx,h,undefined,activity),byDay=new Map();
+   for(const entry of pending){
+    const d=entry.data;
+    const replay=await reconstructTypedAppointmentDay({reader:{load:async()=>old},typedReader:{inspect:async()=>d,readEvent:async({operationId})=>(await tx.get(entry.ref.collection('events').doc(operationId))).data()},day:d.day,sourceSha:h.sourceSha,expectedRevision:d.revision,maxEvents:300});
+    check(replay.verified===true,'TYPED_MATERIALIZE_REPLAY');
+    byDay.set(d.day,replay.candidate.appointments.filter(a=>a.date===d.day));
+   }
+   const cursors=new Map(),next=structuredClone(old.source);
+   next.appointments=next.appointments.map(row=>{
+    if(!byDay.has(row.date))return row;
+    const i=cursors.get(row.date)??0;const value=byDay.get(row.date)[i];check(value,'TYPED_MATERIALIZE_ROW_COUNT');cursors.set(row.date,i+1);return value;
+   });
+   check([...byDay].every(([day,rows])=>cursors.get(day)===rows.length),'TYPED_MATERIALIZE_ROW_COUNT');
+   const payload_json=json(next),raw={schema:old.sourceState.raw.schema,payload_json,sha256:hash(payload_json)};
+   // A net-zero sequence keeps the exact original bytes and version.
+   const effective=isDeepStrictEqual(old.source,next)?old.sourceState.raw:raw;
+   const result=await publish(tx,h,effective,old.talk,pending.length+1);
+   for(const {ref,data:d} of pending)tx.update(ref,{appliedRevision:d.revision});
+   const value={...result,appliedDays:expectedDays.map(d=>({day:d.day,revision:d.revision})),state:'MATERIALIZED_LAB_ONLY'};
+   tx.create(receipt,{uid,fingerprint,result:value});return value;
+  });
+ }
  return {
-  commit,
+  commit,materializeTyped,
   updateAppointment:({token,period,index,revision,personId,assignment,operationId,requestId=null,confirmed})=>{
    check(confirmed===true&&id(operationId)&&id(personId)&&typeof assignment==='string'&&assignment.trim()&&assignment.length<=2000&&Number.isSafeInteger(index)&&index>=0&&/^\d{4}-(0[1-9]|1[0-2])$/.test(period),'INVALID_MONTH_SAVE');
    return transact(token,async(tx,h,uid,activity)=>{
@@ -139,7 +192,7 @@ export function createReferenceExcelLab({db,auth}){
     }
     const fingerprint=hash(json(['appointment',period,index,revision,personId,assignment,...(staged?[staged.sourceSha,staged.beforeDigest,staged.reason,staged.activityVersion]:[])]));
     if(prior){check(prior.uid===uid&&prior.fingerprint===fingerprint,'REFERENCE_REPLAY_CONFLICT');return prior.result}
-    requireIdle(activity);
+    requireIdle(activity);await requireNoPendingTyped(tx,h);
     check(h&&h.sourceRevision===revision,'STALE_REFERENCE_BASE');
     if(staged){check(h.sourceSha===staged.sourceSha&&activity.version===staged.activityVersion&&idleGate(activity),'EDIT_REQUEST_FENCE_CHANGED');}
     const {source,talk}=await decode(tx,h,undefined,activity);
