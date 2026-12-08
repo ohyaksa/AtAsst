@@ -224,7 +224,7 @@ export function attendanceMembershipAuthorityRulesCandidate(){
   }
   function typedEventShape(v,b,op,x){
    return x=={'schema':'atasst-typed-appointment-event-lab-v1','operationId':op,'actor':request.auth.uid,'rowId':x.rowId,
-    'sourceSha':v.sourceSha,'revision':b.revision,'beforePersonId':x.beforePersonId,'afterPersonId':x.afterPersonId,
+    'sourceSha':v.sourceSha,'revision':b.revision,'previousOperationId':v.lastOperationId,'beforePersonId':x.beforePersonId,'afterPersonId':x.afterPersonId,
     'activityVersion':get(activityPath()).data.version,'createdAt':request.time};
   }
   function typedRows(v,b,x){

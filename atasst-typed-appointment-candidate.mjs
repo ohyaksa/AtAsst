@@ -11,6 +11,7 @@ export function createTypedAppointmentCandidate({db,sdk,session,enabled=false}={
  const read=s=>{check(s.metadata?.fromCache===false&&!s.metadata.hasPendingWrites,'TYPED_UNVERIFIED');return s.exists()?s.data():null;};
  function binding(d,h,e){check(d?.schema==='atasst-typed-appointment-day-lab-v1'&&d.sourceSha===h?.sourceSha&&d.sourceRevision===h.sourceRevision&&e?.schema==='spark-membership-epoch-v1'&&d.membershipEpoch===e.version,'TYPED_SOURCE_STALE');}
  async function inspect({day,sourceSha}){const g=session?.();guard(g);const [d,h,e]=await Promise.all([ref('typedAppointmentDaysLab',appointmentDayKey(sourceSha,day)),head,epoch].map(async p=>read(await sdk.getDocFromServer(p))));guard(g);binding(d,h,e);return d;}
+ async function readEvent({day,sourceSha,operationId}){const g=session?.();guard(g);check(id(operationId),'TYPED_EVENT_ID');const e=read(await sdk.getDocFromServer(ref('typedAppointmentDaysLab',appointmentDayKey(sourceSha,day),'events',operationId)));guard(g);check(e?.operationId===operationId&&e.sourceSha===sourceSha,'TYPED_EVENT_MISSING');return e;}
  async function reassign({day,sourceSha,rowId,expectedRevision,expectedPersonId,personId,operationId,confirmed=false}){
   const g=session?.();guard(g);check(confirmed===true&&/^r[0-9]{1,3}$/.test(rowId)&&Number.isSafeInteger(expectedRevision)&&expectedRevision>=0&&[expectedPersonId,personId,operationId].every(id)&&expectedPersonId!==personId,'TYPED_REASSIGN_INVALID');
   const key=appointmentDayKey(sourceSha,day),p=ref('typedAppointmentDaysLab',key),ev=ref('typedAppointmentDaysLab',key,'events',operationId);
@@ -24,12 +25,12 @@ export function createTypedAppointmentCandidate({db,sdk,session,enabled=false}={
    const oldClaim=await appointmentClaim(expectedPersonId,row.assignment_text),newClaim=await appointmentClaim(personId,row.assignment_text);
    check(d.claims[oldClaim]===rowId&&!Object.hasOwn(d.claims,newClaim),'TYPED_DUPLICATE');
    const claims={...d.claims,[newClaim]:rowId};delete claims[oldClaim];
-   const event={schema:'atasst-typed-appointment-event-lab-v1',operationId,actor:g.uid,rowId,sourceSha,revision:expectedRevision+1,beforePersonId:expectedPersonId,afterPersonId:personId,activityVersion:activity.version,createdAt:sdk.serverTimestamp()};
+   const event={schema:'atasst-typed-appointment-event-lab-v1',operationId,actor:g.uid,rowId,sourceSha,revision:expectedRevision+1,previousOperationId:d.lastOperationId,beforePersonId:expectedPersonId,afterPersonId:personId,activityVersion:activity.version,createdAt:sdk.serverTimestamp()};
    const rows={...d.rows,[rowId]:{...row,person_id:personId}};
    tx.update(p,{rows,claims,revision:expectedRevision+1,lastOperationId:operationId});tx.set(ev,event);result={rows,claims,revision:expectedRevision+1,lastOperationId:operationId};
   });
   try{const [d,event]=await Promise.all([p,ev].map(async z=>read(await sdk.getDocFromServer(z))));guard(g);check(Object.entries(result).every(([k,v])=>eq(d?.[k],v))&&event?.actor===g.uid&&event.operationId===operationId&&event.rowId===rowId&&event.beforePersonId===expectedPersonId&&event.afterPersonId===personId&&event.revision===result.revision,'TYPED_COMMIT_UNKNOWN');}catch{throw Error('TYPED_COMMIT_UNKNOWN');}
   return {revision:result.revision,operationId,state:'TYPED_CANDIDATE_SAVED',authoritative:false};
  }
- return Object.freeze({inspect,reassign});
+ return Object.freeze({inspect,reassign,readEvent});
 }

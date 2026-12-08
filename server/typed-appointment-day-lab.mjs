@@ -25,6 +25,8 @@ export async function prepareTypedAppointmentDayLab({db,auth,projectId,token,day
   const p=(await tx.get(db.doc('people/'+a.person_id))).data();check(p?.is_active===true&&p.user_account_uid===actor.uid,'TYPED_MASTER_REQUIRED');
   check(h?.sourceSha===expectedSourceSha&&h.sourceRevision===expectedSourceRevision,'TYPED_SOURCE_STALE');
   check(e?.schema==='spark-membership-epoch-v1'&&Number.isSafeInteger(e.version)&&e.version>=0&&g?.schema==='spark-source-activity-v1'&&g.active_meeting_id===null&&g.active_revision_id===null&&Number.isSafeInteger(g.version),'TYPED_ACTIVITY_OR_EPOCH');
+  const people=await tx.getAll(...rosterIds.map(p=>db.doc('people/'+p)));
+  check(people.every((d,i)=>d.exists&&d.data().person_id===rosterIds[i]&&d.data().is_active===true&&d.data().display_name===source.people[i].display_name),'TYPED_CANONICAL_ROSTER');
   check(!existing.exists,'TYPED_TARGET_EXISTS');
   const record={schema:'atasst-typed-appointment-day-lab-v1',day,meetingType,sourceSha:expectedSourceSha,sourceRevision:expectedSourceRevision,membershipEpoch:e.version,rosterIds,editableIds,rows:typed,claims,revision:0,lastOperationId:null};
   tx.create(target,record);return {key,record,activationAllowed:false};

@@ -12,6 +12,7 @@ import {createReferenceExcelLab} from '../../server/reference-excel-lab.mjs';
 import {createDirectReferenceReaderCandidate} from '../../atasst-reference-direct-reader-candidate.mjs';
 import {createAppointmentEditRequestCandidate} from '../../atasst-appointment-edit-request-candidate.mjs';
 import {createTypedAppointmentCandidate} from '../../atasst-typed-appointment-candidate.mjs';
+import {reconstructTypedAppointmentDay} from '../../atasst-typed-appointment-replay-candidate.mjs';
 import {prepareTypedAppointmentDayLab} from '../../server/typed-appointment-day-lab.mjs';
 import {assertCurrentReferenceLinkLab} from '../../server/reference-attendance-link-lab.mjs';
 import {stageAttendanceSourceProjectionLab} from '../../server/attendance-source-projection-lab.mjs';
@@ -407,5 +408,22 @@ test('typed direct ordinary appointment reassignment enforces duplicates, immuta
  const f=x.flow;await x.provision();
  await assert.rejects(reader.reassign({...q,expectedRevision:1,expectedPersonId:'p2',personId:'p1',operationId:'active'}),/TYPED_ATTENDANCE_ACTIVE/);
  assert.equal((await x.api.load({token:x.token})).sourceState.sha256,latest.sha256);
+ assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
+});
+
+test('typed appointment immutable event chain reconstructs the precise candidate and detects corruption',async()=>{
+ const x=await seed('typed-replay',3,1,true),latest=(await x.api.load({token:x.token})).sourceState,session=()=>({uid:x.uid,same:()=>true});
+ const prepared=await prepareTypedAppointmentDayLab({db,auth:getAuth(app),projectId:project,token:x.token,day:x.day,expectedSourceSha:latest.sha256,expectedSourceRevision:latest.revision,confirmed:true,enabled:true});
+ const typedReader=createTypedAppointmentCandidate({db:x.d,sdk,session,enabled:true}),reader=createDirectReferenceReaderCandidate({db:x.d,sdk,session,enabled:true}),req={day:x.day,sourceSha:latest.sha256,rowId:'r0',confirmed:true};
+ await typedReader.reassign({...req,expectedRevision:0,expectedPersonId:'p1',personId:'p2',operationId:'replay-first'});
+ await typedReader.reassign({...req,rowId:'r1',expectedRevision:1,expectedPersonId:'p3',personId:'p1',operationId:'replay-second'});
+ const options={reader,typedReader,day:x.day,sourceSha:latest.sha256,expectedRevision:2},replayed=await reconstructTypedAppointmentDay(options);
+ assert.deepEqual(replayed.events,['replay-first','replay-second']);assert.equal(replayed.authoritative,false);
+ assert.equal(replayed.candidate.appointments[0].person_id,'p2');assert.equal(replayed.candidate.appointments[1].person_id,'p1');assert.deepEqual(replayed.candidate.appointments[2],latest.data.appointments[2]);
+ assert.deepEqual({...replayed.candidate,appointments:latest.data.appointments},latest.data);
+ await assert.rejects(reconstructTypedAppointmentDay({...options,maxEvents:1}),/REPLAY_LIMIT/);
+ const event=db.doc('typedAppointmentDaysLab/'+prepared.key+'/events/replay-second'),before=(await event.get()).data();
+ await event.update({previousOperationId:'replay-second'});try{await assert.rejects(reconstructTypedAppointmentDay(options),/REPLAY_CHAIN/);}finally{await event.set(before);}
+ await x.update();await assert.rejects(reconstructTypedAppointmentDay(options),/TYPED_SOURCE_STALE|TYPED_REPLAY_STALE/);
  assert.deepEqual((await db.doc('sourceImportState/current').get()).data(),x.pointer);
 });
