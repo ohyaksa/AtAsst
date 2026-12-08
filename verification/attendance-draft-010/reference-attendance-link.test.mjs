@@ -805,12 +805,30 @@ if(process.env.ATASST_PHONE_PREP==='1')test('phone preparation: reviewed bootstr
  assert.deepEqual((await db.doc('userAccounts/'+x.uid).get()).data(),account.data());
  assert.deepEqual((await db.doc('people/p1').get()).data(),oldPeople[0]);
  assert.equal((await db.collection('people').get()).size,100);await x.initReference();
+ // Synthetic designation after bootstrap; not a production enrollment path.
+ const reviewerUid='future-reviewer',reviewerPerson=db.doc('people/p2');
+ await reviewerPerson.update({user_account_uid:reviewerUid});
+ await db.doc('userAccounts/'+reviewerUid).create({role:'MASTER_ADMIN',account_status:'ACTIVE',person_id:'p2'});
+ await db.doc('phonePreparationReviewers/'+reviewerUid).create({enabled:true,personId:'p2'});
+ const rd=env.authenticatedContext(reviewerUid,{auth_time:Math.floor(Date.now()/1000),firebase:{sign_in_provider:'google.com'}}).firestore(),reviewer=client(rd);
  const h=createProjectedHorizonLab({db,types,auth:getAuth(app),projectId:project,enabled:true}),future=x.source.meeting_dates[1].date;
  const review=await h.preview({token:x.token,from:x.day,to:future,expectedSourceSha:x.raw.sha256,expectedSourceRevision:1,includeIndependentAppointments:true});
  await h.prepare({token:x.token,plan:review.plan,expectedDigest:review.digest,phoneEnvelopeOnly:true,confirmed:true});
  assert.equal((await db.doc('attendanceProjectedDays/'+x.day).get()).exists,false);
  const a=(await sdk.getDocFromServer(sdk.doc(x.d,'phonePreparationDays',future))).data();
  const dest=sdk.doc(x.d,'attendanceProjectedDays',future);
+ await assert.rejects(phone.prepareDay(future)); // trusted proposal is not an independent approval
+ const proposed=await reviewer.inspectDayReview(future),todayProposal=await reviewer.inspectDayReview(x.day);
+ const reviewArgs={review:proposed,actorUid:x.uid,reviewerUid,confirmed:true};
+ const reviewPath=sdk.doc(rd,'phonePreparationDayReviews',future,'versions',proposed.key);
+ const reviewData={envelope:proposed.envelope,actorUid:x.uid,reviewerUid,approvedAt:sdk.serverTimestamp()};
+ await assertFails(sdk.setDoc(sdk.doc(x.d,'phonePreparationDayReviews',future,'versions',proposed.key),{...reviewData,reviewerUid:x.uid}));
+ await assertFails(sdk.setDoc(reviewPath,{...reviewData,envelope:{...proposed.envelope,appointmentRevision:999}}));
+ await assertFails(sdk.setDoc(reviewPath,{...reviewData,actorUid:reviewerUid}));
+ await reviewer.approveDay(reviewArgs);
+ await reviewer.approveDay({...reviewArgs,review:todayProposal});
+ await assertFails(sdk.deleteDoc(reviewPath));await assertFails(sdk.updateDoc(reviewPath,{actorUid:reviewerUid}));
+ await assert.rejects(reviewer.prepareDay(future));
  await assertFails(sdk.setDoc(dest,{...a.binding,projectionSha:'f'.repeat(64)}));
  const t=db.doc('typedAppointmentDaysLab/'+x.raw.sha256+'_'+future),old=(await t.get()).data();
  await t.delete();await assert.rejects(phone.prepareDay(future));await t.create(old);
