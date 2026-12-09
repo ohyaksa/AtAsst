@@ -1,0 +1,19 @@
+name: AtAsst managed backup registry audit
+on:
+  push:
+    paths:
+      - 'atasst-managed-backup-registry-candidate.mjs'
+      - 'verification/first-registration/managed-backup-registry.test.mjs'
+      - '.github/workflows/atasst-managed-backup-registry.yml'
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test verification/first-registration/managed-backup-registry.test.mjs
