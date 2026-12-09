@@ -31,12 +31,13 @@ export function createFirstRegistrationPhoneReader({db,sdk,session,checkRole,rea
  return Object.freeze({read});
 }
 export function createFirstRegistrationPhonePreview({session,readInventory,today,make,button,operationId=()=>crypto.randomUUID(),intake=globalThis.AtSourceIntake105,enabled=false}={}){
- const registry=officialInputRegistry(intake),chosen=new Map(),names=new Map(),errors=new Map();let generation=0,busy=false,report=null,status='파일 8종을 선택하세요.';
+ const registry=officialInputRegistry(intake),chosen=new Map(),names=new Map(),errors=new Map();let owner=null,generation=0,busy=false,report=null,status='파일 8종을 선택하세요.';
  const guard=g=>check(enabled===true&&g?.uid&&g.same(),'FIRST_PHONE_UNAUTHORIZED');
  const active=(g,n)=>enabled===true&&g?.same()&&n===generation;
- function clear(){generation++;chosen.clear();names.clear();errors.clear();report=null;busy=false;status='파일 8종을 선택하세요.';}
+ function clear(){owner=null;generation++;chosen.clear();names.clear();errors.clear();report=null;busy=false;status='파일 8종을 선택하세요.';}
+ function currentSession(){const g=session();if(owner&&(!owner.same()||owner.uid!==g?.uid))clear();if(enabled&&g?.same()&&!owner)owner=g;return g;}
  async function choose(scope,file){
-  const g=session();guard(g);check(!busy&&registry.some(p=>p.id===scope),'FIRST_PHONE_BUSY_OR_SCOPE');
+  const g=currentSession();guard(g);check(!busy&&registry.some(p=>p.id===scope),'FIRST_PHONE_BUSY_OR_SCOPE');
   const n=++generation;report=null;chosen.delete(scope);names.delete(scope);errors.delete(scope);
   if(!file){status='파일 선택 취소';return;}
   busy=true;status='파일 읽는 중';
@@ -49,7 +50,7 @@ export function createFirstRegistrationPhonePreview({session,readInventory,today
   finally{if(active(g,n))busy=false;}
  }
  async function preview(){
-  const g=session();guard(g);check(!busy&&chosen.size===registry.length,'FIRST_PHONE_EIGHT_FILES_REQUIRED');
+  const g=currentSession();guard(g);check(!busy&&chosen.size===registry.length,'FIRST_PHONE_EIGHT_FILES_REQUIRED');
   const referenceDay=today();check(date(referenceDay),'FIRST_PHONE_REFERENCE_DAY');
   const n=++generation;report=null;busy=true;status='기존 자료 및 8종 연계 검증 중';
   try{
@@ -66,7 +67,7 @@ export function createFirstRegistrationPhonePreview({session,readInventory,today
   finally{if(active(g,n))busy=false;}
  }
  function render(parent){
-  const g=session();if(!enabled||!g?.same())return;
+  const g=currentSession();if(!enabled||!g?.same())return;
   const box=make('section'),heading=make('h3','최초 등록 · 8종 파일 사전검증'),note=make('p','스마트폰에서 Excel을 선택합니다. 이 화면은 서버에 저장하지 않습니다.','hint'),state=make('p',status,'at-intake-status'),controls=[];
   const repaint=()=>{if(box.isConnected&&g.same()){box.remove();render(parent);}};
   box.append(heading,note);
@@ -81,5 +82,5 @@ export function createFirstRegistrationPhonePreview({session,readInventory,today
   if(report){const labels={people:'성원',vehicles:'차량',meetings:'집회일',appointments:'임명',seats:'좌석',topics:'강연제목',externalSpeakers:'외부 연사',talks:'강연 일정',memberships:'소속이력',preservedPeople:'기존 성원 보존',preservedAccounts:'기존 계정 보존'};for(const [k,v] of Object.entries(report.counts))box.append(make('p',labels[k]+': '+v));box.append(make('p','현재 원본 버전 '+report.sourceRevision+' → 등록 후보 '+report.proposedSourceRevision),make('p','서버 쓰기 0회 · 별도 검토 및 권한 확인 필요','hint'));}
   parent.append(box);
  }
- return Object.freeze({choose,preview,render,clear,current:()=>{const g=session();return enabled&&g?.same()?{selected:chosen.size,busy,status,report:report?structuredClone(report):null}:null;}});
+ return Object.freeze({choose,preview,render,clear,current:()=>{const g=currentSession();return enabled&&g?.same()?{selected:chosen.size,busy,status,report:report?structuredClone(report):null}:null;}});
 }
