@@ -396,6 +396,35 @@ try{
     return {blocked,review,invalidated,saved:saves===1&&saved.kind==='TRANSFER_CURRENT_GROUP'&&saved.personId==='p1'&&saved.groupId==='g2'&&saved.reason==='수정 사유'&&host.textContent.includes('저장 PASS')};
    }finally{live=false;window.confirm=oldConfirm;host.remove();}
   });assert.deepEqual(rosterLifecycleUI,{blocked:true,review:true,invalidated:true,saved:true});pass('phone roster lifecycle controls invalidate changed review and confirm mocked save');
+  const maintenanceUI=await page.evaluate(async()=>{
+   const {renderRosterMaintenanceRecovery}=await import('./atasst-roster-maintenance-workflow-candidate.mjs'),{renderRosterLifecycleCandidate}=await import('./atasst-roster-lifecycle-ui-candidate.mjs');
+   const host=document.createElement('div');document.body.append(host);
+   const make=(tag,t,c)=>{const el=document.createElement(tag);if(t!==undefined)el.textContent=t;if(c)el.className=c;return el;},button=(t,fn)=>{const b=make('button',t);b.onclick=fn;return b;};
+   let phase='REVIEWED',owned=true,n=0,changed=0,canceled=0,live=true,approve=false;const old=window.confirm;window.confirm=()=>approve;
+   const status=async()=>({phase,owned,next:n,count:5}),client={status,isBusy:()=>false,advance:async()=>{if(phase==='REVIEWED')phase='APPLYING';else if(phase==='APPLYING'&&n<5)n=5;else if(phase==='APPLYING')phase='VERIFYING';else phase='IDLE';return {phase};},cancel:async()=>{canceled++;phase='IDLE';return {phase};}};
+   const session=()=>({uid:'u1',same:()=>live});
+   try{
+    const view=renderRosterMaintenanceRecovery(host,{client,session,make,button,onChanged:()=>changed++,initialStatus:await status()});
+    await Promise.resolve();await Promise.resolve();await Promise.resolve();
+    const btn=label=>[...host.querySelectorAll('button')].find(e=>e.textContent===label);
+    const reviewed=!!btn('저장 시작 전 작업 취소')&&!btn('저장 시작 전 작업 취소').disabled;
+    await btn('단계별 저장 시작').onclick();const declined=phase==='REVIEWED'&&!btn('단계별 저장 시작').disabled;
+    approve=true;await btn('단계별 저장 시작').onclick();const started=phase==='APPLYING'&&btn('저장 시작 전 작업 취소').disabled;
+    await btn('보호 작업 계속').onclick();const progress=host.textContent.includes('5 / 5');
+    await btn('최종 원본 확정').onclick();const verifying=phase==='VERIFYING';
+    await btn('검증 및 보호 잠금 해제').onclick();const done=phase==='IDLE'&&host.textContent.includes('정상 운영 가능')&&changed===4&&canceled===0;
+    owned=false;phase='APPLYING';view.renderStatus(await status());const foreign=btn('최종 원본 확정').disabled&&btn('저장 시작 전 작업 취소').disabled;
+    view.clear();host.replaceChildren();
+    let reserved=0;
+    const formClient={options:async()=>({people:[],groups:[{group_id:'g1',group_name:'합성 집단'}]}),preview:async req=>({request:req,personBefore:null,personAfter:{display_name:'합성 신규',group_name:'합성 집단'},after:[{group_id:'g1',valid_from:'2026-12-10',valid_to:null}]}),reserve:async(p,o)=>{if(o.confirmed!==true)throw Error('CONFIRM');reserved++;return {reserved:true,phase:'REVIEWED'};}};
+    renderRosterLifecycleCandidate(host,{client:formClient,session,make,button,today:()=> '2026-12-10'});
+    await btn('성원·집단 자료 조회').onclick();
+    for(const [label,v] of [['신규 성원 ID','p2'],['성명','합성 신규'],['새 집단','g1'],['변경 사유','등록']]){const el=host.querySelector('[aria-label="'+label+'"]');el.value=v;el.onchange();}
+    await btn('변경 내용 검증').onclick();await btn('검토한 성원·소속 변경 저장').onclick();
+    const reservation=reserved===1&&host.textContent.includes('자료 저장 전')&&!host.textContent.includes('저장 PASS');
+    return {reviewed,declined,started,progress,verifying,done,foreign,reservation};
+   }finally{live=false;window.confirm=old;host.remove();}
+  });assert.deepEqual(maintenanceUI,{reviewed:true,declined:true,started:true,progress:true,verifying:true,done:true,foreign:true,reservation:true});pass('A phone recovery UI follows server phases, foreign ownership and reservation not final save');
   const soundMerge=await page.evaluate(async()=>{
    const a=AtSourceIntake105,raw=atTestOps.draftSource().source;
    const base=a.canonical({...raw,source_note:'sound',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});
