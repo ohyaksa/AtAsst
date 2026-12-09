@@ -47,7 +47,7 @@ export function maintenanceFenceRules(){
    allow list,delete: if false;
   }
   match /maintenanceJobs/{j}{
-   allow get: if ppMaster() && resource.data.actorUid==request.auth.uid;
+   allow get: if ppMaster() && (!exists(mfJobPath(j)) || resource.data.actorUid==request.auth.uid);
    allow create: if mfJob(request.resource.data,j);
    allow list,update,delete: if false;
   }
