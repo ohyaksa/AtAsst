@@ -464,7 +464,7 @@ async function compressedArchiveWorkbook(sheets){
  }
  const blob=zipStore(files,prepared);req(blob.size<=80*1024*1024,"전체 백업 파일 용량 제한");return blob;
 }
-function create({make,button,authorized,refresh,readState,save,afterSave,restoreSource=null,referenceLab=null,unifiedWorkflow=()=>null}){
+function create({make,button,authorized,refresh,readState,save,afterSave,restoreSource=null,referenceLab=null,unifiedWorkflow=()=>null,pureAppointmentUpdates=false,officialTalkUpdates=false,today=()=>new Date(Date.now()+9*3600000).toISOString().slice(0,10)}){
  let draft=null,base=null,notice="",busy=false,tab=0,epoch=0,fileName="",validation="대기",serverStatus="서버 확인 대기",knownBase=null,origin="",approvedPayload=null,pendingUnified=null;
  function clear(){unifiedWorkflow()?.clear();pendingUnified=null;epoch++;draft=null;base=null;notice="";busy=false;tab=0;fileName="";validation="대기";serverStatus="서버 확인 대기";knownBase=null;origin="";approvedPayload=null;}
  const msg=s=>make("p",s,"hint");const active=e=>authorized()&&epoch===e;
@@ -472,8 +472,12 @@ function create({make,button,authorized,refresh,readState,save,afterSave,restore
  async function backupPart(id){if(!authorized()||busy)return;const e=epoch;busy=true;refresh();try{const snapshot=referenceLab&&PARTS.some(p=>p.id===id)?await referenceLab("load",{}):null;const server=snapshot?snapshot.sourceState:await readState();if(!active(e))return;req(server?.data,"현재 서버 자료 없음");const blob=snapshot?await exportReferencePart(snapshot,id):["guides","sound"].includes(id)?await exportHorizontalDuty(server.data,id):await exportPart(server.data,id);if(!active(e))return;const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=partSpec(id).filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);notice="현재 서버 버전 "+server.revision+" 백업 요청 완료 · 기기 다운로드 확인";}catch(err){if(active(e))notice="백업 실패: "+String(err.message).slice(0,150);}finally{if(active(e)){busy=false;refresh();}}}
  async function choosePart(file,id){if(!authorized()||busy||!file)return;if((draft||pendingUnified)&&!confirm("현재 편집표를 서버 자료와 선택한 파일로 교체할까요? 미저장 변경은 사라집니다."))return;unifiedWorkflow()?.clear();pendingUnified=null;const e=epoch;busy=true;notice="분리 Excel 검증 중";refresh();try{req(/\.xlsx$/i.test(file.name)&&file.size<=8*1024*1024,".xlsx 파일만 허용");const server=await readState();if(!active(e))return;req(server?.data,"현재 서버 자료 필요 · 최초 등록은 고급 메뉴 이용");const candidate=await readXlsx(await file.arrayBuffer(),id,{officialSourcePart:true});let next,summary="";
  if(["atasst-initial-part-xlsx-v1","atasst-initial-part-xlsx-v2"].includes(candidate.import_schema)){
-  req(!dateMergeScope(id),"공통 임명 입력 파일은 기존 자료의 추가·취소 검토 경로에서만 반영 · 기존 기록 보존");
-  const {planOfficialSourcePart}=await import("./atasst-official-input-candidate.mjs");next=(await planOfficialSourcePart(server.data,candidate,id)).data;approvedPayload=null;
+  if(dateMergeScope(id)){
+   req(pureAppointmentUpdates&&unifiedWorkflow(),"공통 임명 입력 파일은 기존 자료의 추가·취소 검토 경로에서만 반영 · 기존 기록 보존");
+   const {planPureFutureAppointments}=await import("./atasst-master-reference-candidate.mjs");
+   const result=await planPureFutureAppointments(server.data,candidate,id,{today:today(),decide:info=>active(e)&&confirm(info.date+" · 기존 "+info.old.length+"건 / 신규 "+info.incoming.length+"건\n"+info.old.map(x=>x.person_id+" "+x.assignment_text).join(" / ")+" → "+info.incoming.map(x=>x.person_id+" "+x.assignment_text).join(" / ")+"\n해당 날짜의 이 종류 임명만 반영할까요?")});
+   next=result.data;approvedPayload=JSON.stringify(next);summary=" · 변경 "+result.changedDates.length+"일";
+  }else{const {planOfficialSourcePart}=await import("./atasst-official-input-candidate.mjs");next=(await planOfficialSourcePart(server.data,candidate,id)).data;approvedPayload=null;}
  }else if(referenceLab&&id==="other"&&candidate.public_talk_topics){
   try{await referenceLab("load",{});}catch(error){if(error.message!=="REFERENCE_NOT_INITIALIZED")throw error;
    if(!confirm("현재 기초자료와 확인한 강연 목록으로 격리 DB를 시작할까요?"))return;
@@ -541,13 +545,13 @@ function create({make,button,authorized,refresh,readState,save,afterSave,restore
   if((draft||pendingUnified)&&!confirm("현재 미저장 편집 자료를 교체하시겠습니까?"))return;
   const e=epoch;busy=true;refresh();
   try{
-   req(referenceLab&&unifiedWorkflow(),"공개 강연 공식 입력 저장은 격리 검증 전용");
+   req((referenceLab||officialTalkUpdates)&&unifiedWorkflow(),"공개 강연 공식 입력 저장 경로 미승인");
    req(/\.xlsx$/i.test(file.name)&&file.size<=8*1024*1024,".xlsx 파일(8MB 이하)만 허용");
    const candidate=await readXlsx(await file.arrayBuffer(),"talk",{officialTalk:true});if(!active(e))return;
    // Initialize the verified catalog first through the existing guarded path;
    // never initialize merely on selecting a file.
    const workflow=unifiedWorkflow();
-   try{await referenceLab("load",{});}catch(error){
+   if(referenceLab)try{await referenceLab("load",{});}catch(error){
     if(error.message!=="REFERENCE_NOT_INITIALIZED")throw error;
     req(candidate.topics.length===194,"최초 강연 제목 목록 194종 필요");
     if(!active(e)||!confirm("실제 확인한 강연 제목 194종(사용 162종)을 격리 DB에 등록하시겠습니까?"))return;
@@ -631,7 +635,7 @@ function create({make,button,authorized,refresh,readState,save,afterSave,restore
  initial.append(separate);
  if(!referenceLab){const firstRestore=make("input");firstRestore.type="file";firstRestore.accept=".xlsx";firstRestore.disabled=busy;firstRestore.setAttribute("aria-label","빈 서버에 기초자료 백업 복원");firstRestore.onchange=()=>chooseInitialBackup(firstRestore.files?.[0]);initial.append(msg("기초자료 v1 백업으로 빈 서버 최초 등록 · 기존 원본 덮어쓰기 금지"),firstRestore);}
  box.append(initial);
- if(referenceLab){const talk=make("section");talk.append(make("h4","05 공개 강연 공식 Excel (격리 검증)"),msg("기존 제목과 연사 ID 확인 · 최초 제목 목록 등록 후 개별 강연 검토 및 저장"));
+ if(referenceLab||officialTalkUpdates){const talk=make("section");talk.append(make("h4","05 공개 강연 공식 Excel"),msg("기존 제목과 연사 ID 확인 · 개별 강연 검토 및 저장"));
  const download=button("공개 강연 양식 다운로드",async()=>{if(busy||!authorized())return;const e=epoch;const mod=await import("./atasst-official-input-candidate.mjs");if(!active(e))return;const url=URL.createObjectURL(mod.exportOfficialInputTemplate("talk")),a=document.createElement("a");a.href=url;a.download="05_공개강연.xlsx";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);});
  const input=make("input");input.type="file";input.accept=".xlsx";input.disabled=download.disabled=busy;input.setAttribute("aria-label","공개 강연 공식 Excel 불러오기");input.onchange=()=>chooseOfficialTalk(input.files?.[0]);talk.append(download,input);box.append(talk);}
  const advanced=make("details");advanced.append(make("summary","고급 · 최초 전체 자료 등록"));const file=make("input");file.type="file";file.accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";file.disabled=busy;file.setAttribute("aria-label","기존 통합 Excel 호환 불러오기");file.onchange=()=>choose(file.files?.[0]);advanced.append(msg("기존 통합 Excel 파일 호환용 · 일상 작업은 위 6종 사용"),file);

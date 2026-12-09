@@ -58,10 +58,13 @@ export function createMasterFirstRegistrationCandidate({db,sdk,session,readInven
  async function load(){
   const g=session();guard(g);const a=await read(g,authority);if(!a)return null;
   check(a.actorUid===g.uid&&a.reviewerUid===g.uid&&a.reviewMode==='MASTER_SELF','MASTER_FIRST_OTHER_ACTOR');
+  const progress=await client.preview();guard(g);
   const [s,t,c,sraw,traw]=await Promise.all([read(g,source),read(g,talk),read(g,catalog),read(g,ref('sourceImportBatches',a.sourceSha)),read(g,ref('publicTalkVersionBatches',a.talkSha))]);
-  check(s?.sha256===a.sourceSha&&s.revision===a.sourceRevision&&t?.schema==='atasst-public-talk-pointer-v1'&&t.sha256===a.talkSha&&t.revision===1&&t.source_sha256===a.sourceSha&&t.source_revision===a.sourceRevision&&t.catalog_sha256===a.catalogSha&&c?.schema==='atasst-public-talk-catalog-anchor-v1'&&c.sha256===a.catalogSha&&traw?.sha256===a.talkSha&&traw.catalog_sha256===a.catalogSha,'MASTER_FIRST_READBACK');
+  check(c?.schema==='atasst-public-talk-catalog-anchor-v1'&&c.sha256===a.catalogSha&&traw?.sha256===a.talkSha&&traw.catalog_sha256===a.catalogSha,'MASTER_FIRST_READBACK');
+  if(!progress.ready)check(s?.sha256===a.sourceSha&&s.revision===a.sourceRevision&&t?.schema==='atasst-public-talk-pointer-v1'&&t.sha256===a.talkSha&&t.revision===1&&t.source_sha256===a.sourceSha&&t.source_revision===a.sourceRevision&&t.catalog_sha256===a.catalogSha,'MASTER_FIRST_READBACK');
+  else check(s?.revision>=a.sourceRevision&&t?.schema==='atasst-public-talk-pointer-v1'&&t.revision>=1&&t.source_sha256===s.sha256&&t.source_revision===s.revision&&t.catalog_sha256===a.catalogSha,'MASTER_FIRST_CURRENT_REFERENCE');
   await decodeTalk(traw);const packet=await recoverPacket(a,sraw);guard(g);
-  return {authority:a,packet,progress:await client.preview()};
+  return {authority:a,packet,progress};
  }
  async function approve(plan,{confirmed=false}={}){
   const g=session();guard(g);const a=plan?.authority;
