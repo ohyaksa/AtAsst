@@ -15,7 +15,7 @@ export function masterFirstRegistrationRules(){
     a.keys().hasOnly(['job','actorUid','reviewerUid','reviewMode','count','rootHash','sourceSha','sourceRevision','previousSourceSha','previousSourceRevision','talkSha','catalogSha','membershipJson','membershipSha','approvedAt']) &&
     a.count is int && a.count>0 && a.count<=4600 && sha(a.rootHash) && sha(a.sourceSha) && sha(a.previousSourceSha) && sha(a.talkSha) && sha(a.catalogSha) && sha(a.membershipSha) &&
     a.membershipJson is string && a.membershipJson.size()>0 && a.membershipJson.size()<=262143 && ppHash(a.membershipJson)==a.membershipSha &&
-    mfSource(a,p,n) && t.sha256==a.talkSha && t.catalog_sha256==a.catalogSha && t.revision==1 && t.source_sha256==a.sourceSha && t.source_revision==a.sourceRevision &&
+    mfSource(a,p,n) && t.updated_at==request.time && t.updated_by==request.auth.uid && t.sha256==a.talkSha && t.catalog_sha256==a.catalogSha && t.revision==1 && t.source_sha256==a.sourceSha && t.source_revision==a.sourceRevision &&
     !exists(ppCursor()) && !exists(ppEpoch()) && !exists(ppGate()) && !existsAfter(/databases/$(database)/documents/membershipBootstrapLab/current);
   }
   function mfPointer(a,b){

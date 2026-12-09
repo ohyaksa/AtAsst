@@ -40,8 +40,8 @@ test('single MASTER eight-input initialization, protected receipt, exact recover
   await assertFails(sdk.updateDoc(ref('phonePreparationAuthority','current'),{rootHash:'b'.repeat(64)}));
   await assertFails(sdk.deleteDoc(ref('phonePreparationAuthority','current')));
   const recreated=client(),restored=await recreated.load();assert.deepEqual(restored.packet,plan.packet);
-  assert.equal((await recreated.stage({confirmed:true})).ready,false);
-  for(let i=0;i<10;i++){if((await recreated.resume({confirmed:true,limit:8})).ready)break;}
+  let paused=false;const partial=await recreated.continueRegistration({confirmed:true,limit:1,stillCurrent:()=>!paused,onProgress:p=>{if(p.next>=1)paused=true;}});assert.equal(partial.ready,false);assert.equal(partial.next,1);
+  assert.equal((await client().continueRegistration({confirmed:true,limit:8})).ready,true);
   assert.equal((await recreated.load()).progress.ready,true);
   await env.withSecurityRulesDisabled(async c=>{const d=c.firestore(),read=async(...p)=>(await sdk.getDocFromServer(sdk.doc(d,...p))).data();assert.deepEqual(await read('people','p1'),linked);assert.deepEqual(await read('userAccounts','u1'),account);assert.equal((await read('personGroupMemberships','h1')).change_reason,'initial master reviewed inventory');assert.equal((await read('sparkSourceActivity','current')).active_meeting_id,null);assert.equal((await read('sparkMembershipEpoch','current')).version,0);});
   assert.equal((await recreated.approve(plan,{confirmed:true})).progress.ready,true);

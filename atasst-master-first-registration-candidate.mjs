@@ -92,10 +92,26 @@ export function createMasterFirstRegistrationCandidate({db,sdk,session,readInven
  }
  // Exact approved plan is reconstructable from protected server records.
  async function stage({confirmed=false}={}){
-  check(confirmed===true,'MASTER_FIRST_CONFIRMATION');const g=session(),p=await load();guard(g);check(p,'MASTER_FIRST_NOT_APPROVED');if(p.progress.ready)return p.progress;return client.stagePlan(p.packet);
+  check(confirmed===true,'MASTER_FIRST_CONFIRMATION');const g=session(),p=await load();guard(g);check(p,'MASTER_FIRST_NOT_APPROVED');if(p.progress.ready)return p.progress;return client.stagePlan(p.packet,{stillCurrent:g.same});
  }
  async function resume({confirmed=false,limit=8}={}){
-  check(confirmed===true,'MASTER_FIRST_CONFIRMATION');const g=session(),p=await load();guard(g);check(p,'MASTER_FIRST_NOT_APPROVED');if(p.progress.ready)return p.progress;return client.resume({job:p.packet.job,confirmed:true,limit});
+  check(confirmed===true,'MASTER_FIRST_CONFIRMATION');const g=session(),p=await load();guard(g);check(p,'MASTER_FIRST_NOT_APPROVED');if(p.progress.ready)return p.progress;return client.resume({job:p.packet.job,confirmed:true,limit,stillCurrent:g.same});
  }
- return Object.freeze({approve,load,stage,resume});
+ // Stage only the next bounded range, then materialize it. Restart from the
+ // server cursor rather than restaging the confirmed prefix after a reload.
+ async function continueRegistration({confirmed=false,limit=16,stillCurrent=()=>true,onProgress=()=>{}}={}){
+  check(confirmed===true&&Number.isSafeInteger(limit)&&limit>=1&&limit<=32,'MASTER_FIRST_CONFIRMATION');
+  const g=session(),p=await load();guard(g);check(p,'MASTER_FIRST_NOT_APPROVED');
+  const alive=()=>g.same()&&stillCurrent();
+  let progress=p.progress;onProgress(progress);
+  while(!progress.ready&&alive()){
+   const prior=progress.next;
+   await client.stagePlan(p.packet,{startIndex:prior,limit,stillCurrent:alive});
+   if(!alive())break;
+   progress=await client.resume({job:p.packet.job,confirmed:true,limit,stillCurrent:alive});
+   check(progress.ready||progress.next>prior,'MASTER_FIRST_PROGRESS_UNCONFIRMED');onProgress(progress);
+  }
+  return progress;
+ }
+ return Object.freeze({approve,load,stage,resume,continueRegistration});
 }

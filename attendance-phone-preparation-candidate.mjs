@@ -20,21 +20,25 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
   if(!a||c&&c.job!==a.job)throw Error('PHONE_APPROVAL_REQUIRED');
   return {job:a.job,total:a.count,next:c?.next??0,ready:c?.ready===true};
  }
- async function stagePlan(plan){
+ async function stagePlan(plan,{startIndex=0,limit=4600,stillCurrent=()=>true}={}){
+  if(!Number.isSafeInteger(startIndex)||startIndex<0||startIndex>plan?.steps?.length||!Number.isSafeInteger(limit)||limit<1||limit>4600||!stillCurrent())throw Error('PHONE_STAGE_RANGE');
   const a=await server(authority);
   if(!a||plan?.schema!=='phone-private-plan-v1'||plan.job!==a.job||plan.rootHash!==a.rootHash||
      plan.sourceSha!==a.sourceSha||plan.sourceRevision!==a.sourceRevision||plan.steps?.length!==a.count)throw Error('PHONE_PLAN_MISMATCH');
   await verifyPrivatePlan(plan);
-  for(const step of plan.steps){
+  for(const step of plan.steps.slice(startIndex,startIndex+limit)){
+   if(!stillCurrent())throw Error('PHONE_SESSION_CHANGED');
    const path=ref('phonePreparationPlans',a.job,'steps',String(step.index));
    await sdk.runTransaction(db,async tx=>{
+    if(!stillCurrent())throw Error('PHONE_SESSION_CHANGED');
     if(!(await tx.get(path)).exists())tx.set(path,typedPhoneStep(step,sdk.Timestamp));
    });
   }
   return preview();
  }
- async function advance(job,expected){
+ async function advance(job,expected,stillCurrent=()=>true){
   return sdk.runTransaction(db,async tx=>{
+   if(!stillCurrent())throw Error('PHONE_SESSION_CHANGED');
    const a=(await tx.get(authority)).data(),c=(await tx.get(cursor)).data();
    if(!a||a.job!==job||c&&c.job!==job)throw Error('PHONE_APPROVAL_CHANGED');
    if(!c){if(expected!==0)throw Error('PHONE_CURSOR_CHANGED');tx.set(cursor,{job,next:0,ready:false});return;}
@@ -51,13 +55,14 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
    tx.set(target,i.row);tx.update(cursor,{next:c.next+1});
   });
  }
- async function resume({job,limit=8,confirmed=false}){
-  if(!confirmed||!Number.isSafeInteger(limit)||limit<1||limit>32)throw Error('PHONE_CONFIRMATION_REQUIRED');
+ async function resume({job,limit=8,confirmed=false,stillCurrent=()=>true}){
+  if(!stillCurrent()||!confirmed||!Number.isSafeInteger(limit)||limit<1||limit>32)throw Error('PHONE_CONFIRMATION_REQUIRED');
   let p=await preview();
   if(p.job!==job)throw Error('PHONE_APPROVAL_CHANGED');
   for(let n=0;n<limit&&!p.ready;n++){
+   if(!stillCurrent())throw Error('PHONE_SESSION_CHANGED');
    const expected=p.next;
-   try{await advance(job,expected);}
+   try{await advance(job,expected,stillCurrent);}
    catch(error){
     // Rules may reject a losing transaction before the SDK retries it.
     // Accept only progress that the protected server cursor proves.
