@@ -433,7 +433,9 @@ try {
   const reader=createFirstRegistrationPhoneReader({db,sdk:dbSdk,session:sessionGuard,checkRole:settingsCheck,readSource:sourceStateRead,observedRoots:['people','sourceImportBatches','sourceImportState','userAccounts'],enabled:true});
   const writer=createMasterFirstRegistrationCandidate({db,sdk:dbSdk,session:sessionGuard,readInventory:reader.read,enabled:true});
   firstRegistrationUI=createFirstRegistrationPhonePreview({session:sessionGuard,readInventory:reader.read,today:kstDate,make,button:trialButton,writer,enabled:true});
-  phoneMenu=parent=>firstRegistrationUI.render(parent);
+  const {createMasterMembershipCandidate,renderMasterMembershipCandidate}=await import('./atasst-master-membership-candidate.mjs');
+  const membership=createMasterMembershipCandidate({db,sdk:dbSdk,session:sessionGuard,readSource:sourceStateRead,today:kstDate,canWrite:()=>verified&&!unsavedInput()&&!draftBridge?.current().connected,enabled:true});
+  phoneMenu=parent=>{firstRegistrationUI.render(parent);renderMasterMembershipCandidate(parent,{client:membership,session:sessionGuard,make,button:trialButton});};
   const {createMasterReferenceCandidate}=await import('./atasst-master-reference-candidate.mjs');
   const reference=createMasterReferenceCandidate({db,sdk:dbSdk,session:sessionGuard,readSource:sourceStateRead,today:kstDate,canWrite:()=>verified&&!unsavedInput()&&!draftBridge?.current().connected,enabled:true});
   unifiedReferenceWorkflow=reference.workflow;
