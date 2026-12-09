@@ -179,7 +179,7 @@ try{
   assert((await page.locator('[data-sound-role="PC"] > span').innerText()).startsWith('가나다'));assert.equal(await page.locator('[data-sound-role="PC"]').getByRole('button',{name:'가나다 당일 임명 2건',exact:true}).innerText(),'2');assert.equal(await page.locator('[data-sound-role="청중마이크 2"] > span').innerText(),'마바사');
   await page.getByLabel('임명 검색').fill('앰프');assert.equal(await page.locator('.real-sound-cell').count(),6);pass('six sound slots preserve guide strip and searchable role assignment');
   await page.evaluate(()=>{const panel=document.querySelector('#panel');panel.replaceChildren();atTestOps.renderPage(panel,'vehicles');});
-  await page.getByLabel('차량번호 끝 4자리').fill('1234');await page.getByLabel('차량 안내 메시지').fill('시험 안내 문장');assert.equal(await page.getByRole('button',{name:'안내 메시지 복사'}).count(),1);assert.equal(await page.getByLabel('차량 안내 메시지').inputValue(),'시험 안내 문장');pass('vehicle editable guidance copy-only');
+  await page.getByLabel('차량 통합 검색').fill('1234');await page.getByLabel('차량 안내 메시지').fill('시험 안내 문장');assert.equal(await page.getByRole('button',{name:'안내 메시지 복사'}).count(),1);assert.equal(await page.getByLabel('차량 안내 메시지').inputValue(),'시험 안내 문장');pass('vehicle editable guidance copy-only');
   const split=await page.evaluate(async()=>{
    const a=AtSourceIntake105,raw=atTestOps.draftSource().source;
    const source={...raw,source_note:'시험 <&> 자료',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))};
@@ -279,7 +279,7 @@ try{
   const populatedPure=await page.evaluate(async()=>{
    const a=AtSourceIntake105,r=AtRealSource103;
    const fixtures={
-    roster:{people:[['p1','합성 성원 A','남자','g1','시험 집단',''],['p2','합성 성원 B','여자','g1','시험 집단','']],vehicles:[['p1','0123','시험 제조사','시험 차종']]},
+    roster:{people:[['p1','합성 성원 A','남자','g1','시험 집단',''],['p2','합성 성원 B','여자','g1','시험 집단','']],vehicles:[['p1','0123','흰색','SUV','현대','시험모델'],['p2','1234','','','','']]},
     program_weekday:{appointments:[['2027-01-07','평일 집회','p1','사회']]},
     program_weekend:{appointments:[['2027-01-10','주말 집회','p2','사회']]},
     guides:{appointments:[['2027-01-10','주말 집회','p1','실내안내'],['2027-01-10','주말 집회','p2','출입안내']]},
@@ -318,9 +318,9 @@ try{
      });
     });
     const plan=r.appointmentPlan(decoded,'2027-01-07','2027-01'),weekend=plan.find(x=>x.date==='2027-01-10');
-    return {accepted,noWrite,saveReadback:writes===1&&reads>=8&&host.innerText.includes('서버 등록 및 재조회 PASS'),scopeExact,plate:decoded.vehicles[0].plate_last4==='0123',weekday:decoded.meeting_dates.find(x=>x.date==='2027-01-07').weekday==='목요일',seat:r.seatSequence(decoded.seats,'s1').join(',')==='s1,s2',appointmentView:plan.length===2&&weekend.rows.length===5&&weekend.rows.filter(x=>r.appointmentRole(x.assignment_text)).length===2&&weekend.rows.filter(x=>r.soundRole(x.assignment_text)).length===2,sourceFree:decoded.source_files.length===0};
+    return {accepted,noWrite,saveReadback:writes===1&&reads>=8&&host.innerText.includes('서버 등록 및 재조회 PASS'),scopeExact,plate:decoded.vehicles[0].plate_last4==='0123',vehicleSearch:['01','12','123','0123','흰색','suv','현대','모델'].every(q=>r.vehicleMatches(decoded.vehicles,q).some(v=>v.person_id==='p1'))&&r.vehicleMatches(decoded.vehicles,'12').length===2&&r.vehicleMatches(decoded.vehicles,'1234').length===1&&r.vehicleMatches(decoded.vehicles,'1')===null&&r.vehicleMatches(decoded.vehicles,'unknown').length===0,weekday:decoded.meeting_dates.find(x=>x.date==='2027-01-07').weekday==='목요일',seat:r.seatSequence(decoded.seats,'s1').join(',')==='s1,s2',appointmentView:plan.length===2&&weekend.rows.length===5&&weekend.rows.filter(x=>r.appointmentRole(x.assignment_text)).length===2&&weekend.rows.filter(x=>r.soundRole(x.assignment_text)).length===2,sourceFree:decoded.source_files.length===0};
    }finally{window.confirm=prev;host.remove();}
-  });assert.deepEqual(populatedPure,{accepted:6,noWrite:true,saveReadback:true,scopeExact:true,plate:true,weekday:true,seat:true,appointmentView:true,sourceFree:true});pass('AT-12011-INPUT-001 populated pure six workbook UI intake save/readback and consumer projection');
+  });assert.deepEqual(populatedPure,{accepted:6,noWrite:true,saveReadback:true,scopeExact:true,plate:true,vehicleSearch:true,weekday:true,seat:true,appointmentView:true,sourceFree:true});pass('AT-12011-INPUT-001 populated pure six workbook UI intake save/readback and consumer projection');
 
   const soundMerge=await page.evaluate(async()=>{
    const a=AtSourceIntake105,raw=atTestOps.draftSource().source;

@@ -71,7 +71,8 @@ export async function readReferenceBackup({meta,partId,sheetNames,table,SPECS,ca
  check(await hash(JSON.stringify(m))===meta.bundle_sha256,'REFERENCE_BUNDLE_HASH');
  const sourceRaw={schema:SRC,sha256:m.source_sha256,payload_json:await fromChunks(table,'원본보존',globalThis.AtRealSource103.referenceLimit)},talkRaw={schema:TS,sha256:m.talk_sha256,payload_json:await fromChunks(table,'강연원본보존',1048576)};
  const {source,talk}=await verifiedPayloads(sourceRaw,talkRaw);
- const tabs=visible(source,talk,SPECS,canonical),names=['안내',...tabs.map(x=>x[0]),'원본보존','강연원본보존'];
+ const h=(await table('차량')).find(r=>r.n===1)?.values??[],old=['person_id','plate_last4','manufacturer','model','source_date'];const viewSpecs=old.every((c,i)=>h[i]===c)&&h.slice(old.length).every(v=>!v)&&source.vehicles.every(v=>!v.color&&!v.vehicle_type)?SPECS.map(x=>x[1]==='vehicles'?[x[0],x[1],old]:x):SPECS;
+ const tabs=visible(source,talk,viewSpecs,canonical),names=['안내',...tabs.map(x=>x[0]),'원본보존','강연원본보존'];
  check(sheetNames.length===names.length&&names.every(n=>sheetNames.includes(n)),'REFERENCE_BACKUP_SHEETS');
  for(const [name,expected] of tabs){
   const rows=(await table(name)).filter(r=>r.values.some(v=>v!==''&&v!==undefined));

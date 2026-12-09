@@ -12,12 +12,13 @@
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");assert(hash===doc.sha256);
   const v=JSON.parse(doc.payload_json);assert(v.schema===SCHEMA&&Array.isArray(v.people)&&v.people.length>0&&v.people.length<=150&&Array.isArray(v.vehicles)&&Array.isArray(v.appointments)&&Array.isArray(v.meeting_dates)&&Array.isArray(v.seats));
   const people=new Set();for(const p of v.people){assert(id(p.person_id)&&str(p.display_name,60)&&["남자","여자"].includes(p.gender)&&id(p.group_id)&&str(p.group_name,60)&&!people.has(p.person_id));people.add(p.person_id);}
-  for(const x of v.vehicles)assert(people.has(x.person_id)&&/^\d{4}$/.test(x.plate_last4));
+  for(const x of v.vehicles){assert(people.has(x.person_id)&&/^\d{4}$/.test(x.plate_last4));for(const k of ["color","vehicle_type","manufacturer","model"])assert(x[k]===undefined||typeof x[k]==="string");assert(!x.vehicle_type||["승용차","SUV","트럭","기타"].includes(x.vehicle_type));}
   for(const x of v.appointments)assert(people.has(x.person_id)&&date(x.date)&&str(x.assignment_text,2000));
   const seats=new Set();for(const x of v.seats){assert(id(x.seat_id)&&!seats.has(x.seat_id)&&["left","center","right","stage","podium","auxpodium","sound","mic","attendant","eldersOther"].includes(x.kind)&&str(x.label,100)&&Number.isInteger(x.source_row)&&x.source_row>0&&x.source_row<=100&&Number.isInteger(x.source_col)&&x.source_col>0&&x.source_col<=100&&Number.isInteger(x.source_col_span)&&x.source_col_span>0&&x.source_col_span<=10);seats.add(x.seat_id);}
   for(const kind of ["left","center","right"])assert(v.seats.some(x=>x.kind===kind));
   return v;
  }
+ function vehicleMatches(vehicles,query){const q=String(query??"").normalize("NFC").toLowerCase().replace(/\s/g,"");if(!q)return null;const numeric=/^\d+$/.test(q);if(numeric&&(q.length<2||q.length>4))return null;return vehicles.filter(v=>numeric?String(v.plate_last4).includes(q):["color","vehicle_type","manufacturer","model"].some(k=>String(v[k]??"").normalize("NFC").toLowerCase().replace(/\s/g,"").includes(q)));}
  const sort=(a,b)=>a.display_name.localeCompare(b.display_name,"ko")||a.person_id.localeCompare(b.person_id);
  // Keep the physical source order: row ascending, column ascending, same kind only.
  function seatSequence(seats,startId){
@@ -288,14 +289,14 @@
    live3=()=>{if(!workspace.isConnected)return false;const top=hall.scrollTop,left=hall.scrollLeft;sync();editor.sync();activeRefresh?.();hall.scrollTop=top;hall.scrollLeft=left;return true;};
   }
   function renderPage(parent,page){if(!gate(parent))return;const people=new Map(source.people.map(p=>[p.person_id,p.display_name]));if(page==="settings"){parent.append(msg("Firebase 비공개 원본 조회 완료 · 원본 등재 "+source.people.length+"명 · 차량 "+source.vehicles.length+"건 · 임명 기재 "+source.appointments.length+"셀 · 좌석/공간 "+source.seats.length+"개"),msg("현재 원본 이관 단계입니다. 기존 사용자 계정과 소속 이력은 아직 병합하지 않았습니다."));return;}
-   if(page==="vehicles"){const input=make("input"),results=make("div",undefined,"real-vehicle-results"),clearButton=button("지우기",()=>{vehicleQuery="";vehicleSearched=false;input.value="";results.replaceChildren();input.focus();});input.type="text";input.inputMode="numeric";input.maxLength=4;input.placeholder="차량번호 끝 4자리";input.setAttribute("aria-label","차량번호 끝 4자리");input.value=vehicleQuery;const row=make("div",undefined,"real-quickbar");row.append(input,clearButton);parent.append(row,results);
-    function searchVehicle(feedback){results.replaceChildren();if(!allowed()||vehicleQuery.length!==4)return;vehicleSearched=true;const matches=source.vehicles.filter(v=>v.plate_last4===vehicleQuery);if(!matches.length){results.append(make("p","원본 등록 차량 없음","warning"));if(feedback)warn();}else{if(matches.length>1){results.append(make("p","동일 번호 "+matches.length+"건 · 차량과 소유자 확인","warning"));if(feedback)warn();}for(const v of matches){
-     const card=make("section",undefined,"real-vehicle-message");card.append(make("p",v.plate_last4+" · "+people.get(v.person_id)+" · "+[v.manufacturer,v.model].filter(Boolean).join(" ")));
+   if(page==="vehicles"){const input=make("input"),results=make("div",undefined,"real-vehicle-results"),clearButton=button("지우기",()=>{vehicleQuery="";vehicleSearched=false;input.value="";results.replaceChildren();input.focus();});input.type="text";input.inputMode="search";input.maxLength=120;input.placeholder="번호(2자리 이상) · 색상 · 차종 · 제조사 · 모델";input.setAttribute("aria-label","차량 통합 검색");input.value=vehicleQuery;const row=make("div",undefined,"real-quickbar");row.append(input,clearButton);parent.append(row,results);
+    function searchVehicle(feedback){results.replaceChildren();if(!allowed())return;const matches=vehicleMatches(source.vehicles,vehicleQuery);if(matches===null)return;vehicleSearched=true;results.append(make("p","검색 결과 "+matches.length+"대","hint"));if(!matches.length){results.append(make("p","원본 등록 차량 없음","warning"));if(feedback)warn();}else{if(matches.length>1){results.append(make("p","일치 차량 "+matches.length+"대 · 차량과 소유자 확인","warning"));if(feedback)warn();}for(const v of matches){
+     const card=make("section",undefined,"real-vehicle-message");card.append(make("p",v.plate_last4+" · "+people.get(v.person_id)+" · "+[v.manufacturer,v.model,v.color,v.vehicle_type].filter(Boolean).join(" · ")));
      const message=make("textarea");message.rows=3;message.maxLength=500;message.setAttribute("aria-label","차량 안내 메시지");message.value="차량번호 끝 "+v.plate_last4+" 차량 소유자께 안내드립니다. 안내 담당자에게 문의해 주세요.";
      const status=make("p","","hint");status.setAttribute("role","status");const copy=button("안내 메시지 복사",async()=>{if(!allowed())return;const text=message.value.trim();if(!text){status.textContent="메시지를 입력해 주세요.";warn();return;}try{await root.navigator.clipboard.writeText(text);status.textContent="복사 완료 · 직접 전달해 주세요.";pulse("success");}catch{message.focus();message.select();status.textContent="자동 복사 불가 · 선택한 문장을 직접 복사해 주세요.";warn();}});
      card.append(message,copy,status);results.append(card);
     }}}
-    input.oninput=()=>{const old=vehicleQuery;vehicleQuery=input.value.replace(/\D/g,"").slice(0,4);input.value=vehicleQuery;vehicleSearched=false;searchVehicle(old!==vehicleQuery);};searchVehicle(false);parent.append(msg("4자리 입력 시 자동 검색 · 원본에 없는 차량은 추정하지 않습니다."));return;}
+    input.oninput=()=>{const old=vehicleQuery;vehicleQuery=input.value.slice(0,120);vehicleSearched=false;searchVehicle(old!==vehicleQuery);};searchVehicle(false);parent.append(msg("번호는 2~4자리 부분 검색 · 색상/차종/제조사/모델도 같은 검색창에서 자동 검색"));return;}
    if(page==="appointments"){
     parent.append(msg("등록된 임명 전체 조회 · 안내인 및 확성부 우선 표시"));
     const month=make("input"),query=make("input"),list=make("div"),upcoming=button("오늘부터 1개월",()=>{month.value="";draw();});
@@ -326,5 +327,5 @@
   function todayMeeting(day){return allowed()?todayFromSource(source,day):{state:"UNAVAILABLE",date:day,types:[]};}
   return {clear,load,renderMode:(parent,n)=>n===2?renderMode2(parent):renderMode3(parent),renderPage,draftSource,captureDraft,restoreDraft,refreshProjection,rememberView,hasInput,todayMeeting};
  }
- root.AtRealSource103=Object.freeze({create,decode,referenceLimit,PATH,seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle,todayFromSource,appointmentRole,soundRole,SOUND_ROLES,appointmentPlan,multipleAppointments,appendAppointmentBadge,monthEnd,projectModes,modePriority});
+ root.AtRealSource103=Object.freeze({create,decode,referenceLimit,PATH,vehicleMatches,seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle,todayFromSource,appointmentRole,soundRole,SOUND_ROLES,appointmentPlan,multipleAppointments,appendAppointmentBadge,monthEnd,projectModes,modePriority});
 })(globalThis);
