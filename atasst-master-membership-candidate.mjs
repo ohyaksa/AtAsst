@@ -65,6 +65,7 @@ export function createMasterMembershipCandidate({db,sdk,session,readSource,today
  async function save(plan,{confirmed=false}={}){
   const g=session();guard(g);check(confirmed===true&&plan?.schema==='atasst-membership-correction-plan-v1'&&plan.actorUid===g.uid&&id(plan.operationId),'MEMBER_CONFIRMATION_REQUIRED');
   const fresh=await inspect(plan.personId);guard(g);
+  check(fresh.sourceSha===plan.sourceSha&&fresh.sourceRevision===plan.sourceRevision&&fresh.controlRevision===plan.controlRevision&&fresh.membershipEpoch===plan.membershipEpoch&&fresh.activityVersion===plan.activityVersion&&fresh.today===plan.today,'MEMBER_STALE_OR_CHANGED_PLAN');
   const expected=planMembershipCorrection(fresh,plan.request,{today:today(),actorUid:g.uid,operationId:plan.operationId});check(same(expected,plan),'MEMBER_STALE_OR_CHANGED_PLAN');
   const op=plan.operationId,ctrl=historyRef(plan.personId),audit=ref('membershipCorrectionAudits',op),srcRefs=plan.before.map(r=>ref('personGroupMemberships',r.membership_id)),projRefs=plan.before.map(r=>ref('attendanceParticipants',r.person_id,'groupMemberships',r.membership_id));
   const typed=r=>({...r,valid_from:sdk.Timestamp.fromMillis(Date.parse(r.valid_from+'T00:00:00+09:00')),valid_to:r.valid_to===null?null:sdk.Timestamp.fromMillis(Date.parse(r.valid_to+'T00:00:00+09:00'))});
