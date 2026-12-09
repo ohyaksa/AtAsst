@@ -103,13 +103,33 @@ export function createMasterFirstRegistrationCandidate({db,sdk,session,readInven
   check(confirmed===true&&Number.isSafeInteger(limit)&&limit>=1&&limit<=32,'MASTER_FIRST_CONFIRMATION');
   const g=session(),p=await load();guard(g);check(p,'MASTER_FIRST_NOT_APPROVED');
   const alive=()=>g.same()&&stillCurrent();
-  let progress=p.progress;onProgress(progress);
+  let progress=p.progress,initialCursorConfirmed=false;onProgress(progress);
   while(!progress.ready&&alive()){
    const prior=progress.next;
-   await client.stagePlan(p.packet,{startIndex:prior,limit,stillCurrent:alive});
-   if(!alive())break;
-   progress=await client.resume({job:p.packet.job,confirmed:true,limit,stillCurrent:alive});
-   check(progress.ready||progress.next>prior,'MASTER_FIRST_PROGRESS_UNCONFIRMED');onProgress(progress);
+   try{
+    await client.stagePlan(p.packet,{startIndex:prior,limit,stillCurrent:alive});
+    if(!alive())break;
+    progress=await client.resume({job:p.packet.job,confirmed:true,limit,stillCurrent:alive});
+   }catch(e){
+    if(!g.same())throw e;
+    if(!alive()){progress=await client.preview();break;}
+    throw e;
+   }
+   if(!progress.ready&&progress.next===prior){
+    // First transaction may create only the cursor (not materialize a row).
+    // Verify that specific transition once; any later stall fails closed.
+    check(prior===0&&!initialCursorConfirmed,'MASTER_FIRST_PROGRESS_UNCONFIRMED');
+    const cursor=await read(g,ref('phonePreparationState','bootstrap'));
+    check(cursor?.job===p.packet.job&&cursor.next===0&&cursor.ready===false,'MASTER_FIRST_CURSOR_UNCONFIRMED');
+    initialCursorConfirmed=true;
+   }else check(progress.ready||progress.next>prior,'MASTER_FIRST_PROGRESS_UNCONFIRMED');
+   onProgress(progress);
+  }
+  if(progress.ready&&alive()){
+   const verified=await load();
+   const [gate,epoch]=await Promise.all([read(g,ref('sparkSourceActivity','current')),read(g,ref('sparkMembershipEpoch','current'))]);
+   check(verified?.progress?.ready===true&&verified.packet.rootHash===p.packet.rootHash&&gate?.schema==='spark-source-activity-v1'&&epoch?.schema==='spark-membership-epoch-v1','MASTER_FIRST_COMPLETION_UNCONFIRMED');
+   progress=verified.progress;onProgress(progress);
   }
   return progress;
  }
