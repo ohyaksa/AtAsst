@@ -101,8 +101,11 @@ export function createSparkWeekendCommitCandidate({db,sdk,getUid,sessionValid,en
    check(anchor?.schema==='atasst-public-talk-catalog-anchor-v1'&&anchor.sha256===talkRaw.catalog_sha256&&b.catalog_sha256===anchor.sha256,'CATALOG_ANCHOR_REQUIRED');
    const oldSource=await globalThis.AtRealSource103.decode(oss.data()),oldTalk=await decodeTalk(ots.data());
    check(oss.data().sha256===ex.source_sha256&&ots.data().sha256===ex.talk_sha256&&ots.data().catalog_sha256===anchor.sha256,'BASE_DIGEST_MISMATCH');
-   if(reference){preserveReferenceSource(oldSource,nextSource);check(same(oldTalk,nextTalk),'REFERENCE_TALK_MUTATION_FORBIDDEN');if(referencePolicy)await referencePolicy(oldSource,nextSource);}
+   if(reference){preserveReferenceSource(oldSource,nextSource);check(same(oldTalk,nextTalk),'REFERENCE_TALK_MUTATION_FORBIDDEN');}
    else preserveSource(oldSource,nextSource);
+   // Every source mutation, including the older combined weekend route,
+   // must honor the MASTER reference policy. Talk-only updates remain separate.
+   if(sourceChanged&&referencePolicy)await referencePolicy(oldSource,nextSource);
    if(official){
     check(plan.raw.payload_json===oss.data().payload_json&&Array.isArray(plan.reviewed)&&new Set(plan.reviewed).size===plan.reviewed.length,'OFFICIAL_TALK_REVIEW_REQUIRED');
     const {planTalkInput}=await import('./atasst-official-input-candidate.mjs'),applied=[];

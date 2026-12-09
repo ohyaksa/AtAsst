@@ -44,6 +44,8 @@ test('post-registration official talk and future appointment updates retain prev
  const expected={source_sha256:raw.sha256,source_revision:1,talk_sha256:actual.talkSha,talk_revision:2,activity_version:0};
  const forged=(await planTalkInput({...input,assignments:[{...assignment,topic_number:3}]},{source,current:actual.talk,confirmed:true,operationId:'forged',decide:()=>true})).state;
  await assert.rejects(client.writer.commit({schema:'atasst-official-talk-plan-v1',requiresAtomicCommit:true,operationId:'forged',expected,raw,talkState:forged,candidate:input,reviewed:[]},{confirmed:true}),/OFFICIAL_TALK_REVIEW_CHANGED/);
+ const pastEdited=await a.envelope({...source,appointments:source.appointments.map(x=>x.date===past?{...x,person_id:'p2'}:x)});
+ await assert.rejects(client.writer.commit({schema:'atasst-unified-weekend-plan-v1',requiresAtomicCommit:true,operationId:'old-route',expected,raw:pastEdited,talkState:actual.talk},{confirmed:true}),/PAST_APPOINTMENT_IMMUTABLE/);
  const changes={part:'program_weekend',import_schema:'atasst-initial-part-xlsx-v2',appointments:[row(future,'p2','사회',1)]};
  const declined=await planPureFutureAppointments(source,changes,'program_weekend',{today,decide:()=>false});assert.equal(declined.changedDates.length,0);
  await assert.rejects(planPureFutureAppointments(source,{...changes,appointments:[row(past,'p2','사회',1)]},'program_weekend',{today,decide:()=>true}),/PAST_APPOINTMENT_IMMUTABLE/);
