@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const {chromium}=await import(pathToFileURL(join(process.env.RUNNER_TEMP,'atasst-browser-102/node_modules/playwright/index.mjs')).href);
-const allowed=new Set(['attendance-release-menu.mjs','index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','public-talk-db-candidate.mjs','atasst-final-excel-candidate.mjs','atasst-reference-backup-candidate.mjs','atasst-operational-archive-xlsx-candidate.mjs','atasst-official-input-candidate.mjs','attendance-phone-inventory-candidate.mjs','attendance-phone-plan-format.mjs','attendance-historical-manifest-candidate.mjs','atasst-spark-weekend-commit-candidate.mjs','atasst-public-talk-ui-candidate.mjs','atasst-future-appointment-packet-candidate.mjs','atasst-appointment-edit-request-candidate.mjs','atasst-unified-reference-workflow-candidate.mjs','atasst-haptic.js','atasst-settings.js','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-mode-store.mjs','attendance-comparison.mjs','closed-stats-ui.mjs','attendance-spark-statistics-candidate.mjs','server/closed-statistics.mjs','server/canonical-close.mjs','server/mode-summary.mjs']);
+const allowed=new Set(['attendance-release-menu.mjs','index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','public-talk-db-candidate.mjs','atasst-final-excel-candidate.mjs','atasst-reference-backup-candidate.mjs','atasst-operational-archive-xlsx-candidate.mjs','atasst-official-input-candidate.mjs','atasst-first-registration-phone-candidate.mjs','atasst-first-registration-candidate.mjs','attendance-phone-inventory-candidate.mjs','attendance-phone-plan-format.mjs','attendance-historical-manifest-candidate.mjs','atasst-spark-weekend-commit-candidate.mjs','atasst-public-talk-ui-candidate.mjs','atasst-future-appointment-packet-candidate.mjs','atasst-appointment-edit-request-candidate.mjs','atasst-unified-reference-workflow-candidate.mjs','atasst-haptic.js','atasst-settings.js','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-mode-store.mjs','attendance-comparison.mjs','closed-stats-ui.mjs','attendance-spark-statistics-candidate.mjs','server/closed-statistics.mjs','server/canonical-close.mjs','server/mode-summary.mjs']);
 const server=createServer(async(req,res)=>{const p=new URL(req.url,'http://localhost').pathname.slice(1)||'index.html';if(!allowed.has(p)){res.writeHead(404);res.end();return;}try{const file=await readFile(p);res.writeHead(200,{'Content-Type':p.endsWith('.css')?'text/css':/\.m?js$/.test(p)?'application/javascript':'text/html; charset=utf-8'});res.end(file);}catch{res.writeHead(500);res.end();}});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin='http://127.0.0.1:'+server.address().port;
@@ -334,6 +334,30 @@ try{
    }finally{window.confirm=prev;host.remove();}
   });assert.deepEqual(populatedPure,{accepted:6,noWrite:true,saveReadback:true,scopeExact:true,plate:true,vehicleSearch:true,weekday:true,seat:true,appointmentView:true,sourceFree:true});pass('AT-12011-INPUT-001 populated pure six workbook UI intake save/readback and consumer projection');
 
+  const firstPhone=await page.evaluate(async()=>{
+   const a=AtSourceIntake105,{createFirstRegistrationPhonePreview}=await import('./atasst-first-registration-phone-candidate.mjs');
+   const {officialInputRegistry}=await import('./atasst-official-input-candidate.mjs');
+   const day='2027-01-10',person={person_id:'p1',display_name:'합성 성원',gender:'남자',group_id:'g1',group_name:'시험 집단',source_group_history:{},source_attendee_type:''};
+   const raw=await a.envelope({...a.blankInitialSource(),people:[person],seats:['left','center','right'].map((kind,i)=>({seat_id:'s'+i,kind,label:'S'+i,source_row:1,source_col:i+1,source_col_span:1})),meeting_dates:[{date:day,meeting_type:'주말 집회',weekday:'일요일',source_row:1}]});
+   let live=true,reads=0;
+   const make=(tag,t,cls)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;if(cls)e.className=cls;return e;},button=(t,fn)=>{const b=make('button',t);b.onclick=fn;return b;};
+   const readInventory=async()=>{reads++;return {scope:'OBSERVED_ROOTS_AND_LIVE_GUARDS_ONLY',sourceState:{data:JSON.parse(raw.payload_json),raw,sha256:raw.sha256,revision:2},existingPeople:[{person_id:'p1',display_name:person.display_name,is_active:true,user_account_uid:'u1'}],existingAccounts:[{uid:'u1',data:{person_id:'p1',role:'MASTER_ADMIN',account_status:'ACTIVE'}}],rootCollections:['people','sourceImportBatches','sourceImportState','userAccounts'],actorUid:'u1'};};
+   const ui=createFirstRegistrationPhonePreview({session:()=>({uid:'u1',same:()=>live}),readInventory,today:()=>day,make,button,operationId:()=> 'phone1',enabled:true});
+   const host=make('div');document.body.append(host);
+   try{
+    ui.render(host);const emptyBlocked=[...host.querySelectorAll('button')].find(x=>x.textContent==='8종 통합 사전검증').disabled;
+    for(const p of officialInputRegistry(a)){
+     let sheets;
+     if(p.id==='talk')sheets=[['안내',[['schema','atasst-public-talk-input-xlsx-v1'],['spec_version','1.0'],['part','talk']]],['공개 강연 제목',[['number','title','active'],...Array.from({length:194},(_,i)=>[String(i+1),i<162?'합성 강연 '+(i+1):'(사용하지 않음)',i<162?'TRUE':'FALSE'])]],['외부 연사',[['speaker_id','name','congregation']]],['공개 강연 일정',[['date','topic_number','speaker_kind','speaker_id','speaker_name','congregation','status'],[day,'1','LOCAL','p1',person.display_name,'합성회중','SCHEDULED']]]];
+     else if(p.id==='membership')sheets=[['안내',[['schema','atasst-membership-input-xlsx-v2'],['spec_version','2.0']]],['성원 확인',[['person_id','display_name','is_active'],['p1',person.display_name,'TRUE']]],['집단 확인',[['group_id','group_name','active_state'],['g1',person.group_name,'ACTIVE']]],['소속 이력',[['membership_id','person_id','group_id','valid_from','valid_to'],['h1','p1','g1','2025-01-01','']]]];
+     else {const part=a.PARTS.find(q=>q.id===p.id);sheets=[['안내',[['schema','atasst-initial-part-xlsx-v2'],['spec_version','2.0'],['part',p.id]]],...a.PURE_INPUT_SPECS.filter(([,key])=>part.keys.includes(key)).map(([name,key,cols])=>[name,[cols,...(key==='vehicles'?[['p1','0123','흰색','SUV','현대','모델']]:[])]])];}
+     await ui.choose(p.id,new File([a.workbook(sheets)],'renamed.xlsx'));
+    }
+    const noRead=reads===0;await ui.preview();const result=ui.current();host.replaceChildren();ui.render(host);
+    const displayed=host.innerText.includes('8종 사전검증 완료')&&host.innerText.includes('기존 계정 보존: 1')&&host.innerText.includes('서버 쓰기 0회');
+    live=false;const logout=ui.current()===null;return {emptyBlocked,noRead,selected:result.selected,reads,counts:result.report?.counts?.vehicles===1&&result.report?.counts?.topics===194&&result.report?.counts?.memberships===1,displayed,logout};
+   }finally{ui.clear();host.remove();}
+  });assert.deepEqual(firstPhone,{emptyBlocked:true,noRead:true,selected:8,reads:1,counts:true,displayed:true,logout:true});pass('phone-only eight-file actual XLSX preview, no database write or private JSON');
   const soundMerge=await page.evaluate(async()=>{
    const a=AtSourceIntake105,raw=atTestOps.draftSource().source;
    const base=a.canonical({...raw,source_note:'sound',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});
