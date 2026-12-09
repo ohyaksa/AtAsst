@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const {chromium}=await import(pathToFileURL(join(process.env.RUNNER_TEMP,'atasst-browser-102/node_modules/playwright/index.mjs')).href);
-const allowed=new Set(['attendance-release-menu.mjs','index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','public-talk-db-candidate.mjs','atasst-final-excel-candidate.mjs','atasst-reference-backup-candidate.mjs','atasst-operational-archive-xlsx-candidate.mjs','atasst-official-input-candidate.mjs','atasst-first-registration-phone-candidate.mjs','atasst-first-registration-candidate.mjs','atasst-master-first-registration-candidate.mjs','attendance-phone-preparation-candidate.mjs','attendance-phone-inventory-candidate.mjs','attendance-phone-plan-format.mjs','attendance-historical-manifest-candidate.mjs','atasst-spark-weekend-commit-candidate.mjs','atasst-public-talk-ui-candidate.mjs','atasst-future-appointment-packet-candidate.mjs','atasst-appointment-edit-request-candidate.mjs','atasst-unified-reference-workflow-candidate.mjs','atasst-haptic.js','atasst-settings.js','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-mode-store.mjs','attendance-comparison.mjs','closed-stats-ui.mjs','attendance-spark-statistics-candidate.mjs','server/closed-statistics.mjs','server/canonical-close.mjs','server/mode-summary.mjs']);
+const allowed=new Set(['attendance-release-menu.mjs','index.html','integrated-demo-099.html','mode1-ui-100.css','mode1-ui-100.js','theme-102.css','real-source-103.js','real-source-103.css','source-intake-105.js','public-talk-db-candidate.mjs','atasst-final-excel-candidate.mjs','atasst-reference-backup-candidate.mjs','atasst-operational-archive-xlsx-candidate.mjs','atasst-official-input-candidate.mjs','atasst-first-registration-phone-candidate.mjs','atasst-first-registration-candidate.mjs','atasst-master-first-registration-candidate.mjs','attendance-phone-preparation-candidate.mjs','atasst-roster-lifecycle-ui-candidate.mjs','attendance-phone-inventory-candidate.mjs','attendance-phone-plan-format.mjs','attendance-historical-manifest-candidate.mjs','atasst-spark-weekend-commit-candidate.mjs','atasst-public-talk-ui-candidate.mjs','atasst-future-appointment-packet-candidate.mjs','atasst-appointment-edit-request-candidate.mjs','atasst-unified-reference-workflow-candidate.mjs','atasst-haptic.js','atasst-settings.js','attendance-runtime.mjs','attendance-ui-bridge.mjs','attendance-mode-store.mjs','attendance-comparison.mjs','closed-stats-ui.mjs','attendance-spark-statistics-candidate.mjs','server/closed-statistics.mjs','server/canonical-close.mjs','server/mode-summary.mjs']);
 const server=createServer(async(req,res)=>{const p=new URL(req.url,'http://localhost').pathname.slice(1)||'index.html';if(!allowed.has(p)){res.writeHead(404);res.end();return;}try{const file=await readFile(p);res.writeHead(200,{'Content-Type':p.endsWith('.css')?'text/css':/\.m?js$/.test(p)?'application/javascript':'text/html; charset=utf-8'});res.end(file);}catch{res.writeHead(500);res.end();}});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin='http://127.0.0.1:'+server.address().port;
@@ -364,6 +364,25 @@ try{
     live=false;const logout=ui.current()===null;return {emptyBlocked,noRead,selected:result.selected,reads,counts:result.report?.counts?.vehicles===1&&result.report?.counts?.topics===194&&result.report?.counts?.memberships===1,displayed,saveBlocked,reviewed,applied,completed,logout};
    }finally{window.confirm=prevConfirm;ui.clear();host.remove();}
   });assert.deepEqual(firstPhone,{emptyBlocked:true,noRead:true,selected:8,reads:1,counts:true,displayed:true,saveBlocked:true,reviewed:true,applied:true,completed:true,logout:true});pass('phone-only actual eight-XLSX UI through review, mocked save and progress, no external JSON');
+  const rosterLifecycleUI=await page.evaluate(async()=>{
+   const {renderRosterLifecycleCandidate}=await import('./atasst-roster-lifecycle-ui-candidate.mjs');
+   const host=document.createElement('div');document.body.append(host);
+   const make=(tag,t,c)=>{const el=document.createElement(tag);if(t!==undefined)el.textContent=t;if(c)el.className=c;return el;};
+   const button=(t,fn)=>{const b=make('button',t);b.onclick=fn;return b;};
+   let previews=0,saves=0,saved=null,live=true;const today='2026-12-09',oldConfirm=window.confirm;window.confirm=()=>true;
+   const client={options:async()=>({people:[{person_id:'p1',display_name:'합성 성원',group_name:'시험1'}],groups:[{group_id:'g2',group_name:'시험2'}]}),preview:async req=>{previews++;return {personAfter:{display_name:'합성 성원',group_name:'시험2'},personBefore:{group_name:'시험1'},after:[{group_id:'g2',valid_from:today,valid_to:null}],request:req};},save:async(p,o)=>{if(o.confirmed!==true)throw Error('TEST_CONFIRM');saves++;saved=p.request;return {view:{person:{display_name:'합성 성원',group_name:'시험2'}}};}};
+   try{
+    renderRosterLifecycleCandidate(host,{client,session:()=>({uid:'u1',same:()=>live}),today:()=>today,make,button});
+    const btn=t=>[...host.querySelectorAll('button')].find(x=>x.textContent===t),field=t=>host.querySelector('[aria-label="'+t+'"]');
+    await btn('성원·집단 자료 조회').onclick();const blocked=btn('검토한 성원·소속 변경 저장').disabled;
+    function set(t,v){const e=field(t);e.value=v;e.onchange();}
+    set('작업 구분','TRANSFER_CURRENT_GROUP');set('기존 성원','p1');set('새 집단','g2');set('변경 사유','시험 이동');
+    await btn('변경 내용 검증').onclick();const review=previews===1&&saves===0&&!btn('검토한 성원·소속 변경 저장').disabled&&host.textContent.includes('시험1 → 시험2');
+    set('변경 사유','수정 사유');const invalidated=btn('검토한 성원·소속 변경 저장').disabled;
+    await btn('변경 내용 검증').onclick();await btn('검토한 성원·소속 변경 저장').onclick();
+    return {blocked,review,invalidated,saved:saves===1&&saved.kind==='TRANSFER_CURRENT_GROUP'&&saved.personId==='p1'&&saved.groupId==='g2'&&saved.reason==='수정 사유'&&host.textContent.includes('저장 PASS')};
+   }finally{live=false;window.confirm=oldConfirm;host.remove();}
+  });assert.deepEqual(rosterLifecycleUI,{blocked:true,review:true,invalidated:true,saved:true});pass('phone roster lifecycle controls invalidate changed review and confirm mocked save');
   const soundMerge=await page.evaluate(async()=>{
    const a=AtSourceIntake105,raw=atTestOps.draftSource().source;
    const base=a.canonical({...raw,source_note:'sound',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});
