@@ -94,13 +94,13 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
  }
  // A separate designated reviewer must independently compare the private
  // source, manifest and appointment version before attesting this exact envelope.
- async function buildDayCandidate({day,uid,stillCurrent=()=>true}){
+ async function buildDayCandidate({day,uid,stillCurrent=()=>true,registeredSource=false}){
   const {buildPhoneDayCandidate}=await import('./attendance-phone-projection-review-candidate.mjs');
-  return buildPhoneDayCandidate({db,sdk,day,uid,stillCurrent});
+  return buildPhoneDayCandidate({db,sdk,day,uid,stillCurrent,registeredSource});
  }
- async function verifyDayProposal({day,uid,stillCurrent=()=>true}){
+ async function verifyDayProposal({day,uid,stillCurrent=()=>true,registeredSource=false}){
   const {verifyPhoneDayProposal}=await import('./attendance-phone-projection-review-candidate.mjs');
-  return verifyPhoneDayProposal({db,sdk,day,uid,stillCurrent});
+  return verifyPhoneDayProposal({db,sdk,day,uid,stillCurrent,registeredSource});
  }
  async function approveDay({review,actorUid,reviewerUid,confirmed=false,stillCurrent=()=>true}){
   if(confirmed!==true||!review||typeof actorUid!=='string'||typeof reviewerUid!=='string'||actorUid===reviewerUid||!stillCurrent())throw Error('PHONE_INDEPENDENT_REVIEW_REQUIRED');

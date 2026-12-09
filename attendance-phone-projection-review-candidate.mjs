@@ -1,5 +1,6 @@
 // Read-only independent reproduction of a protected day proposal. Demo only.
 // A successful comparison does not authorize publication or replace Rules.
+import {createPublicTalkReaderCandidate} from './atasst-public-talk-ui-candidate.mjs';
 import {createDirectReferenceReaderCandidate} from './atasst-reference-direct-reader-candidate.mjs';
 import {projectAttendanceSourceCandidate} from './attendance-source-projection-candidate.mjs';
 import {buildHistoricalManifestCandidate} from './attendance-historical-manifest-candidate.mjs';
@@ -14,14 +15,17 @@ const same=(a,b)=>{
  return Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&same(a[k],b[k]));
 };
 const hash=async v=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(v)))),b=>b.toString(16).padStart(2,'0')).join('');
-async function reproduce({db,sdk,day,uid,stillCurrent=()=>true,requirePublished}){
+async function reproduce({db,sdk,day,uid,stillCurrent=()=>true,requirePublished,registeredSource=false}){
  const guard=()=>check(db.app.options.projectId==='demo-atasst-draft-010'&&typeof uid==='string'&&stillCurrent(),'PHONE_PROJECTION_REVIEW_DISABLED');
  const read=async(...path)=>{guard();const d=await sdk.getDocFromServer(sdk.doc(db,...path));guard();check(!d.metadata.fromCache&&!d.metadata.hasPendingWrites,'PHONE_PROJECTION_UNVERIFIED');return d.data();};
  const list=async(max,...path)=>{guard();const q=await sdk.getDocsFromServer(sdk.query(sdk.collection(db,...path),sdk.limit(max+1)));guard();check(!q.metadata.fromCache&&!q.metadata.hasPendingWrites&&q.size<=max,'PHONE_PROJECTION_INVENTORY_LIMIT');return q.docs.map(d=>({id:d.id,data:d.data()}));};
  const many=async(items,fn)=>{const out=[];for(let i=0;i<items.length;i+=12)out.push(...await Promise.all(items.slice(i,i+12).map(fn)));return out;};
  guard();check(/^\d{4}-\d{2}-\d{2}$/.test(day),'PHONE_PROJECTION_DATE');
  const designation=await read('phonePreparationReviewers',uid);check(designation?.enabled===true,'PHONE_PROJECTION_REVIEWER_REQUIRED');
- const reader=createDirectReferenceReaderCandidate({db,sdk,enabled:true,session:()=>({uid,same:stillCurrent})});
+ const readSource=async()=>{const p=await read('sourceImportState','current');check(p?.sha256&&Number.isSafeInteger(p.revision)&&p.revision>0,'PHONE_REGISTERED_SOURCE_POINTER');const raw=await read('sourceImportBatches',p.sha256);check(raw?.sha256===p.sha256,'PHONE_REGISTERED_SOURCE_BATCH');return {sha256:p.sha256,revision:p.revision,raw,data:await globalThis.AtRealSource103.decode(raw)};};
+ const readRegistration=async()=>{const [c,a,physical]=await Promise.all([read('phonePreparationState','bootstrap'),read('phonePreparationAuthority','current'),read('excelReferenceLab','current')]);check(c?.ready===true&&c.job===a?.job&&a?.reviewMode==='MASTER_SELF'&&physical===undefined,'PHONE_REGISTERED_SOURCE_NOT_READY_OR_MIXED');return {cursor:c,authority:a};};
+ const initial=registeredSource?await readRegistration():null;
+ const reader=registeredSource?createPublicTalkReaderCandidate({db,sdk,enabled:true,getUid:()=>uid,sessionValid:u=>u===uid&&stillCurrent(),readSource}):createDirectReferenceReaderCandidate({db,sdk,enabled:true,session:()=>({uid,same:stillCurrent})});
  const [snapshot,legacy,epoch,gate,envelope,groups,history]=await Promise.all([reader.load(),read('sourceImportState','current'),read('sparkMembershipEpoch','current'),read('sparkSourceActivity','current'),read('phonePreparationDays',day),list(150,'groups'),list(2000,'personGroupMemberships')]);
  const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),dates=snapshot.source.meeting_dates.filter(d=>d.date===day),meetingType=dates[0]?.meeting_type;
  check(day>=today&&dates.length===1&&typeof meetingType==='string'&&/^[a-f0-9]{64}$/.test(legacy?.sha256)&&Number.isSafeInteger(legacy.revision)&&legacy.revision>0&&epoch?.schema==='spark-membership-epoch-v1'&&Number.isSafeInteger(epoch.version)&&epoch.version>=0&&gate?.schema==='spark-source-activity-v1'&&Number.isSafeInteger(gate.version)&&gate.version>=0&&gate.active_meeting_id===null&&gate.active_revision_id===null,'PHONE_PROJECTION_FENCE');
@@ -57,9 +61,9 @@ async function reproduce({db,sdk,day,uid,stillCurrent=()=>true,requirePublished}
  });
  const replay=existingTyped?await reconstructTypedAppointmentDay({reader:{load:async()=>snapshot},typedReader:{inspect:()=>read('typedAppointmentDaysLab',p.fullSourceSha+'_'+day),readEvent:({operationId})=>read('typedAppointmentDaysLab',p.fullSourceSha+'_'+day,'events',operationId)},day,sourceSha:p.fullSourceSha,expectedRevision:typed.revision,maxEvents:300}):{verified:true};
  check(replay.verified===true,'PHONE_PROJECTION_APPOINTMENT');
- const [head,l,e,g,a,t,existing]=await Promise.all([read('excelReferenceLab','current'),read('sourceImportState','current'),read('sparkMembershipEpoch','current'),read('sparkSourceActivity','current'),read('phonePreparationDays',day),read('typedAppointmentDaysLab',p.fullSourceSha+'_'+day),read('attendanceMeetingDays',day)]);
- guard();check(head?.sourceSha===p.fullSourceSha&&head.sourceRevision===p.fullSourceRevision&&same(l,legacy)&&same(e,epoch)&&same(g,gate)&&same(a,envelope)&&same(t,existingTyped)&&!existing,'PHONE_PROJECTION_FENCE');
- const result={day,verified:true,projectionSha:plan.raw.sha256,manifestSha:manifest.manifestSha,receiptId:p.receiptId,appointmentRevision:typed.revision,appointmentOperation:typed.lastOperationId,authorityVerified:false};
+ const [head,l,e,g,a,t,existing]=await Promise.all([registeredSource?reader.load():read('excelReferenceLab','current'),read('sourceImportState','current'),read('sparkMembershipEpoch','current'),read('sparkSourceActivity','current'),read('phonePreparationDays',day),read('typedAppointmentDaysLab',p.fullSourceSha+'_'+day),read('attendanceMeetingDays',day)]);
+ guard();const headMatches=registeredSource?head?.sourceState?.sha256===p.fullSourceSha&&head.sourceRevision===p.fullSourceRevision&&head.talkSha===snapshot.talkSha&&head.talkRevision===snapshot.talkRevision&&same(initial,await readRegistration())&&legacy.sha256===p.fullSourceSha&&legacy.revision===p.fullSourceRevision:head?.sourceSha===p.fullSourceSha&&head.sourceRevision===p.fullSourceRevision;check(headMatches&&same(l,legacy)&&same(e,epoch)&&same(g,gate)&&same(a,envelope)&&same(t,existingTyped)&&!existing,'PHONE_PROJECTION_FENCE');
+ const result={day,verified:true,sourceMode:registeredSource?'MASTER_REGISTERED':'PHYSICAL_REFERENCE',projectionSha:plan.raw.sha256,manifestSha:manifest.manifestSha,receiptId:p.receiptId,appointmentRevision:typed.revision,appointmentOperation:typed.lastOperationId,authorityVerified:false};
  return requirePublished?result:{...result,reviewOnly:true,publicationAllowed:false,batch:plan.raw,anchor:expectedAnchor,typed,envelope:candidateEnvelope};
 }
 
