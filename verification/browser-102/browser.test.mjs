@@ -274,6 +274,54 @@ try{
   });assert.deepEqual(pureMember,{noHash:true,denied:true,matched:true});pass('pure membership input separate from independent trusted evidence');
 
 
+
+  // AT-12011-INPUT-001: exercise only the new six populated input files together.
+  const populatedPure=await page.evaluate(async()=>{
+   const a=AtSourceIntake105,r=AtRealSource103;
+   const fixtures={
+    roster:{people:[['p1','합성 성원 A','남자','g1','시험 집단',''],['p2','합성 성원 B','여자','g1','시험 집단','']],vehicles:[['p1','0123','시험 제조사','시험 차종']]},
+    program_weekday:{appointments:[['2027-01-07','평일 집회','p1','사회']]},
+    program_weekend:{appointments:[['2027-01-10','주말 집회','p2','사회']]},
+    guides:{appointments:[['2027-01-10','주말 집회','p1','실내안내'],['2027-01-10','주말 집회','p2','출입안내']]},
+    sound:{appointments:[['2027-01-10','주말 집회','p1','PC'],['2027-01-10','주말 집회','p2','청중마이크 1']]},
+    other:{meeting_dates:[['2027-01-07','평일 집회'],['2027-01-10','주말 집회']],seats:[['s1','left','L1','1','1','1'],['s2','left','L2','1','2','1'],['s3','center','C1','1','1','1'],['s4','right','R1','1','1','1']]}
+   };
+   const make=(tag,t,cls)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;if(cls)e.className=cls;return e;};
+   const button=(t,fn)=>{const b=make('button',t);b.onclick=fn;return b;};
+   const host=make('div');document.body.append(host);
+   let state={data:null,raw:null,sha256:null,revision:0},writes=0,reads=0,intake;
+   const render=()=>{host.replaceChildren();intake.render(host,'excel');};
+   intake=a.create({make,button,authorized:()=>true,refresh:render,readState:async()=>{reads++;return state;},save:async(doc,expected)=>{if(expected.revision!==0||state.revision!==0)throw Error('NOT_EMPTY');writes++;state={data:JSON.parse(doc.payload_json),raw:doc,sha256:doc.sha256,revision:1};return {revision:1};},afterSave:()=>{}});
+   const wait=async()=>{for(let i=0;i<500&&intake.isBusy();i++)await new Promise(r=>setTimeout(r,10));if(intake.isBusy())throw Error('PURE_INPUT_TIMEOUT');};
+   const prev=window.confirm;window.confirm=()=>true;
+   try{
+    render();let accepted=0;
+    // Intentionally load appointments before roster to exercise deferred cross-file validation.
+    for(const scope of [...a.PARTS].reverse()){
+     const sheets=a.PURE_INPUT_SPECS.filter(([,key])=>scope.keys.includes(key)).map(([name,key,cols])=>[name,[cols,...fixtures[scope.id][key]]]);
+     const book=a.workbook([['안내',[['schema','atasst-initial-part-xlsx-v2'],['spec_version','2.0'],['part',scope.id]]],...sheets]);
+     const file=host.querySelector('[data-initial-part="'+scope.id+'"] input[type=file]');
+     if(!file)throw Error('PURE_INPUT_MENU '+scope.id);
+     const dt=new DataTransfer();dt.items.add(new File([book],scope.filename));file.files=dt.files;file.dispatchEvent(new Event('change'));await wait();
+     if(!host.innerText.includes('분리 Excel 추가 완료'))throw Error('PURE_INPUT_REJECTED '+scope.id+' '+host.innerText.slice(-300));
+     accepted++;
+    }
+    const noWrite=writes===0;
+    [...host.querySelectorAll('button')].find(b=>b.textContent==='변경사항 저장 및 반영').click();await wait();
+    if(!state.raw)throw Error('PURE_INPUT_SAVE '+host.innerText.slice(-300));
+    const decoded=await r.decode(state.raw),scopeExact=a.PARTS.every(p=>{
+     const data=a.partData(decoded,p.id);
+     return a.PURE_INPUT_SPECS.filter(([,key])=>p.keys.includes(key)).every(([,key,cols])=>{
+      const mapped={attendee_type:'source_attendee_type',seat_row:'source_row',seat_column:'source_col',seat_column_span:'source_col_span'};
+      const actual=data[key].map(row=>cols.map(k=>String(row[mapped[k]||k]??''))).map(x=>JSON.stringify(x)).sort();
+      return JSON.stringify(actual)===JSON.stringify(fixtures[p.id][key].map(x=>JSON.stringify(x)).sort());
+     });
+    });
+    const plan=r.appointmentPlan(decoded,'2027-01-07','2027-01'),weekend=plan.find(x=>x.date==='2027-01-10');
+    return {accepted,noWrite,saveReadback:writes===1&&reads>=8&&host.innerText.includes('서버 등록 및 재조회 PASS'),scopeExact,plate:decoded.vehicles[0].plate_last4==='0123',weekday:decoded.meeting_dates.find(x=>x.date==='2027-01-07').weekday==='목요일',seat:r.seatSequence(decoded.seats,'s1').join(',')==='s1,s2',appointmentView:plan.length===2&&weekend.rows.length===5&&weekend.rows.filter(x=>r.appointmentRole(x.assignment_text)).length===2&&weekend.rows.filter(x=>r.soundRole(x.assignment_text)).length===2,sourceFree:decoded.source_files.length===0};
+   }finally{window.confirm=prev;host.remove();}
+  });assert.deepEqual(populatedPure,{accepted:6,noWrite:true,saveReadback:true,scopeExact:true,plate:true,weekday:true,seat:true,appointmentView:true,sourceFree:true});pass('AT-12011-INPUT-001 populated pure six workbook UI intake save/readback and consumer projection');
+
   const soundMerge=await page.evaluate(async()=>{
    const a=AtSourceIntake105,raw=atTestOps.draftSource().source;
    const base=a.canonical({...raw,source_note:'sound',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});
