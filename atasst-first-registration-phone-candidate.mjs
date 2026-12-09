@@ -32,14 +32,14 @@ export function createFirstRegistrationPhoneReader({db,sdk,session,checkRole,rea
  return Object.freeze({read});
 }
 export function createFirstRegistrationPhonePreview({session,readInventory,today,make,button,operationId=()=>crypto.randomUUID(),intake=globalThis.AtSourceIntake105,writer=null,enabled=false}={}){
- const registry=officialInputRegistry(intake),chosen=new Map(),names=new Map(),errors=new Map();let owner=null,generation=0,busy=false,report=null,pending=null,reviewed=null,progress=null,pause=false,status='파일 8종을 선택하세요.';
+ const registry=officialInputRegistry(intake),chosen=new Map(),names=new Map(),errors=new Map();let owner=null,generation=0,busy=false,report=null,pending=null,reviewed=null,progress=null,pause=false,registrationChecked=!writer,autoCheckStarted=false,status=writer?'서버 최초 등록 상태 확인 필요':'파일 8종을 선택하세요.';
  const guard=g=>check(enabled===true&&g?.uid&&g.same(),'FIRST_PHONE_UNAUTHORIZED');
  const active=(g,n)=>enabled===true&&g?.same()&&n===generation;
- function clear(){owner=null;generation++;chosen.clear();names.clear();errors.clear();report=null;pending=null;reviewed=null;progress=null;pause=true;busy=false;status='파일 8종을 선택하세요.';}
+ function clear(){owner=null;generation++;chosen.clear();names.clear();errors.clear();report=null;pending=null;reviewed=null;progress=null;pause=true;busy=false;registrationChecked=!writer;autoCheckStarted=false;status=writer?'서버 최초 등록 상태 확인 필요':'파일 8종을 선택하세요.';}
  function currentSession(){const g=session();if(owner&&(!owner.same()||owner.uid!==g?.uid))clear();if(enabled&&g?.same()&&!owner)owner=g;return g;}
  async function choose(scope,file){
   const g=currentSession();guard(g);check(!busy&&registry.some(p=>p.id===scope),'FIRST_PHONE_BUSY_OR_SCOPE');
-  check(!progress,'FIRST_PHONE_APPROVED');const n=++generation;report=null;pending=null;reviewed=null;chosen.delete(scope);names.delete(scope);errors.delete(scope);
+  check(registrationChecked&&!progress,'FIRST_PHONE_REGISTRATION_STATE_REQUIRED');const n=++generation;report=null;pending=null;reviewed=null;chosen.delete(scope);names.delete(scope);errors.delete(scope);
   if(!file){status='파일 선택 취소';return;}
   busy=true;status='파일 읽는 중';
   try{
@@ -53,7 +53,7 @@ export function createFirstRegistrationPhonePreview({session,readInventory,today
  async function preview(){
   const g=currentSession();guard(g);check(!busy&&chosen.size===registry.length,'FIRST_PHONE_EIGHT_FILES_REQUIRED');
   const referenceDay=today();check(date(referenceDay),'FIRST_PHONE_REFERENCE_DAY');
-  check(!progress,'FIRST_PHONE_APPROVED');const n=++generation;report=null;pending=null;reviewed=null;busy=true;status='기존 자료 및 8종 연계 검증 중';
+  check(registrationChecked&&!progress,'FIRST_PHONE_REGISTRATION_STATE_REQUIRED');const n=++generation;report=null;pending=null;reviewed=null;busy=true;status='기존 자료 및 8종 연계 검증 중';
   try{
    const inv=await readInventory();if(!active(g,n))return;
    check(inv.actorUid===g.uid&&inv.scope==='OBSERVED_ROOTS_AND_LIVE_GUARDS_ONLY','FIRST_PHONE_INVENTORY_BINDING');
@@ -78,14 +78,14 @@ export function createFirstRegistrationPhonePreview({session,readInventory,today
  async function apply({confirmed=false}={}){
   const g=currentSession();guard(g);check(writer&&reviewed&&!busy&&!progress&&confirmed===true,'FIRST_PHONE_SAVE_CONFIRMATION');
   const n=++generation;busy=true;status='검토한 원본과 공개강연 등록 중';
-  try{const p=await writer.approve(reviewed,{confirmed:true});if(active(g,n)){progress=p.progress;pending=null;reviewed=null;status='승인된 자료 저장 확인 · 소속이력 등록을 계속하세요.';}}
-  catch(e){if(active(g,n))status='저장 확인 필요 · 등록 상태 조회: '+String(e.message).slice(0,120);}
+  try{const p=await writer.approve(reviewed,{confirmed:true});if(active(g,n)){progress=p.progress;pending=null;reviewed=null;chosen.clear();names.clear();errors.clear();report=null;status='승인된 자료 저장 확인 · 소속이력 등록을 계속하세요.';}}
+  catch(e){if(active(g,n)){registrationChecked=false;pending=null;reviewed=null;status='저장 확인 필요 · 등록 상태 조회: '+String(e.message).slice(0,120);}}
   finally{if(active(g,n))busy=false;}
  }
  async function recover(){
-  const g=currentSession();guard(g);check(writer&&!busy,'FIRST_PHONE_BUSY');const n=++generation;busy=true;
-  try{const p=await writer.load();if(active(g,n)){progress=p?.progress??null;if(progress){pending=null;reviewed=null;status=progress.ready?'최초 등록 완료 · 서버 확인':'승인된 등록 계획 복구 완료';}else status='아직 승인된 등록 자료 없음';}}
-  catch(e){if(active(g,n))status='등록 상태 확인 필요: '+String(e.message).slice(0,120);}
+  const g=currentSession();guard(g);check(writer&&!busy,'FIRST_PHONE_BUSY');const n=++generation;busy=true;registrationChecked=false;status='서버 등록 상태 확인 중';
+  try{const p=await writer.load();if(active(g,n)){progress=p?.progress??null;registrationChecked=true;if(progress){pending=null;reviewed=null;chosen.clear();names.clear();errors.clear();report=null;status=progress.ready?'최초 등록 완료 · 서버 확인':'승인된 등록 계획 복구 완료';}else status='아직 승인된 등록 자료 없음 · 8종 파일을 선택하세요.';}}
+  catch(e){if(active(g,n)){registrationChecked=false;status='등록 상태 확인 필요: '+String(e.message).slice(0,120);}}
   finally{if(active(g,n))busy=false;}
  }
  async function continueRegistration({confirmed=false,onProgress=()=>{}}={}){
@@ -101,6 +101,10 @@ export function createFirstRegistrationPhonePreview({session,readInventory,today
   box.dataset.firstRegistrationPhone='true';
   const repaint=()=>{if(parent.isConnected&&g.same()){const old=parent.querySelector('[data-first-registration-phone]');if(old){old.remove();render(parent);}}};
   box.append(heading,note);
+  // First visit in each verified session: recover the approved server state
+  // before offering imports. Never ask for the eight files again if a plan exists.
+  if(writer&&(!registrationChecked||progress)){box.append(state);if(progress)box.append(make('p','기존 승인 자료가 서버에 있습니다. Excel 재선택이 필요하지 않습니다.','hint'));}
+  else {
   for(const p of registry){
    const row=make('div'),label=make('label',p.filename),file=make('input');file.type='file';file.accept='.xlsx';file.setAttribute('aria-label','최초 등록 '+p.id);file.disabled=busy||!!progress;row.dataset.firstInput=p.id;
    row.append(label,file,make('p',errors.has(p.id)?'오류: '+errors.get(p.id):names.has(p.id)?'확인: '+names.get(p.id):'선택 전','hint'));box.append(row);
@@ -109,9 +113,10 @@ export function createFirstRegistrationPhonePreview({session,readInventory,today
   const start=button('8종 통합 사전검증',async()=>{const promise=preview();repaint();await promise;repaint();});start.disabled=busy||!!progress||chosen.size!==registry.length;
   const reset=button('선택 자료 지우기',()=>{clear();repaint();});reset.disabled=busy||!!progress;
   box.append(start,reset,state);
-  if(report){const labels={people:'성원',vehicles:'차량',meetings:'집회일',appointments:'임명',seats:'좌석',topics:'강연제목',externalSpeakers:'외부 연사',talks:'강연 일정',memberships:'소속이력',preservedPeople:'기존 성원 보존',preservedAccounts:'기존 계정 보존'};for(const [k,v] of Object.entries(report.counts))box.append(make('p',labels[k]+': '+v));box.append(make('p','현재 원본 버전 '+report.sourceRevision+' → 등록 후보 '+report.proposedSourceRevision),make('p','사전검증 서버 쓰기 0회 · MASTER 검토 필요','hint'));}
+  }
+  if(report&&!progress){const labels={people:'성원',vehicles:'차량',meetings:'집회일',appointments:'임명',seats:'좌석',topics:'강연제목',externalSpeakers:'외부 연사',talks:'강연 일정',memberships:'소속이력',preservedPeople:'기존 성원 보존',preservedAccounts:'기존 계정 보존'};for(const [k,v] of Object.entries(report.counts))box.append(make('p',labels[k]+': '+v));box.append(make('p','현재 원본 버전 '+report.sourceRevision+' → 등록 후보 '+report.proposedSourceRevision),make('p','사전검증 서버 쓰기 0회 · MASTER 검토 필요','hint'));}
   if(writer){
-   if(pending&&!progress){
+   if(registrationChecked&&pending&&!progress){
     const d=make('details'),summary=make('summary','검토할 자료 상세');d.append(summary);
     const src=JSON.parse(pending.preview.sourceRaw.payload_json),talk=JSON.parse(pending.preview.talkRaw.payload_json),membership=pending.preview.membership.evidence;
     const sections=[['성원',src.people.map(x=>x.display_name+' · '+x.group_name)],['차량',src.vehicles.map(x=>x.person_id+' · '+x.plate_last4+' · '+[x.color,x.vehicle_type,x.manufacturer,x.model].filter(Boolean).join(' '))],['집회일',src.meeting_dates.map(x=>x.date+' · '+x.meeting_type)],['임명표',src.appointments.map(x=>x.date+' · '+x.person_id+' · '+x.assignment_text)],['좌석',src.seats.map(x=>x.label+' · '+x.kind+' · '+x.source_row+':'+x.source_col)],['강연제목',talk.topics.map(x=>x.number+' · '+x.title+(x.active?'':' (비활성)'))],['외부 연사',talk.speakers.map(x=>x.name+' · '+x.congregation)],['공개강연 일정',talk.assignments.map(x=>x.date+' · '+x.speaker_name+' · '+x.topic_number+' · '+x.status)],['소속이력',membership.memberships.map(x=>x.person_id+' · '+x.group_id+' · '+x.valid_from+' ~ '+(x.valid_to??'현재'))]];
@@ -126,6 +131,7 @@ export function createFirstRegistrationPhonePreview({session,readInventory,today
    }
   }
   parent.append(box);
+  if(writer&&!autoCheckStarted&&!registrationChecked&&!busy){autoCheckStarted=true;const task=recover();repaint();void task.then(repaint);}
  }
- return Object.freeze({choose,preview,review,apply,recover,continueRegistration,render,clear,current:()=>{const g=currentSession();return enabled&&g?.same()?{selected:chosen.size,busy,status,report:report?structuredClone(report):null,reviewed:!!reviewed,progress:progress?structuredClone(progress):null}:null;}});
+ return Object.freeze({choose,preview,review,apply,recover,continueRegistration,render,clear,current:()=>{const g=currentSession();return enabled&&g?.same()?{selected:chosen.size,busy,status,registrationChecked,report:report?structuredClone(report):null,reviewed:!!reviewed,progress:progress?structuredClone(progress):null}:null;}});
 }

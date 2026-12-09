@@ -359,7 +359,7 @@ try{
    const ui=createFirstRegistrationPhonePreview({session:()=>({uid:'u1',same:()=>live}),readInventory,today:()=>day,make,button,operationId:()=> 'phone1',writer,enabled:true});
    const host=make('div');document.body.append(host);const prevConfirm=window.confirm;window.confirm=()=>true;
    try{
-    ui.render(host);const emptyBlocked=[...host.querySelectorAll('button')].find(x=>x.textContent==='8종 통합 사전검증').disabled;
+    ui.render(host);for(let i=0;i<20&&!ui.current().registrationChecked;i++)await new Promise(r=>setTimeout(r,0));const emptyBlocked=[...host.querySelectorAll('button')].find(x=>x.textContent==='8종 통합 사전검증').disabled;
     for(const p of officialInputRegistry(a)){
      let sheets;
      if(p.id==='talk')sheets=[['안내',[['schema','atasst-public-talk-input-xlsx-v1'],['spec_version','1.0'],['part','talk']]],['공개 강연 제목',[['number','title','active'],...Array.from({length:194},(_,i)=>[String(i+1),i<162?'합성 강연 '+(i+1):'(사용하지 않음)',i<162?'TRUE':'FALSE'])]],['외부 연사',[['speaker_id','name','congregation']]],['공개 강연 일정',[['date','topic_number','speaker_kind','speaker_id','speaker_name','congregation','status'],[day,'1','LOCAL','p1',person.display_name,'합성회중','SCHEDULED']]]];
@@ -374,6 +374,7 @@ try{
     await btn('MASTER 검토 완료').onclick();const reviewed=ui.current().reviewed&&!btn('검토한 자료 저장').disabled&&saves===0;
     await btn('검토한 자료 저장').onclick();const applied=saves===1&&ui.current().progress?.ready===false;
     await btn('등록 계속').onclick();const completed=continues===1&&ui.current().progress?.ready===true&&host.innerText.includes('최초 등록 완료');
+    ui.clear();host.replaceChildren();ui.render(host);for(let i=0;i<20&&!ui.current().registrationChecked;i++)await new Promise(r=>setTimeout(r,0));const autoRecovered=ui.current().progress?.ready===true&&host.querySelectorAll('input[type=file]').length===0&&host.innerText.includes('Excel 재선택이 필요하지 않습니다.');assert.equal(autoRecovered,true);
     live=false;const logout=ui.current()===null;return {emptyBlocked,noRead,selected:result.selected,reads,counts:result.report?.counts?.vehicles===1&&result.report?.counts?.topics===194&&result.report?.counts?.memberships===1,displayed,saveBlocked,reviewed,applied,completed,logout};
    }finally{window.confirm=prevConfirm;ui.clear();host.remove();}
   });assert.deepEqual(firstPhone,{emptyBlocked:true,noRead:true,selected:8,reads:1,counts:true,displayed:true,saveBlocked:true,reviewed:true,applied:true,completed:true,logout:true});pass('phone-only actual eight-XLSX UI through review, mocked save and progress, no external JSON');
