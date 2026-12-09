@@ -16,6 +16,7 @@ async function candidateAlias(name) {
 }
 const phonePreparationLab=false;
 const masterFirstRegistrationLab=false; // isolated only; separate production authorization
+const rosterLifecycleWriteLab=false; // blocked: Rules evaluation limit, separate validation required
 let phoneMenu=null,firstRegistrationUI=null;
 const referenceExcelLab=false;
 const archiveLab=false; // loopback demo only; no live archive endpoint
@@ -438,9 +439,11 @@ try {
   phoneMenu=parent=>{firstRegistrationUI.render(parent);renderMasterMembershipCandidate(parent,{client:membership,session:sessionGuard,make,button:trialButton});};
   const {createMasterReferenceCandidate}=await import('./atasst-master-reference-candidate.mjs');
   const reference=createMasterReferenceCandidate({db,sdk:dbSdk,session:sessionGuard,readSource:sourceStateRead,today:kstDate,canWrite:()=>verified&&!unsavedInput()&&!draftBridge?.current().connected,enabled:true});
+  if(rosterLifecycleWriteLab){
   const [{createRosterLifecycleWriter},{renderRosterLifecycleCandidate}]=await Promise.all([import('./atasst-roster-lifecycle-writer-candidate.mjs'),import('./atasst-roster-lifecycle-ui-candidate.mjs')]);
   const rosterWriter=createRosterLifecycleWriter({db,sdk:dbSdk,session:sessionGuard,referenceReader:reference.reader,membershipReader:membership,today:kstDate,canWrite:()=>verified&&!unsavedInput()&&!draftBridge?.current().connected,enabled:true});
   phoneMenu=parent=>{firstRegistrationUI.render(parent);renderMasterMembershipCandidate(parent,{client:membership,session:sessionGuard,make,button:trialButton});renderRosterLifecycleCandidate(parent,{client:rosterWriter,session:sessionGuard,today:kstDate,make,button:trialButton,onSaved:()=>{intake?.clear();ops?.clear();publicTalkUI?.clear();closedStats?.clear();unifiedReferenceWorkflow?.clear();}});};
+  }
   unifiedReferenceWorkflow=reference.workflow;
   const {createPublicTalkUICandidate}=await import('./atasst-public-talk-ui-candidate.mjs');
   publicTalkUI=createPublicTalkUICandidate({reader:reference.reader,authorized:()=>verified&&auth.currentUser?.uid===approvedUid,make,button:trialButton,today:kstDate});
