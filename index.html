@@ -16,7 +16,9 @@ async function candidateAlias(name) {
 }
 const phonePreparationLab=false;
 const masterFirstRegistrationLab=false; // isolated only; separate production authorization
-const rosterLifecycleWriteLab=false; // blocked: Rules evaluation limit, separate validation required
+const rosterLifecycleWriteLab=false; // obsolete atomic writer remains disabled
+const rosterMaintenanceLab=false; // isolated A candidate, never production
+let maintenanceClient=null,maintenanceRender=null,maintenanceView=null,maintenanceStop=null,maintenanceGeneration=0;
 let phoneMenu=null,firstRegistrationUI=null;
 const referenceExcelLab=false;
 const archiveLab=false; // loopback demo only; no live archive endpoint
@@ -97,7 +99,7 @@ function kstDate(){return new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Seoul"
 let historical=null,historyRequest=0;
 let rosterLab=sampleRoster(),rosterNotice="",settingsEpoch=0,settingsCheck=null,sourceRead=null,sourceStateRead=null,diagnosticAttendanceRead=null,sourceSave=null,draftBridge=null,closedStats=null,publicTalkUI=null,unifiedReferenceWorkflow=null;
 const nav=document.getElementById("nav"), panel=document.getElementById("panel"), state=document.getElementById("session");
-function setVerified(value) {firstRegistrationUI?.clear();historical=null;historyRequest++;if(verified&&!value)counts.fill(0);pendingModes.clear();if(value&&counts.some(Boolean))pendingModes.add(1);viewPositions.clear();renderedKey=null;draftBridge?.clear();lifecycleMenu?.clear();closedStats?.clear();publicTalkUI?.clear();unifiedReferenceWorkflow?.clear();ops?.clear();intake?.clear();settingsMenu?.clear();verified=value;mode=value?2:1;selectedModes=[mode];trialOn=false;trial=newTrial();rosterLab=sampleRoster();rosterNotice="";settingsEpoch++;page="attendance";render();}
+function setVerified(value) {maintenanceGeneration++;maintenanceStop?.();maintenanceStop=null;maintenanceView=maintenanceClient&&value?{phase:'UNKNOWN'}:null;firstRegistrationUI?.clear();historical=null;historyRequest++;if(verified&&!value)counts.fill(0);pendingModes.clear();if(value&&counts.some(Boolean))pendingModes.add(1);viewPositions.clear();renderedKey=null;draftBridge?.clear();lifecycleMenu?.clear();closedStats?.clear();publicTalkUI?.clear();unifiedReferenceWorkflow?.clear();ops?.clear();intake?.clear();settingsMenu?.clear();verified=value;mode=value?2:1;selectedModes=[mode];trialOn=false;trial=newTrial();rosterLab=sampleRoster();rosterNotice="";settingsEpoch++;page="attendance";render();}
 function vibrate(step){globalThis.AtHaptic?.play(step>0?"plus":"minus");}
 function warnVibration(){globalThis.AtHaptic?.play("warning");}
 function make(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
@@ -185,6 +187,7 @@ function render(){
   const b=document.createElement("button");b.textContent=label;b.disabled=!!historical&&key!=="attendance"||!verified&&!["attendance","appointments"].includes(key);b.setAttribute("aria-pressed",String(page===key));b.onclick=()=>{if(b.disabled||page===key||!canLeave(key,mode))return;globalThis.AtHaptic?.play("select");page=key;render();};nav.append(b);
  }
  panel.replaceChildren();
+ if(verified&&maintenanceClient&&maintenanceView?.phase!=='IDLE'){nav.replaceChildren();maintenanceRender(panel,maintenanceView??{phase:'UNKNOWN'});return;}
 
  if(page!=="attendance"){
   const h=document.createElement("h2");h.textContent=({appointments:"임명관리",vehicles:"차량관리",statistics:"통계",settings:"설정"})[page];panel.append(h);
@@ -439,10 +442,18 @@ try {
   phoneMenu=parent=>{firstRegistrationUI.render(parent);renderMasterMembershipCandidate(parent,{client:membership,session:sessionGuard,make,button:trialButton});};
   const {createMasterReferenceCandidate}=await import('./atasst-master-reference-candidate.mjs');
   const reference=createMasterReferenceCandidate({db,sdk:dbSdk,session:sessionGuard,readSource:sourceStateRead,today:kstDate,canWrite:()=>verified&&!unsavedInput()&&!draftBridge?.current().connected,enabled:true});
-  if(rosterLifecycleWriteLab){
-  const [{createRosterLifecycleWriter},{renderRosterLifecycleCandidate}]=await Promise.all([import('./atasst-roster-lifecycle-writer-candidate.mjs'),import('./atasst-roster-lifecycle-ui-candidate.mjs')]);
-  const rosterWriter=createRosterLifecycleWriter({db,sdk:dbSdk,session:sessionGuard,referenceReader:reference.reader,membershipReader:membership,today:kstDate,canWrite:()=>verified&&!unsavedInput()&&!draftBridge?.current().connected,enabled:true});
-  phoneMenu=parent=>{firstRegistrationUI.render(parent);renderMasterMembershipCandidate(parent,{client:membership,session:sessionGuard,make,button:trialButton});renderRosterLifecycleCandidate(parent,{client:rosterWriter,session:sessionGuard,today:kstDate,make,button:trialButton,onSaved:()=>{intake?.clear();ops?.clear();publicTalkUI?.clear();closedStats?.clear();unifiedReferenceWorkflow?.clear();}});};
+  if(rosterMaintenanceLab){
+   const [{createRosterLifecycleWriter},{renderRosterLifecycleCandidate},{createRosterMaintenanceWorkflow,renderRosterMaintenanceRecovery}]=await Promise.all([import('./atasst-roster-lifecycle-writer-candidate.mjs'),import('./atasst-roster-lifecycle-ui-candidate.mjs'),import('./atasst-roster-maintenance-workflow-candidate.mjs')]);
+   const canWrite=()=>verified&&!unsavedInput()&&!draftBridge?.current().connected&&!intake?.isBusy();
+   const planner=createRosterLifecycleWriter({db,sdk:dbSdk,session:sessionGuard,referenceReader:reference.reader,membershipReader:membership,today:kstDate,canWrite,enabled:true});
+   maintenanceClient=createRosterMaintenanceWorkflow({db,sdk:dbSdk,session:sessionGuard,planner,canWrite,enabled:true});
+   const refreshMaintenance=async()=>{const g=sessionGuard(),generation=maintenanceGeneration;if(!g.same())return;try{const next=await maintenanceClient.status();if(!g.same()||generation!==maintenanceGeneration)return;const prior=maintenanceView?.phase;maintenanceView=next;if(next.phase==='IDLE'&&prior!=='IDLE'){intake?.clear();ops?.clear();publicTalkUI?.clear();closedStats?.clear();unifiedReferenceWorkflow?.clear();void ops?.load();}render();}catch{if(g.same()&&generation===maintenanceGeneration){maintenanceView={phase:'UNKNOWN'};render();}}};
+   maintenanceRender=(parent,initialStatus)=>renderRosterMaintenanceRecovery(parent,{client:maintenanceClient,session:sessionGuard,make,button:trialButton,initialStatus,onChanged:refreshMaintenance});
+   phoneMenu=parent=>{firstRegistrationUI.render(parent);renderMasterMembershipCandidate(parent,{client:membership,session:sessionGuard,make,button:trialButton});renderRosterLifecycleCandidate(parent,{client:maintenanceClient,session:sessionGuard,today:kstDate,make,button:trialButton,onSaved:refreshMaintenance});};
+   // Server-confirmed subscription, never treat a cached IDLE as authority.
+   // Keep ordinary panels hidden on first login, disconnect or unknown state.
+   window.addEventListener('online',()=>{if(verified)void refreshMaintenance();});
+   window.addEventListener('offline',()=>{if(verified){maintenanceView={phase:'UNKNOWN'};render();}});
   }
   unifiedReferenceWorkflow=reference.workflow;
   const {createPublicTalkUICandidate}=await import('./atasst-public-talk-ui-candidate.mjs');
@@ -474,6 +485,21 @@ try {
   });
   if(!g.same())throw Error("STALE_SESSION");const actual=await sourceStateRead();if(actual.sha256!==doc.sha256||actual.revision!==result.revision)throw Error("SERVER_VERSION_CHANGED");return result;
  };
+ async function startMaintenanceWatch(){
+  if(!maintenanceClient)return false;
+  const g=sessionGuard(),generation=maintenanceGeneration;
+  const valid=()=>g.same()&&generation===maintenanceGeneration;
+  maintenanceStop=dbSdk.onSnapshot(dbSdk.doc(db,'maintenanceFence','current'),{includeMetadataChanges:true},snap=>{
+   if(!valid())return;
+   if(snap.metadata.fromCache||snap.metadata.hasPendingWrites){if(maintenanceView?.phase!=='UNKNOWN'){maintenanceView={phase:'UNKNOWN'};render();}return;}
+   const raw=snap.exists()?snap.data():null,phase=raw?.phase??'IDLE',known=raw===null||raw.schema==='atasst-maintenance-fence-v1'&&['IDLE','REVIEWED','APPLYING','VERIFYING'].includes(phase);
+   const next=known?{phase,owned:raw?.actorUid===g.uid,jobId:raw?.jobId??null}:{phase:'UNKNOWN'};
+   const changed=maintenanceView?.phase!==next.phase||maintenanceView?.jobId!==next.jobId;
+   if(!changed)return;
+   maintenanceView=next;if(next.phase==='IDLE'){intake?.clear();ops?.clear();publicTalkUI?.clear();closedStats?.clear();unifiedReferenceWorkflow?.clear();void ops?.load();}render();
+  },()=>{if(valid()){maintenanceView={phase:'UNKNOWN'};render();}});
+  return true;
+ }
  async function restoreSession(user){
   if(busy||!user||auth.currentUser!==user)return;
   busy=true;controls();show("기존 로그인 복원 · 서버 권한 확인 중...");
@@ -484,7 +510,7 @@ try {
    if(auth.currentUser!==user||!snap.exists()||!approved(user,token,snap.data()))throw Error("NOT_APPROVED");
    approvedUid=user.uid;setVerified(true);
    show("로그인 복원: PASS\nFirestore 서버 조회: PASS\nMASTER_ADMIN: PASS\n계정 상태: ACTIVE");
-   void ops?.load();
+   if(!await startMaintenanceWatch())void ops?.load();
   }catch(e){
    approvedUid=null;setVerified(false);
    show("로그인 복원 검증 실패 · 보호 기능 차단\n연결 및 권한 확인 후 새로고침하거나 로그아웃 후 다시 로그인하세요.");
@@ -524,7 +550,7 @@ try {
    if(auth.currentUser?.uid!==user.uid||!snap.exists()||!approved(user,token,snap.data()))throw Error("NOT_APPROVED");
    approvedUid=user.uid;setVerified(true);
    show("Google 로그인: PASS\nFirestore 서버 조회: PASS\nMASTER_ADMIN: PASS\n계정 상태: ACTIVE\n업무 데이터 쓰기: 실행하지 않음");
-   void ops?.load();
+   if(!await startMaintenanceWatch())void ops?.load();
   } catch(e) {
    approvedUid=null;setVerified(false);
    let signoutFailed=false;
@@ -577,7 +603,7 @@ try {
   finally{old="";next="";approvedUid=null;setVerified(false);busy=false;controls();}
  });
  logout.addEventListener("click",async()=>{
-  if(busy||draftBridge?.current().busy||lifecycleMenu?.current().busy)return;if(unsavedInput()){warnVibration();if(!confirm("저장하지 않은 참석 입력이 있습니다. 로그아웃할까요?"))return;}busy=true;approvedUid=null;setVerified(false);controls();
+  if(busy||maintenanceClient?.isBusy()||draftBridge?.current().busy||lifecycleMenu?.current().busy)return;if(unsavedInput()){warnVibration();if(!confirm("저장하지 않은 참석 입력이 있습니다. 로그아웃할까요?"))return;}busy=true;approvedUid=null;setVerified(false);controls();
   try{await authSdk.signOut(auth);show("로그아웃: PASS\nGoogle 로그인 대기");}
   catch(e){show("로그아웃 실패: "+errorCode(e)+"\n페이지를 닫으세요.");}
   finally{busy=false;controls();}

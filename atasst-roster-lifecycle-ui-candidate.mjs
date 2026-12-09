@@ -5,7 +5,7 @@ export function renderRosterLifecycleCandidate(parent,{client,session,today,make
  const alive=()=>g.same()&&box.isConnected;
  const box=make('details'),title=make('summary','신규 성원 등록 · 현재 소속 이동'),status=make('p','자료 조회 후 변경 내용을 입력하세요.','hint'),body=make('div');
  box.append(title,status,body);parent.append(box);
- let busy=false,plan=null,revision=0;
+ let busy=false,plan=null,revision=0;const stagedMode=typeof client.reserve==='function';
  const say=x=>{if(alive())status.textContent=x;};
  const run=async f=>{if(busy||!alive())return;busy=true;try{await f();}catch(e){say('확인 필요: '+String(e.message).slice(0,140));}finally{busy=false;}};
  const option=(s,v,label)=>{const o=make('option',label);o.value=v;s.append(o);};
@@ -24,8 +24,8 @@ export function renderRosterLifecycleCandidate(parent,{client,session,today,make
   }
   body.append(make('p','적용일: '+today()+' (KST 당일 기준)','hint'));
   const save=button('검토한 성원·소속 변경 저장',()=>run(async()=>{
-   const item=plan;if(!item||!confirm('표시된 변경을 서버에 저장할까요? 과거 확정 참석기록과 기존 계정은 유지됩니다.'))return;
-   save.disabled=true;const res=await client.save(item,{confirmed:true});if(!alive())return;plan=null;body.replaceChildren(make('p','저장 및 서버 재확인 완료: '+res.view.person.display_name+' · '+res.view.person.group_name));say('저장 PASS');onSaved(res);
+   const item=plan;if(!item||!confirm('표시된 변경을 서버에서 검토 확정할까요? 단계별 저장 중 일반 자료 접근이 제한되며 과거 확정 참석기록과 기존 계정은 유지됩니다.'))return;
+   save.disabled=true;const res=stagedMode?await client.reserve(item,{confirmed:true}):await client.save(item,{confirmed:true});if(stagedMode){if(alive()){plan=null;body.replaceChildren(make('p','검토 작업 보존 완료 · 단계별 저장 화면에서 계속하세요.'));say('보호 작업 예약 완료 · 자료 저장 전');}onSaved(res);return;}if(!alive())return;plan=null;body.replaceChildren(make('p','저장 및 서버 재확인 완료: '+res.view.person.display_name+' · '+res.view.person.group_name));say('저장 PASS');onSaved(res);
   }));save.disabled=true;
   function invalidate(){revision++;plan=null;save.disabled=true;result.replaceChildren();const isNew=mode.value==='REGISTER_PERSON';for(const el of [personId,name,gender,attendee])rows.get(el).hidden=!isNew;rows.get(person).hidden=isNew;}
   for(const el of rows.keys()){el.oninput=invalidate;el.onchange=invalidate;}invalidate();

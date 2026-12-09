@@ -25,6 +25,7 @@ export function createRosterLifecycleWriter({db,sdk,session,referenceReader,memb
  }
  async function options(){const g=session();guard(g);const [x,gs,c]=await Promise.all([referenceReader.load(),groups(g),get(g,cursor)]);guard(g);check(c?.ready===true,'INITIAL_REGISTRATION_INCOMPLETE');return {people:x.source.people.map(p=>({person_id:p.person_id,display_name:p.display_name,group_name:p.group_name})),groups:gs.filter(g=>g.active_state==='ACTIVE').map(g=>({group_id:g.group_id,group_name:g.group_name}))};}
  async function preview(request){const g=session();return planRosterLifecycle(await input(g,request,operationId()));}
+ async function revalidate(plan){const g=session();guard(g);check(plan?.actorUid===g.uid&&id(plan.operationId),'ROSTER_PLAN_STALE');const fresh=await planRosterLifecycle(await input(g,plan.request,plan.operationId));guard(g);check(same(fresh,plan),'ROSTER_PLAN_STALE');return fresh;}
  async function save(plan,{confirmed=false}={}){
   const g=session();guard(g);check(confirmed===true&&plan?.schema==='atasst-roster-lifecycle-preview-v1'&&plan.actorUid===g.uid&&id(plan.operationId),'ROSTER_SAVE_CONFIRMATION');
   const fresh=await planRosterLifecycle(await input(g,plan.request,plan.operationId));guard(g);check(same(fresh,plan),'ROSTER_PLAN_STALE');
@@ -57,5 +58,5 @@ export function createRosterLifecycleWriter({db,sdk,session,referenceReader,memb
   check(audit?.operationId===op&&audit.actor===g.uid&&audit.sourceSha===n.sourceRaw.sha256&&audit.membershipEpoch===n.membershipEpoch&&actual.sourceState.sha256===n.sourceRaw.sha256&&actual.sourceState.revision===n.sourceRevision&&actual.talkSha===n.talkSha&&actual.talkRevision===n.talkRevision&&membership.membershipEpoch===n.membershipEpoch&&membership.controlRevision===n.controlRevision&&plan.after.every(row=>membership.rows.some(v=>same(v,row))),'ROSTER_COMMIT_UNCONFIRMED');
   return {confirmed:true,operationId:op,view:membership};
  }
- return Object.freeze({options,preview,save});
+ return Object.freeze({options,preview,revalidate,save});
 }
