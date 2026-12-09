@@ -238,7 +238,7 @@ export function renderPhonePreparation(parent,client,session){
  const resetFiles=()=>{packet=null;inventory=null;reviewed=null;};file.onchange=evidenceFile.onchange=resetFiles;
  action('소속 이력 Excel 양식 다운로드',async()=>{
   if(!globalThis.AtSourceIntake105)throw Error('PHONE_EVIDENCE_UNAVAILABLE');
-  const blob=globalThis.AtSourceIntake105.exportMembershipEvidenceTemplate(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='AtAsst_최초_소속이력_v1.xlsx';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);return '전용 양식 다운로드 · 확인한 소속 이력만 입력하세요.';
+  const blob=globalThis.AtSourceIntake105.exportMembershipInputTemplate(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='AtAsst_최초_소속이력_v2.xlsx';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);return '전용 양식 다운로드 · 확인한 소속 이력만 입력하세요.';
  });
  action('원본과 등록 계획 사전 검토',async()=>{
   const chosen=file.files?.[0];if(!chosen||chosen.size>8*1024*1024)return '8MiB 이하의 비공개 자료를 선택하세요.';

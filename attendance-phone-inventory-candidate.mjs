@@ -47,11 +47,20 @@ export function buildRows(evidence,existing,actor,registeredAt){
 // Excel supplies evidence only. Trusted source and existing account inventory
 // remain from the separate private basis; never accept an Excel grant.
 export async function attachMembershipEvidence(inventory,workbook){
- check(inventory?.schema==='phone-private-inventory-v1'&&workbook?.schema==='atasst-membership-evidence-xlsx-v1'&&workbook.evidence,'PHONE_EVIDENCE_FORMAT');
+ check(inventory?.schema==='phone-private-inventory-v1'&&['atasst-membership-evidence-xlsx-v1','atasst-membership-input-xlsx-v2'].includes(workbook?.schema)&&workbook.evidence,'PHONE_EVIDENCE_FORMAT');
  const evidence=workbook.evidence,keys=['people','groups','memberships'];
  check(Object.keys(evidence).length===3&&keys.every(k=>Array.isArray(evidence[k])),'PHONE_EVIDENCE_FORMAT');
- const normalized=structuredClone(evidence);
+ let normalized=structuredClone(evidence);
  const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
+ // Pure input is a proposal, not proof. Match existing independently checked
+ // private evidence; never generate an evidence hash from an unverified row.
+ if(workbook.schema==='atasst-membership-input-xlsx-v2'){
+  check(inventory.evidence&&keys.every(k=>Array.isArray(inventory.evidence[k])),'PHONE_MEMBERSHIP_REVIEW_REQUIRED');
+  const strip=x=>({people:x.people,groups:x.groups,memberships:x.memberships.map(({evidence_sha256,...row})=>row)});
+  const sort=(key,rows)=>[...rows].sort((a,b)=>String(a[key]).localeCompare(String(b[key]))),ids=['person_id','group_id','membership_id'],expected=strip(inventory.evidence);
+  check(keys.every((k,i)=>JSON.stringify(stable(sort(ids[i],expected[k])))===JSON.stringify(stable(sort(ids[i],normalized[k])))),'PHONE_EVIDENCE_CONFLICT');
+  normalized=structuredClone(inventory.evidence);
+ }
  // A separately supplied existing evidence is not silently replaced.
  if(inventory.evidence)check(keys.every(k=>JSON.stringify(stable(inventory.evidence[k]))===JSON.stringify(stable(normalized[k]))),'PHONE_EVIDENCE_CONFLICT');
  const source=await globalThis.AtRealSource103.decode(inventory.raw);

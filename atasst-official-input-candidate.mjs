@@ -16,11 +16,11 @@ const weekend=t=>['주말','주말 집회','공개 강연','공개 강연 및 �
 const clone=x=>structuredClone(x);
 export function officialInputRegistry(intake=globalThis.AtSourceIntake105){
  check(intake?.PARTS?.length===6,'OFFICIAL_INPUT_SOURCE_REGISTRY');
- return [...intake.PARTS.map(p=>({id:p.id,filename:p.filename,schema:'atasst-initial-part-xlsx-v1'})),{id:'talk',filename:'05_공개강연.xlsx',schema:TALK_INPUT_SCHEMA},{id:'membership',filename:'06_소속이력.xlsx',schema:'atasst-membership-evidence-xlsx-v1'}];
+ return [...intake.PARTS.map(p=>({id:p.id,filename:p.filename,schema:'atasst-initial-part-xlsx-v2'})),{id:'talk',filename:'05_공개강연.xlsx',schema:TALK_INPUT_SCHEMA},{id:'membership',filename:'06_소속이력.xlsx',schema:'atasst-membership-input-xlsx-v2'}];
 }
 export function exportOfficialInputTemplate(id,intake=globalThis.AtSourceIntake105){
  check(officialInputRegistry(intake).some(p=>p.id===id),'OFFICIAL_INPUT_SCOPE');
- if(id==='membership')return intake.exportMembershipEvidenceTemplate();
+ if(id==='membership')return intake.exportMembershipInputTemplate();
  if(id!=='talk')return intake.exportInitialTemplate(id);
  return intake.workbook([['안내',[['schema',TALK_INPUT_SCHEMA],['spec_version','1.0'],['part','talk'],['주의','비공개 입력 전용 · 기존 이력 자동 삭제 금지 · 백업 파일 아님'],['topics','제목 목록은 1~194 완전 목록 · 최초 162개 사용 · TRUE/FALSE 텍스트'],['speakers','실제 확인된 외부 연사 ID · 이름과 회중 함께 확인'],['assignments','YYYY-MM-DD · LOCAL/EXTERNAL · SCHEDULED/HELD/CANCELLED · 실제 상태만 입력'],['review','기존 자료 변경은 별도 검토 · 강연 제목은 번호에서 조회 · 실시일은 자동 추정 금지']]],...TALK_SPECS.map(([name,key,cols])=>[name,[cols]])]);
 }
@@ -77,7 +77,7 @@ export async function planTalkInput(candidate,{source,current=null,confirmed=fal
 // IDs. Initial and additive update share the same file. Any changed identity
 // is blocked for explicit review via the existing management workflows.
 export async function planOfficialSourcePart(base,candidate,id,{intake=globalThis.AtSourceIntake105,initial=false}={}){
- check(intake.PARTS.some(p=>p.id===id)&&candidate?.import_schema==='atasst-initial-part-xlsx-v1'&&candidate.part===id,'OFFICIAL_SOURCE_PART');
+ check(intake.PARTS.some(p=>p.id===id)&&['atasst-initial-part-xlsx-v1','atasst-initial-part-xlsx-v2'].includes(candidate?.import_schema)&&candidate.part===id,'OFFICIAL_SOURCE_PART');
  const next=intake.mergeInitialPart(base??intake.blankInitialSource(),candidate,id);
  if(!initial){check(base,'OFFICIAL_SOURCE_BASE');const raw=await intake.envelope(next);return {data:JSON.parse(raw.payload_json),raw,writes:0};}
  return {data:next,writes:0};
