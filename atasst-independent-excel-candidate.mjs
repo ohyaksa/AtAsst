@@ -36,7 +36,8 @@ export function createIndependentExcelCandidate({reader,session,enabled=false,in
    const {x,sha}=await snapshot(g,period,scope);
    const c=input instanceof ArrayBuffer?await intake.readXlsx(input,scope,{independent:true}):input;
    const official=['atasst-initial-part-xlsx-v1','atasst-initial-part-xlsx-v2'].includes(c?.import_schema);
-   check(c?.part===scope&&(official||c.import_schema==='atasst-excel-design-v2')&&c.independentBinding?.month===period&&c.independentBinding.digest===sha,'INDEPENDENT_EXCEL_STALE_OR_NOT_MONTH_EXPORT');
+   const unbound=c?.import_schema==='atasst-initial-part-xlsx-v2'&&!c.independentBinding;
+   check(c?.part===scope&&(official||c.import_schema==='atasst-excel-design-v2')&&(unbound?structuralOnly===true:c.independentBinding?.month===period&&c.independentBinding.digest===sha),'INDEPENDENT_EXCEL_STALE_OR_NOT_MONTH_EXPORT');
    const old=intake.partData(x,scope).appointments,ctx={people:x.people,meetingDates:x.meeting_dates};
    let incoming;
    if(official){
@@ -52,7 +53,7 @@ export function createIndependentExcelCandidate({reader,session,enabled=false,in
     check(Array.isArray(v)&&v.length===talks.length&&eq(v.map(talkKey).sort(),talks.map(talkKey).sort())&&v.every(a=>a.legacy_title===undefined||talks.some(t=>t.date===a.date&&t.title===a.legacy_title)),'INDEPENDENT_EXCEL_PUBLIC_TALK_CHANGE');
    }
    const a=inventory(old,row=>key(row,scope)),b=inventory(incoming,row=>key(row,scope));
-   const removed=[...a].filter(([k])=>!b.has(k)).map(([,v])=>v),added=[...b].filter(([k])=>!a.has(k)).map(([,v])=>v);
+   const removed=unbound?[]:[...a].filter(([k])=>!b.has(k)).map(([,v])=>v),added=[...b].filter(([k])=>!a.has(k)).map(([,v])=>v);
    const again=await snapshot(g,period,scope);guard(g);check(n===generation&&again.sha===sha,'INDEPENDENT_EXCEL_STALE');
    if(!removed.length&&!added.length)return {state:'UNCHANGED',writes:0};
    if(structuralOnly===true){
