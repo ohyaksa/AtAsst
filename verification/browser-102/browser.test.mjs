@@ -374,7 +374,7 @@ try{
     await btn('MASTER 검토 완료').onclick();const reviewed=ui.current().reviewed&&!btn('검토한 자료 저장').disabled&&saves===0;
     await btn('검토한 자료 저장').onclick();const applied=saves===1&&ui.current().progress?.ready===false;
     await btn('등록 계속').onclick();const completed=continues===1&&ui.current().progress?.ready===true&&host.innerText.includes('최초 등록 완료');
-    ui.clear();host.replaceChildren();ui.render(host);for(let i=0;i<20&&!ui.current().registrationChecked;i++)await new Promise(r=>setTimeout(r,0));const autoRecovered=ui.current().progress?.ready===true&&host.querySelectorAll('input[type=file]').length===0&&host.innerText.includes('Excel 재선택이 필요하지 않습니다.');assert.equal(autoRecovered,true);
+    ui.clear();host.replaceChildren();ui.render(host);for(let i=0;i<20&&!ui.current().registrationChecked;i++)await new Promise(r=>setTimeout(r,0));const autoRecovered=ui.current().progress?.ready===true&&host.querySelectorAll('input[type=file]').length===0&&host.innerText.includes('Excel 재선택이 필요하지 않습니다.');if(!autoRecovered)throw Error('FIRST_REGISTRATION_AUTO_RECOVERY_UI');
     live=false;const logout=ui.current()===null;return {emptyBlocked,noRead,selected:result.selected,reads,counts:result.report?.counts?.vehicles===1&&result.report?.counts?.topics===194&&result.report?.counts?.memberships===1,displayed,saveBlocked,reviewed,applied,completed,logout};
    }finally{window.confirm=prevConfirm;ui.clear();host.remove();}
   });assert.deepEqual(firstPhone,{emptyBlocked:true,noRead:true,selected:8,reads:1,counts:true,displayed:true,saveBlocked:true,reviewed:true,applied:true,completed:true,logout:true});pass('phone-only actual eight-XLSX UI through review, mocked save and progress, no external JSON');
