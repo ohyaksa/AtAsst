@@ -74,7 +74,7 @@ export function maintenanceRosterApplyRules(){
    let f=raFence();let c=raCurrent();
    return ppMaster() && raOwned(f) && c.actorUid==request.auth.uid && path==raPath(c) && c.next<5;
   }
-  match /maintenanceFence/current{allow update: if raBeginFence(resource.data,request.resource.data);}
+  match /maintenanceFence/current{allow update: if resource.data.phase=='REVIEWED' && request.resource.data.phase=='APPLYING' && raBeginFence(resource.data,request.resource.data);}
   match /maintenanceRosterState/{j}{
    allow get: if ppMaster() && request.auth.uid==raFence().actorUid && j==raFence().jobId;
    allow create: if raStart(request.resource.data,j);

@@ -34,10 +34,10 @@ export function maintenanceRosterPublicationRules(){
   function rpRelease(f,n,a,c){
    let e=get(ppEpoch()).data;let r=get(rpReceipt(c.jobId)).data;
    return ppMaster() && rpOwned(f,c) && f.phase=='VERIFYING' && mfFenceShape(n) && n.phase=='IDLE' && n.jobId==null && n.actorUid==null && n.version==f.version+1 &&
-    rpEpochAfter(a,c,e) && rpPublished(a,c) && r.jobId==c.jobId && r.actorUid==f.actorUid && r.planSha==c.planSha && r.rootHash==c.rootHash && r.publicationSha==c.publicationSha && r.sourceSha==c.nextSourceSha && r.sourceRevision==a.sourceRevision+1 && r.talkSha==a.talkSha && r.talkRevision==a.talkRevision+1 && r.membershipEpoch==e.version && r.controlRevision==c.controlAfter;
+    rpEpochAfter(a,c,e) && rpPublished(a,c) && r.schema=='atasst-roster-maintenance-receipt-v1' && r.jobId==c.jobId && r.actorUid==f.actorUid && r.planSha==c.planSha && r.membershipEpoch==e.version;
   }
   function rpTyped(path){let c=raCurrent();return rpRead() && raFence().phase=='VERIFYING' && (path==raCtrl(c.personId) || path==raMember(c.newMembershipId) || path==raProj(c.personId,c.newMembershipId) || (raRegister(c)?path==raPerson(c.personId) || path==raPart(c.personId):path==raMember(c.oldMembershipId) || path==raProj(c.personId,c.oldMembershipId)));}
-  match /maintenanceFence/current{allow update: if rpPublishFence(resource.data,request.resource.data,raCurrent(),rpJob()) || rpRelease(resource.data,request.resource.data,rpJob(),raCurrent());}
+  match /maintenanceFence/current{allow update: if (resource.data.phase=='APPLYING' && request.resource.data.phase=='VERIFYING' && rpPublishFence(resource.data,request.resource.data,raCurrent(),rpJob())) || (resource.data.phase=='VERIFYING' && request.resource.data.phase=='IDLE' && rpRelease(resource.data,request.resource.data,rpJob(),raCurrent()));}
   match /sourceImportState/current{allow get: if rpRead();allow update: if rpSource(rpJob(),raCurrent(),resource.data,request.resource.data);}
   match /sourceImportBatches/{d}{allow get: if rpRead() && d in [rpJob().sourceSha,raCurrent().nextSourceSha];allow create: if rpBatch(rpJob(),raCurrent(),d,request.resource.data);}
   match /publicTalkState/current{allow get: if rpRead();allow update: if rpTalk(rpJob(),raCurrent(),resource.data,request.resource.data);}
