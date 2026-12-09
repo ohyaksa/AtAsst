@@ -254,6 +254,15 @@ try{
    try{await planTalkInput({...c,topics:[],speakers:[{...speaker,name:'different'}],assignments:[]},{source,current:old,operationId:'test5',confirmed:true,decide:()=>true});}catch{changedSpeaker=true;}
    return {parsed,noConfirm,wrongMenu,changedSpeaker,history:changed.state.history.length===2&&changed.state.history[0].status==='SCHEDULED'&&changed.state.assignments[0].status==='HELD',preserved:JSON.stringify(empty.state)===JSON.stringify(old)&&JSON.stringify(kept.state)===JSON.stringify(old),readOnly:init.writes===0&&init.operationalWriteAllowed===false};
   });assert.deepEqual(officialInputs,{parsed:8,noConfirm:true,wrongMenu:true,changedSpeaker:true,history:true,preserved:true,readOnly:true});pass('official eight input scopes, explicit talk review and preserved history');
+  const pureInput=await page.evaluate(async()=>{
+   const a=AtSourceIntake105,cols=['date','meeting_type','person_id','assignment_text'],rows=[['2027-01-03','주말 집회','p1','사회']],book=(scope,columns=cols)=>a.workbook([['안내',[['schema','atasst-initial-part-xlsx-v2'],['spec_version','2.0'],['part',scope]]],['임명표',[columns,...rows]]]);
+   const parsed=await a.readXlsx(await book('program_weekend').arrayBuffer(),'program_weekend',{initialOnly:true});
+   const prior=a.blankInitialSource();prior.appointments=[{date:rows[0][0],meeting_type:rows[0][1],person_id:'p1',assignment_text:'사회',source_row:99,source_column:8}];
+   const merged=a.mergeInitialPart(prior,parsed,'program_weekend');
+   let extra=false;try{await a.readXlsx(await book('program_weekend',[...cols,'source_row']).arrayBuffer(),'program_weekend',{initialOnly:true});}catch{extra=true;}
+   const other=await a.readXlsx(await a.exportInitialTemplate('other').arrayBuffer(),'other',{initialOnly:true});
+   return {oldPreserved:JSON.stringify(merged.appointments)===JSON.stringify(prior.appointments),generated:parsed.appointments[0].source_row===1&&parsed.appointments[0].source_column===1,extra,other:other.source_files.length===0,noSource:a.PURE_INPUT_SPECS.every(([,k,c])=>!c.some(x=>x.startsWith('source_')))};
+  });assert.deepEqual(pureInput,{oldPreserved:true,generated:true,extra:true,other:true,noSource:true});pass('pure input v2 four appointment fields, old coordinates preserved, source columns rejected');
 
 
   const soundMerge=await page.evaluate(async()=>{

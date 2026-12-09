@@ -25,8 +25,8 @@ export function createIndependentExcelCandidate({reader,session,enabled=false,in
  }
  async function exportMonth(period,scope){
   const g=session();guard(g);const n=generation,{x,sha}=await snapshot(g,period,scope);
-  const spec=intake.SPECS.find(([,k])=>k==='appointments'),rows=intake.partData(x,scope).appointments;
-  const blob=intake.workbook([['안내',[['schema','atasst-initial-part-xlsx-v1'],['part',scope],['spec_version','1.0'],['independent_month',period],['independent_digest',sha],['주의','공식 ID 기반 월별 임명표 · 기준 해시 변경 금지 · 누락은 자동 삭제하지 않음 · 공개 강연은 05 파일에서 별도 관리']]], [spec[0],[spec[2],...rows.map(row=>spec[2].map(k=>String(row[k]??'')))]]]);
+  const spec=intake.PURE_INPUT_SPECS.find(([,k])=>k==='appointments'),rows=intake.partData(x,scope).appointments;
+  const blob=intake.workbook([['안내',[['schema','atasst-initial-part-xlsx-v2'],['part',scope],['spec_version','2.0'],['independent_month',period],['independent_digest',sha],['주의','공식 ID 기반 월별 임명표 · 기준 해시 변경 금지 · 누락은 자동 삭제하지 않음 · 공개 강연은 05 파일에서 별도 관리']]], [spec[0],[spec[2],...rows.map(row=>spec[2].map(k=>String(row[k]??'')))]]]);
   const after=await snapshot(g,period,scope);guard(g);check(n===generation&&after.sha===sha,'INDEPENDENT_EXCEL_STALE');
   return {blob,month:period,scope,digest:sha,filename:'AtAsst_'+period+'_'+scope+'.xlsx'};
  }
@@ -35,7 +35,7 @@ export function createIndependentExcelCandidate({reader,session,enabled=false,in
   try{
    const {x,sha}=await snapshot(g,period,scope);
    const c=input instanceof ArrayBuffer?await intake.readXlsx(input,scope,{independent:true}):input;
-   const official=c?.import_schema==='atasst-initial-part-xlsx-v1';
+   const official=['atasst-initial-part-xlsx-v1','atasst-initial-part-xlsx-v2'].includes(c?.import_schema);
    check(c?.part===scope&&(official||c.import_schema==='atasst-excel-design-v2')&&c.independentBinding?.month===period&&c.independentBinding.digest===sha,'INDEPENDENT_EXCEL_STALE_OR_NOT_MONTH_EXPORT');
    const old=intake.partData(x,scope).appointments,ctx={people:x.people,meetingDates:x.meeting_dates};
    let incoming;
