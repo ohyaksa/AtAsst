@@ -1,0 +1,19 @@
+name: AtAsst roster materialization plan A
+on:
+  push:
+    paths:
+      - 'atasst-roster-materialization-candidate.mjs'
+      - 'verification/first-registration/roster-materialization.test.mjs'
+      - '.github/workflows/atasst-roster-materialization.yml'
+permissions:
+  contents: read
+jobs:
+  focused-plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test verification/first-registration/roster-materialization.test.mjs
