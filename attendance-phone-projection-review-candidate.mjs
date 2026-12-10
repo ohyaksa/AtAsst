@@ -2,6 +2,7 @@
 // A successful comparison does not authorize publication or replace Rules.
 import {createPublicTalkReaderCandidate} from './atasst-public-talk-ui-candidate.mjs';
 import {createDirectReferenceReaderCandidate} from './atasst-reference-direct-reader-candidate.mjs';
+import {buildDayDisplay} from './atasst-day-display-candidate.mjs';
 import {projectAttendanceSourceCandidate} from './attendance-source-projection-candidate.mjs';
 import {buildHistoricalManifestCandidate} from './attendance-historical-manifest-candidate.mjs';
 import {reconstructTypedAppointmentDay} from './atasst-typed-appointment-replay-candidate.mjs';
@@ -47,6 +48,8 @@ async function reproduce({db,sdk,day,uid,stillCurrent=()=>true,requirePublished,
  }
  const typed=existingTyped??{schema:'atasst-typed-appointment-day-lab-v1',day,meetingType,sourceSha:p.fullSourceSha,sourceRevision:p.fullSourceRevision,membershipEpoch:p.membershipEpoch,rosterIds:manifest.manifest.roster_ids,editableIds,rows,claims,revision:0,lastOperationId:null,appliedRevision:0};
  check(typed.membershipEpoch===p.membershipEpoch&&(!requirePublished||typed.revision===envelope.appointmentRevision&&typed.lastOperationId===envelope.appointmentOperation),'PHONE_PROJECTION_APPOINTMENT');
+ const display=registeredSource?await buildDayDisplay(plan.raw,p,manifest.manifest):null;
+ if(registeredSource&&requirePublished)check(same(await read('attendanceDayDisplay',p.receiptId),display),'PHONE_REGISTERED_DISPLAY_MISMATCH');
  const candidateEnvelope={binding:p,appointmentRevision:typed.revision,appointmentOperation:typed.lastOperationId,...(registeredSource?{sourceMode:'MASTER_REGISTERED',preparedBy:envelope?.preparedBy??uid,talkSha:snapshot.talkSha,talkRevision:snapshot.talkRevision}:{})};
  if(registeredSource&&requirePublished)check(same(envelope,candidateEnvelope),'PHONE_REGISTERED_REVIEW_BINDING');
  const roster=snapshot.source.people,byGroup=new Map(groups.map(g=>[g.id,g.data])),byPerson=new Map(roster.map(p=>[p.person_id,new Map()]));
@@ -65,7 +68,7 @@ async function reproduce({db,sdk,day,uid,stillCurrent=()=>true,requirePublished,
  const [head,l,e,g,a,t,existing]=await Promise.all([registeredSource?reader.load():read('excelReferenceLab','current'),read('sourceImportState','current'),read('sparkMembershipEpoch','current'),read('sparkSourceActivity','current'),read('phonePreparationDays',day),read('typedAppointmentDaysLab',p.fullSourceSha+'_'+day),read('attendanceMeetingDays',day)]);
  guard();const headMatches=registeredSource?head?.sourceState?.sha256===p.fullSourceSha&&head.sourceRevision===p.fullSourceRevision&&head.talkSha===snapshot.talkSha&&head.talkRevision===snapshot.talkRevision&&same(initial,await readRegistration())&&legacy.sha256===p.fullSourceSha&&legacy.revision===p.fullSourceRevision:head?.sourceSha===p.fullSourceSha&&head.sourceRevision===p.fullSourceRevision;check(headMatches&&same(l,legacy)&&same(e,epoch)&&same(g,gate)&&same(a,envelope)&&same(t,existingTyped)&&!existing,'PHONE_PROJECTION_FENCE');
  const result={day,verified:true,sourceMode:registeredSource?'MASTER_REGISTERED':'PHYSICAL_REFERENCE',projectionSha:plan.raw.sha256,manifestSha:manifest.manifestSha,receiptId:p.receiptId,appointmentRevision:typed.revision,appointmentOperation:typed.lastOperationId,authorityVerified:false};
- return requirePublished?result:{...result,reviewOnly:true,publicationAllowed:false,batch:plan.raw,anchor:expectedAnchor,typed,envelope:candidateEnvelope};
+ return requirePublished?result:{...result,reviewOnly:true,publicationAllowed:false,batch:plan.raw,anchor:expectedAnchor,typed,envelope:candidateEnvelope,...(registeredSource?{display}:{})};
 }
 
 export const verifyPhoneDayProposal=args=>reproduce({...args,requirePublished:true});

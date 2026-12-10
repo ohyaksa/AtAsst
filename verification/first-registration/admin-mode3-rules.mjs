@@ -7,6 +7,12 @@ export function adminMode3Rules(){
  if(s.split(anchor).length!==2||s.split(old).length!==2)throw Error('ADMIN_MODE3_ANCHOR');
  s=s.replace(old,"aiRosterShape(resource.data) && (aiOpen(m,r,'mode2') || aiOpen(m,r,'mode3'))");
  return s.replace(anchor,()=>`
+  function aiDisplay(x,h){
+   let m='meeting-'+x.day;let r='rev-1';let v=get(rv(m,r)).data;
+   return x.schema=='atasst-day-display-v1' && x.receiptId==h && x.sourceSha==v.source_sha256 && h==v.projected_source_receipt_id &&
+    x.people.keys().toSet()==v.roster_ids.toSet() && x.seats.keys().toSet()==v.seat_ids.toSet() && (aiOpen(m,r,'mode2')||aiOpen(m,r,'mode3'));
+  }
+  match /attendanceDayDisplay/{h}{allow get: if mfNormalRead() && aiAuthorized() && aiDisplay(resource.data,h);}
   match /attendanceMeetings/{m}/attendanceRevisions/{r}/modeObservations/mode3{
    allow get: if mfNormalRead() && aiAuthorized() && aiOpen(m,r,'mode3');
    allow create: if mfNormalWrite() && aiAuthorized() && aiOpen(m,r,'mode3') && countsShape(request.resource.data,m,r,'mode3') && request.resource.data.revision==1;

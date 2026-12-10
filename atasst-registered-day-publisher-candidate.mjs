@@ -12,7 +12,7 @@ export function createRegisteredDayPublisher({db,sdk,session,canWrite=()=>true,e
  async function publish(review,{confirmed=false}={}){
   const g=session();guard(g);check(confirmed===true&&review?.sourceMode==='MASTER_REGISTERED'&&review?.envelope?.preparedBy===g.uid&&review.verified===true,'REGISTERED_DAY_CONFIRMATION');
   const fresh=await preview(review.day);check(eq(fresh,review),'REGISTERED_DAY_REVIEW_CHANGED');
-  const {batch,anchor,typed,envelope}=fresh,p=envelope.binding,paths=[ref('attendanceProjectedBatches',p.projectionSha),ref('sparkManifestVersions',p.manifestSha),ref('typedAppointmentDaysLab',p.fullSourceSha+'_'+p.day),ref('phonePreparationDays',p.day)],values=[{...batch,preparedDay:p.day},anchor,typed,envelope];
+  const {batch,anchor,typed,envelope,display}=fresh,p=envelope.binding,paths=[ref('attendanceProjectedBatches',p.projectionSha),ref('sparkManifestVersions',p.manifestSha),ref('typedAppointmentDaysLab',p.fullSourceSha+'_'+p.day),ref('phonePreparationDays',p.day),ref('attendanceDayDisplay',p.receiptId)],values=[{...batch,preparedDay:p.day},anchor,typed,envelope,display];
   const baselines=[ref('sourceImportState','current'),ref('publicTalkState','current'),ref('sparkMembershipEpoch','current'),ref('sparkSourceActivity','current'),ref('phonePreparationState','bootstrap'),ref('attendanceMeetingDays',p.day),ref('excelReferenceLab','current')];
   const ticket=ref('registeredDayPending',p.day),ticketValue={...envelope,schema:'atasst-registered-day-pending-v1'};
   async function baseline(){
@@ -31,6 +31,7 @@ export function createRegisteredDayPublisher({db,sdk,session,canWrite=()=>true,e
   await step(ticket,ticketValue,'TICKET');
   for(let i=0;i<3;i++)await step(paths[i],values[i],['PROJECTION','MANIFEST','APPOINTMENTS'][i]);
   await baseline();
+  await step(paths[4],values[4],'DISPLAY');
   await step(paths[3],values[3],'ENVELOPE');
   await baseline();
   const after=await Promise.all(paths.map(r=>read(g,r)));check(after.every((x,i)=>eq(x,values[i])),'REGISTERED_DAY_READBACK');

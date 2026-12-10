@@ -89,6 +89,13 @@ export function registeredDayPublicationRules(){
    return rdPublisher() && !('schema' in a) && k.schema=='atasst-registered-day-pending-v1' && k.binding==a.binding && k.appointmentRevision==a.appointmentRevision && k.appointmentOperation==a.appointmentOperation && k.preparedBy==a.preparedBy && k.sourceMode==a.sourceMode && k.talkSha==a.talkSha && k.talkRevision==a.talkRevision && rdReady(a,d) && rdPendingGate(p) && get(rdBatch(p.projectionSha)).data.sha256==p.projectionSha && h.manifest_sha256==p.manifestSha && t.sourceSha==p.fullSourceSha && t.rosterIds==h.manifest.roster_ids;
   }
   function rdCompanion(d,a){return rdPublisher() && a.schema=='atasst-registered-day-pending-v1' && a.sourceMode=='MASTER_REGISTERED' && a.preparedBy==request.auth.uid && a.binding.day==d && !exists(rdEnvelope(d));}
+  function rdDisplay(x,h){
+   let a=get(rdTicket(x.day)).data;let p=a.binding;let m=get(rdManifest(p.manifestSha)).data.manifest;
+   return rdCompanion(x.day,a) && x.keys().hasOnly(['schema','day','receiptId','sourceSha','people','seats']) && x.schema=='atasst-day-display-v1' &&
+    h==x.receiptId && h==p.receiptId && x.sourceSha==p.projectionSha && x.people is map && x.seats is map &&
+    x.people.keys().toSet()==m.roster_ids.toSet() && x.seats.keys().toSet()==m.seat_ids.toSet();
+  }
+  match /attendanceDayDisplay/{h}{allow get: if mfNormalRead() && ppMaster();allow create: if rdDisplay(request.resource.data,h);allow list,update,delete: if false;}
   match /registeredDayPending/{d}{allow get: if ppMaster() && mfNormalRead();allow create: if rdPublisher() && request.resource.data.schema=='atasst-registered-day-pending-v1' && rdReady(request.resource.data,d) && rdTicketCurrent(request.resource.data);allow list,update,delete: if false;}
   match /phonePreparationDays/{d}{allow create: if rdNewEnvelope(d,request.resource.data);}
   // The content-addressed artifacts have no embedded day in the raw source

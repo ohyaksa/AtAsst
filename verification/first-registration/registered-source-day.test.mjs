@@ -48,6 +48,7 @@ test('direct registered source day candidate without physical reference store',a
  assert.equal((await get('phonePreparationDays/'+today)),undefined);
  const publisher=createRegisteredDayPublisher(common);await assertFails(sdk.setDoc(ref('attendanceProjectedBatches/'+candidate.batch.sha256),{...candidate.batch,preparedDay:today}));
  const saved=await publisher.publish(candidate,{confirmed:true});
+ const display=await get('attendanceDayDisplay/'+saved.receiptId);assert.deepEqual(display,candidate.display);assert.deepEqual(Object.keys(display.people.p1).sort(),['display_name','gender']);assert.equal(Object.hasOwn(display,'appointments'),false);await assertFails(sdk.updateDoc(ref('attendanceDayDisplay/'+saved.receiptId),{sourceSha:'0'.repeat(64)}));
  await assertFails(sdk.updateDoc(ref('registeredDayPending/'+today),{preparedBy:'foreign'}));
  await assertFails(sdk.updateDoc(ref('attendanceProjectedBatches/'+candidate.batch.sha256),{payload_json:'{}'}));
  const replay=await publisher.publish(await publisher.preview(today),{confirmed:true});assert.equal(replay.receiptId,saved.receiptId);assert.equal(saved.state,'PENDING_INDEPENDENT_REVIEW');assert.equal(saved.meetingOpened,false);assert.equal((await get('phonePreparationDays/'+today)).preparedBy,uid);assert.equal(await get('attendanceMeetingDays/'+today),undefined);assert.equal(await get('attendanceProjectedDays/'+today),undefined);
