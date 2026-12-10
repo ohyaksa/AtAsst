@@ -24,6 +24,8 @@ let phoneMenu=null,firstRegistrationUI=null,registeredDayMenu=null;
 const referenceExcelLab=false;
 const archiveLab=false; // loopback demo only; no live archive endpoint
 const localRelease=false; // replaced only in the allowlisted loopback server response
+const adminReadLab=localRelease&&false; // explicitly isolated, never production
+let adminReadMenu=null,adminView=null;
 const registeredLifecycleLab=localRelease&&masterFirstRegistrationLab&&registeredDayLab;
 const lifecycleLab=localRelease&&false; // explicit loopback-only gate, never enabled in production
 const project = localRelease?"demo-atasst-draft-010":"atasst-auth-test-2026";
@@ -183,6 +185,7 @@ function render(){
  renderedKey=page==="attendance"?"attendance-"+mode:page==="settings"?"settings-"+(settingsMenu?.section()??"home"):page;const scroll=viewPositions.get(renderedKey)??0;
  document.body.classList.toggle("at-verified",verified);document.body.dataset.attendanceMode=String(mode);
  try{
+ if(adminView&&adminReadMenu){state.textContent='ADMIN · 서버 확인 · 읽기 전용';nav.replaceChildren();panel.replaceChildren();adminReadMenu.render(panel);return;}
  state.textContent=verified?"MASTER_ADMIN · 본인 서버 조회 확인":"비로그인 · 로컬 집계";
  nav.replaceChildren();
  for(const [key,label] of [["attendance","참석관리"],["appointments","임명관리"],["vehicles","차량관리"],["statistics","통계"],["settings","설정"]]){
@@ -327,7 +330,22 @@ try {
  const db=dbSdk.getFirestore(app);
  if(localRelease)dbSdk.connectFirestoreEmulator(db,"127.0.0.1",8080);
  let busy=false;
- let approvedUid=null;
+ let approvedUid=null,adminClient=null,adminStop=null;
+ function clearAdmin(){adminStop?.();adminStop=null;adminReadMenu?.clear();adminClient?.clear();adminView=null;}
+ if(adminReadLab){
+  const [{createAdminAttendanceReadCandidate},{createAdminReadMenu}]=await Promise.all([import('./atasst-admin-attendance-read-candidate.mjs'),import('./atasst-admin-read-menu-candidate.mjs')]);
+  adminClient=createAdminAttendanceReadCandidate({db,sdk:dbSdk,auth,authSdk,enabled:true});
+  adminReadMenu=createAdminReadMenu({client:adminClient,session:()=>{const a=adminView;return {same:()=>!!a&&a===adminView&&auth.currentUser?.uid===a.uid};},make,button:trialButton,refresh:render});
+  adminDetails.hidden=false;adminDetails.querySelector('summary').textContent='ADMIN 성명 로그인';adminDetails.querySelector('p.hint').textContent='등록된 일반 운영자 계정으로 로그인합니다. 현재 격리 조회판입니다.';adminName.value='';adminLogin.textContent='ADMIN 로그인';document.getElementById('password-test').hidden=true;
+  const hide=()=>{if(adminView)adminReadMenu.invalidate('서버 명단을 다시 조회하세요.');};
+  window.addEventListener('offline',hide);document.addEventListener('visibilitychange',()=>{if(document.hidden)hide();});
+ }
+ function activateAdmin(a){
+  if(!adminClient||auth.currentUser?.uid!==a.uid)throw Error('ADMIN_SESSION_CHANGED');
+  clearAdmin();adminView=a;setVerified(false);adminDetails.open=false;show('ADMIN 로그인 · 허용된 명단만 조회 가능');
+  // A denied account read, changed account or cached snapshot clears displayed rows.
+  let initial=true;adminStop=dbSdk.onSnapshot(dbSdk.doc(db,'userAccounts',a.uid),{includeMetadataChanges:true},snap=>{if(adminView!==a)return;if(snap.metadata.fromCache||snap.metadata.hasPendingWrites){adminReadMenu.invalidate('서버 계정 확인 필요');return;}if(!snap.exists()){clearAdmin();render();return;}if(initial){initial=false;return;}adminReadMenu.invalidate('계정 변경 · 서버 권한 재확인 필요');},()=>{if(adminView===a){clearAdmin();render();show('ADMIN 권한 확인 실패 · 보호 기능 차단');}});
+ }
  settingsCheck=async()=>{
   const uid=approvedUid,user=auth.currentUser,epoch=settingsEpoch;
   const same=()=>verified&&settingsEpoch===epoch&&approvedUid===uid&&auth.currentUser?.uid===uid;
@@ -514,6 +532,7 @@ try {
   busy=true;controls();show("기존 로그인 복원 · 서버 권한 확인 중...");
   try{
    const token=await authSdk.getIdTokenResult(user,true);
+   if(adminClient&&token.signInProvider==='password'){activateAdmin(await adminClient.current());return;}
    if(auth.currentUser!==user||token.signInProvider!=="google.com")throw Error("NOT_APPROVED");
    const snap=await dbSdk.getDocFromServer(dbSdk.doc(db,"userAccounts",user.uid));
    if(auth.currentUser!==user||!snap.exists()||!approved(user,token,snap.data()))throw Error("NOT_APPROVED");
@@ -526,18 +545,19 @@ try {
   }finally{busy=false;controls();}
  }
  authSdk.onAuthStateChanged(auth,user=>{
+  if(adminView&&user?.uid!==adminView.uid){clearAdmin();render();}
   if(verified&&(!user||user.uid!==approvedUid)){
    approvedUid=null;setVerified(false);show("인증 상태 변경 · 보호 기능 차단");
   }
   controls();
-  if(user&&!verified&&!busy)void restoreSession(user);
+  if(user&&!verified&&!adminView&&!busy)void restoreSession(user);
  });
  function controls() {
   login.disabled=busy||!!auth.currentUser;logout.disabled=busy||!auth.currentUser;
   const blocked=busy||!!auth.currentUser;adminName.disabled=blocked;adminPassword.disabled=blocked;adminLogin.disabled=blocked;adminNew.disabled=blocked;adminConfirm.disabled=blocked;adminChange.disabled=blocked;
   if(verified){adminDetails.open=false;adminPassword.value="";adminNew.value="";adminConfirm.value="";adminShow("MASTER_ADMIN 로그인 중 · ADMIN 시험 잠금");}
  }
- adminShow("가상 ADMIN 인증 시험 준비 완료");
+ adminShow(adminClient?'ADMIN 로그인 준비 완료':'가상 ADMIN 인증 시험 준비 완료');
  show(auth.currentUser?"기존 로그인 확인 중...":"Firebase 설정 확인 완료\n설정 경로: "+configSource+"\nGoogle 로그인 대기");
  controls();
  login.addEventListener("click",async()=>{
@@ -571,7 +591,9 @@ try {
   if(busy||auth.currentUser||verified)return;
   let password=adminPassword.value;adminPassword.value="";
   if(!password||password.length>128){adminShow("현재 비밀번호를 입력하세요.");return;}
-  const name=adminName.value;busy=true;controls();let stage="성명 변환";let report=[];let passed=false;
+  const name=adminName.value;
+  if(adminClient){busy=true;controls();try{await authSdk.setPersistence(auth,authSdk.browserLocalPersistence);const a=await adminClient.signIn(name,password);activateAdmin(a);adminShow('서버 계정 확인 완료');}catch{clearAdmin();render();adminShow('ADMIN 로그인 또는 권한 확인 실패');}finally{password='';busy=false;controls();}return;}
+  busy=true;controls();let stage="성명 변환";let report=[];let passed=false;
   const deny=async(path)=>{try{await dbSdk.getDocFromServer(dbSdk.doc(db,...path));return false;}catch(e){if(e?.code==="permission-denied")return true;throw e;}};
   try {
    await authSdk.setPersistence(auth,authSdk.inMemoryPersistence);
@@ -601,7 +623,7 @@ try {
   }
  });
  adminChange.addEventListener("click",async()=>{
-  if(busy||auth.currentUser||verified)return;
+  if(adminClient||busy||auth.currentUser||verified)return;
   let old=adminPassword.value,next=adminNew.value,again=adminConfirm.value;
   if(!old||next!==again||next.length<6||next.length>128||next===old){passwordStatus.textContent="현재 비밀번호 및 서로 일치하는 신규 6자 이상 비밀번호를 입력하세요. 기존과 달라야 합니다.";return;}
   if(!confirm("가상관리자의 실제 Firebase 비밀번호를 변경하고 이전 비밀번호를 시험합니다. 계속할까요?"))return;
@@ -612,7 +634,7 @@ try {
   finally{old="";next="";approvedUid=null;setVerified(false);busy=false;controls();}
  });
  logout.addEventListener("click",async()=>{
-  if(busy||registeredDayMenu?.current().busy||maintenanceClient?.isBusy()||draftBridge?.current().busy||lifecycleMenu?.current().busy)return;if(unsavedInput()){warnVibration();if(!confirm("저장하지 않은 참석 입력이 있습니다. 로그아웃할까요?"))return;}busy=true;approvedUid=null;setVerified(false);controls();
+  if(busy||registeredDayMenu?.current().busy||maintenanceClient?.isBusy()||draftBridge?.current().busy||lifecycleMenu?.current().busy)return;if(unsavedInput()){warnVibration();if(!confirm("저장하지 않은 참석 입력이 있습니다. 로그아웃할까요?"))return;}busy=true;approvedUid=null;clearAdmin();setVerified(false);controls();
   try{await authSdk.signOut(auth);show("로그아웃: PASS\nGoogle 로그인 대기");}
   catch(e){show("로그아웃 실패: "+errorCode(e)+"\n페이지를 닫으세요.");}
   finally{busy=false;controls();}
