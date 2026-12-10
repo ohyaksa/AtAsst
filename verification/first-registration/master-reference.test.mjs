@@ -58,6 +58,17 @@ test('post-registration official talk and future appointment updates retain prev
  assert.equal((await get('publicTalkVersionBatches',talkRaw.sha256)).payload_json,talkRaw.payload_json);
  assert.equal((await get('publicTalkCommitEvents','2')).talk_revision,2);assert.equal((await get('publicTalkCommitEvents','3')).schema,'atasst-reference-rebind-v1');
  await assertFails(sdk.updateDoc(ref('publicTalkVersionBatches',talkRaw.sha256),{payload_json:'tampered'}));
+ // New direct registered monthly view and edit: a sorted display must not
+ // change the original row index or overwrite another duty.
+ const m=await client.reader.month('2027-01');assert.equal(m.registeredSource,true);
+ const index=m.appointments.findIndex(x=>x.date===future&&x.assignment_text==='사회');
+ const args={period:m.month,index,revision:m.revision,sourceSha:m.sourceSha,expected:m.appointments[index],personId:'p1',assignment:'사회',confirmed:true};
+ await assert.rejects(client.reader.updateAppointment({...args,index:0,expected:m.appointments[0]}),/STALE_OR_PAST/);
+ await assert.rejects(client.reader.updateAppointment({...args,assignment:'변경 역할'}),/PERSON_OR_ROLE/);
+ const edited=await client.reader.updateAppointment(args);assert.equal(edited.sourceRevision,3);
+ const month=await client.reader.month(m.month);assert.equal(month.appointments[index].person_id,'p1');assert.equal(month.appointments.find(x=>x.assignment_text==='실내 안내').person_id,'p1');assert.equal(month.appointments.find(x=>x.date===past).person_id,'p1');
+ await assert.rejects(client.reader.updateAppointment(args),/MASTER_APPOINTMENT_STALE/);
+ assert.equal((await get('sourceImportBatches',after.sourceState.sha256)).payload_json,after.sourceState.raw.payload_json);
  const blocked=await client.workflow.previewOfficialTalk({...input,assignments:[{...assignment,topic_number:3}]},{decide:()=>true});
  await seed(d=>sdk.updateDoc(sdk.doc(d,'sparkSourceActivity','current'),{version:1,active_meeting_id:'busy',active_revision_id:'rev-1'}));
  await assert.rejects(client.workflow.commitWeekend(blocked.token,{confirmed:true}),/SOURCE_ACTIVITY_BUSY/);

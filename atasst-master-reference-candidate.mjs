@@ -52,5 +52,29 @@ export function createMasterReferenceCandidate({db,sdk,session,readSource,today,
  const reader=createPublicTalkReaderCandidate({db,sdk,getUid:()=>session().uid,sessionValid:u=>{const g=session();return g.uid===u&&g.same();},readSource,enabled:true});
  const writer=createSparkWeekendCommitCandidate({db,sdk,getUid:()=>session().uid,sessionValid:u=>{const g=session();return g.uid===u&&g.same()&&canWrite();},enabled:true,officialTalkEnabled:true,initialRegistrationRequired:true,referencePolicy:(a,b)=>protectMasterReference(a,b,today())});
  const workflow=createUnifiedReferenceWorkflow({reader,writer,readActivity,session,canWrite,enabled:true,officialTalkEnabled:true});
- return Object.freeze({reader,writer,workflow,readActivity});
+ // Monthly view is a projection of the exact registered source, not a
+ // separately materialized monthly database. Preserve raw row indices.
+ const periodValid=p=>typeof p==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(p);
+ async function month(period){
+  check(periodValid(period),'MASTER_APPOINTMENT_PERIOD');const g=session();guard(g);
+  const x=await reader.load();guard(g);
+  const within=a=>a.date.startsWith(period+'-');
+  return {month:period,revision:x.sourceRevision,sourceSha:x.sourceState.sha256,people:x.source.people,meeting_dates:x.source.meeting_dates.filter(within),appointments:x.source.appointments.filter(within),talks:x.talk.assignments.filter(within),registeredSource:true};
+ }
+ async function updateAppointment({period,index,revision,sourceSha,expected,personId,assignment,confirmed=false}={}){
+  const g=session();guard(g);check(confirmed===true&&canWrite()&&periodValid(period)&&Number.isSafeInteger(index)&&index>=0&&expected,'MASTER_APPOINTMENT_CONFIRMATION');
+  const x=await reader.load();guard(g);check(x.sourceRevision===revision&&x.sourceState.sha256===sourceSha,'MASTER_APPOINTMENT_STALE');
+  const rows=x.source.appointments.filter(a=>a.date.startsWith(period+'-')),old=rows[index];
+  check(old&&same(old,expected)&&old.date>today()&&!isLegacyPublicTalkAssignment(old.assignment_text),'MASTER_APPOINTMENT_STALE_OR_PAST');
+  check(assignment===old.assignment_text&&x.source.people.some(p=>p.person_id===personId),'MASTER_APPOINTMENT_PERSON_OR_ROLE');
+  if(personId===old.person_id)return {sourceRevision:revision,unchanged:true};
+  check(!rows.some(a=>a!==old&&a.date===old.date&&a.meeting_type===old.meeting_type&&a.assignment_text===old.assignment_text&&a.person_id===personId),'MASTER_APPOINTMENT_DUPLICATE');
+  const absolute=x.source.appointments.indexOf(old);check(absolute>=0,'MASTER_APPOINTMENT_ROW');
+  const data=structuredClone(x.source);data.appointments[absolute].person_id=personId;
+  protectMasterReference(x.source,data,today());const raw=await globalThis.AtSourceIntake105.envelope(data);guard(g);
+  const result=await workflow.saveReference(raw,{revision,sha256:sourceSha});guard(g);
+  const actual=await month(period);check(actual.revision===result.revision&&actual.sourceSha===raw.sha256&&same(actual.appointments[index],data.appointments[absolute]),'MASTER_APPOINTMENT_COMMIT_UNKNOWN');
+  return {sourceRevision:result.revision,sourceSha:result.sha256};
+ }
+ return Object.freeze({reader:Object.freeze({...reader,month,updateAppointment}),writer,workflow,readActivity});
 }

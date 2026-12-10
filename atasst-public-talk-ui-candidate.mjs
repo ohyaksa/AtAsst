@@ -108,16 +108,16 @@ export function createPublicTalkUICandidate({reader,authorized,make,button,today
        const rowId='r'+rawDayRows.indexOf(a);
        const direct=reader.reassignAppointment&&independent?.editableIds.includes(rowId);
        const name=names.get(a.person_id)??"확인 필요",line=make("p",a.assignment_text+" · "+name);globalThis.AtRealSource103.appendAppointmentBadge(line,{index:multiple,day:a.date,personId:a.person_id,name,make});out.append(line);
-       if((!reader.updateAppointment&&!direct)||isLegacyPublicTalkAssignment(a.assignment_text))continue;
+       if((!reader.updateAppointment&&!direct)||isLegacyPublicTalkAssignment(a.assignment_text)||x.registeredSource&&a.date<=today())continue;
        const editor=make("details"),select=make("select"),field=make("input"),feedback=make("p");
-       editor.append(make("summary","임명 수정"));select.setAttribute("aria-label","담당 성원");field.setAttribute("aria-label","임명 내용");field.value=a.assignment_text;field.readOnly=!!direct;
+       editor.append(make("summary","임명 수정"));select.setAttribute("aria-label","담당 성원");field.setAttribute("aria-label","임명 내용");field.value=a.assignment_text;field.readOnly=!!direct||x.registeredSource===true;
        for(const p of x.people){const option=make("option",p.display_name+" · "+p.group_name);option.value=p.person_id;select.append(option)}select.value=a.person_id;
        const save=button("월별 임명 저장",async()=>{
         if(save.disabled||!authorized()||!confirm(a.date+" 임명을 수정할까요?"))return;
         save.disabled=true;
         try{
          const target=select.value;
-         const res=direct?await reader.reassignAppointment({day:a.date,sourceSha:independent.sourceSha,rowId,expectedRevision:independent.revision,expectedPersonId:a.person_id,personId:target,operationId:crypto.randomUUID(),confirmed:true}):await reader.updateAppointment({period:x.month,index,revision:x.revision,personId:target,assignment:field.value,operationId:crypto.randomUUID(),confirmed:true});
+         const res=direct?await reader.reassignAppointment({day:a.date,sourceSha:independent.sourceSha,rowId,expectedRevision:independent.revision,expectedPersonId:a.person_id,personId:target,operationId:crypto.randomUUID(),confirmed:true}):await reader.updateAppointment({period:x.month,index,revision:x.revision,...(x.registeredSource?{sourceSha:x.sourceSha,expected:a}:{}),personId:target,assignment:field.value,operationId:crypto.randomUUID(),confirmed:true});
          const actual=await reader.month(x.month),row=actual.appointments[index];
          if((direct?actual.independentDays?.[a.date]?.revision!==res.revision:actual.revision!==res.sourceRevision)||row?.person_id!==target||row.assignment_text!==(direct?a.assignment_text:field.value.trim()))throw Error("REFERENCE_COMMIT_UNKNOWN");
          if(e===epoch&&authorized())await load();
