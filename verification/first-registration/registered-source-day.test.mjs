@@ -91,5 +91,28 @@ test('direct registered source day candidate without physical reference store',a
  const official=await opener.readOfficial(today);assert.equal(official.totals.total,1);
  assert.equal((await get('sparkSourceActivity/current')).active_meeting_id,null);
  await assert.rejects(opener.provision({...args,projectedApproval:true},{confirmed:true}));
+ // New coverage: reopen the actual registered projected day, rather than a
+ // separately seeded historical revision. Preserve the first official record.
+ const oldPath='attendanceMeetings/'+opened.meetingId+'/attendanceRevisions/rev-1',oldRecord=await get(oldPath);
+ const firstClosed=await opener.inspect(today);
+ let correction=await opener.beginReopen(firstClosed,{confirmed:true});
+ assert.equal(correction.state,'COPY_IN_PROGRESS');assert.equal((await opener.readOfficial(today)).totals.total,1);
+ let copy=await opener.advanceCopy(correction,{steps:2});
+ const resumed=createAttendanceLifecycleWorkflow({db,sdk,session,canMutate:()=>true,enabled:true,registeredSource:true});
+ correction=await resumed.inspect(today);assert.equal(correction.state,'COPY_IN_PROGRESS');
+ for(let i=0;i<20&&!copy.copyComplete;i++)copy=await resumed.advanceCopy(correction,{steps:12});
+ assert.equal(copy.copyComplete,true);
+ correction=await resumed.activateCopy(correction,{confirmed:true});assert.equal(correction.state,'OPEN');
+ const pinnedAgain=await resumed.pinnedInput(correction);assert.equal(pinnedAgain.sourceSha,pinned.sourceSha);assert.equal(pinnedAgain.source.people[0].person_id,'p1');
+ const edit=await store.connect(correction.meetingId,correction.revisionId,bindingFromSource(pinnedAgain.source,pinnedAgain.sourceSha,correction.selectedModes));
+ await store.save(edit,3,{personId:'p1',value:'ABSENT',expectedRevision:1,operationId:'registered-correct'});
+ correction=await resumed.lock(await resumed.inspect(today),{confirmed:true});
+ const correctedEvidence=await resumed.review(correction);assert.equal(correctedEvidence.evidence.observationReady,true);assert.equal(correctedEvidence.evidence.totals.total,0);
+ let next=correctedEvidence.progress;for(let i=0;i<20&&!next.observationProofComplete;i++)next=await resumed.advanceProof(correction,{steps:12});
+ assert.equal(next.observationProofComplete,true);
+ const corrected=await resumed.close(correction,{token:correctedEvidence.token,confirmed:true});
+ assert.equal(corrected.official,true);assert.equal(corrected.totals.total,0);
+ assert.deepEqual(await get(oldPath),oldRecord);assert.equal((await resumed.readOfficial(today)).revisionId,'rev-2');
+ console.log('REGISTERED_DAY_REOPEN_RECLOSE_PRESERVED_FIRST_OFFICIAL');
  }finally{await env.cleanup();}
 });
