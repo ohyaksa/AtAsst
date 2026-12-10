@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {createRequire} from 'node:module';
 import {adminMode2Rules} from './admin-mode2-rules.mjs';
 import {createAdminAttendanceReadCandidate} from '../../atasst-admin-attendance-read-candidate.mjs';
-import {createAdminMode2Candidate} from '../../atasst-admin-mode2-candidate.mjs';
+import {createAdminMode2Candidate} from '../../atasst-admin-mode2-baseline-candidate.mjs';
 const require=createRequire(new URL('../attendance-draft-010/package.json',import.meta.url));
 const {initializeTestEnvironment,assertFails}=require('@firebase/rules-unit-testing'),sdk=require('firebase/firestore');
 const project='demo-atasst-draft-010';

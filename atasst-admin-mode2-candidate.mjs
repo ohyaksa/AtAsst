@@ -7,17 +7,23 @@ export function createAdminMode2Candidate({db,sdk,account,today,enabled=false}={
  const ref=(...p)=>sdk.doc(db,...p),val=s=>{check(!s.metadata.fromCache&&!s.metadata.hasPendingWrites,'ADMIN_MODE2_SERVER_REQUIRED');return s.exists()?s.data():null;};
  const dayRef=d=>ref('attendanceMeetingDays',d),base=p=>['attendanceMeetings',p.meeting_id,'attendanceRevisions',p.revision_id,'modeObservations','mode2'];
  const pointer=async d=>{const p=val(await sdk.getDocFromServer(dayRef(d)));check(p?.date===d&&p.meeting_id==='meeting-'+d&&id(p.revision_id)&&sha(p.source_sha256),'ADMIN_MODE2_NO_DAY');return p;};
+ const exactRoster=async p=>{
+  const v=val(await sdk.getDocFromServer(ref('attendanceMeetings',p.meeting_id,'attendanceRevisions',p.revision_id)));
+  check(v?.state==='OPEN'&&v.meeting_id===p.meeting_id&&v.revision_id===p.revision_id&&v.source_sha256===p.source_sha256&&v.selected_modes?.includes(2)&&Array.isArray(v.roster_ids)&&v.roster_ids.length>0&&v.roster_ids.length<=150&&v.roster_ids.every(id)&&new Set(v.roster_ids).size===v.roster_ids.length,'ADMIN_MODE2_PINNED_ROSTER');
+  return v.roster_ids;
+ };
  const item=(x,p,k)=>{check(x&&x.person_id===k&&x.source_sha256===p.source_sha256&&statuses.includes(x.status)&&x.position_id===null&&Number.isSafeInteger(x.revision)&&x.revision>0,'ADMIN_MODE2_ITEM_INVALID');return {personId:k,status:x.status,revision:x.revision};};
  const aggregate=(x,p)=>{if(!x)return {counts:[0,0],guestCounts:null,countRevision:0};check(x.source_sha256===p.source_sha256&&Array.isArray(x.counts)&&x.counts.length===2&&x.counts.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=9999)&&Number.isSafeInteger(x.revision)&&x.revision>0,'ADMIN_MODE2_AGG_INVALID');return {counts:x.counts,guestCounts:x.guest_counts??null,countRevision:x.revision};};
  async function load(){
   const a=await account.current(),d=today(),p=await pointer(d);
-  const [names,ag,items]=await Promise.all([account.readParticipants(),sdk.getDocFromServer(ref(...base(p))),sdk.getDocsFromServer(sdk.query(sdk.collection(db,...base(p),'items'),sdk.limit(151)))]);
+  const [roster,names,ag,items]=await Promise.all([exactRoster(p),account.readParticipants(),sdk.getDocFromServer(ref(...base(p))),sdk.getDocsFromServer(sdk.query(sdk.collection(db,...base(p),'items'),sdk.limit(151)))]);
   check(!items.metadata.fromCache&&!items.metadata.hasPendingWrites&&items.size<=150&&names.readOnly===true,'ADMIN_MODE2_READ');
   const rows=items.docs.map(s=>item(s.data(),p,s.id));
   const latest=await pointer(d);check(same(a,await account.current())&&today()===d&&latest.revision_id===p.revision_id&&latest.source_sha256===p.source_sha256,'ADMIN_MODE2_STALE');
-  // The active participant list is not asserted to equal the pinned roster.
-  // Server enforces roster membership on all writes.
-  return {day:d,meetingId:p.meeting_id,revisionId:p.revision_id,sourceSha:p.source_sha256,participants:names.participants,items:rows,...aggregate(val(ag),p)};
+  const map=new Map(names.participants.map(x=>[x.personId,x]));
+  check(roster.every(k=>map.has(k))&&rows.every(x=>roster.includes(x.personId)),'ADMIN_MODE2_PINNED_NAME_MISSING');
+  const again=await exactRoster(latest);check(JSON.stringify(roster)===JSON.stringify(again)&&same(a,await account.current()),'ADMIN_MODE2_STALE');
+  return {day:d,meetingId:p.meeting_id,revisionId:p.revision_id,sourceSha:p.source_sha256,participants:roster.map(k=>map.get(k)),items:rows,...aggregate(val(ag),p)};
  }
  async function save(view,change,{confirmed=false,operationId}={}){
   const a=await account.current(),d=today(),p=await pointer(d);
