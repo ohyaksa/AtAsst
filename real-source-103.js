@@ -12,12 +12,13 @@
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");assert(hash===doc.sha256);
   const v=JSON.parse(doc.payload_json);assert(v.schema===SCHEMA&&Array.isArray(v.people)&&v.people.length>0&&v.people.length<=150&&Array.isArray(v.vehicles)&&Array.isArray(v.appointments)&&Array.isArray(v.meeting_dates)&&Array.isArray(v.seats));
   const people=new Set();for(const p of v.people){assert(id(p.person_id)&&str(p.display_name,60)&&["남자","여자"].includes(p.gender)&&id(p.group_id)&&str(p.group_name,60)&&!people.has(p.person_id));people.add(p.person_id);}
-  for(const x of v.vehicles)assert(people.has(x.person_id)&&/^\d{4}$/.test(x.plate_last4));
+  for(const x of v.vehicles){assert(people.has(x.person_id)&&/^\d{4}$/.test(x.plate_last4));for(const k of ["color","vehicle_type","manufacturer","model"])assert(x[k]===undefined||typeof x[k]==="string");assert(!x.vehicle_type||["승용차","SUV","트럭","기타"].includes(x.vehicle_type));}
   for(const x of v.appointments)assert(people.has(x.person_id)&&date(x.date)&&str(x.assignment_text,2000));
   const seats=new Set();for(const x of v.seats){assert(id(x.seat_id)&&!seats.has(x.seat_id)&&["left","center","right","stage","podium","auxpodium","sound","mic","attendant","eldersOther"].includes(x.kind)&&str(x.label,100)&&Number.isInteger(x.source_row)&&x.source_row>0&&x.source_row<=100&&Number.isInteger(x.source_col)&&x.source_col>0&&x.source_col<=100&&Number.isInteger(x.source_col_span)&&x.source_col_span>0&&x.source_col_span<=10);seats.add(x.seat_id);}
   for(const kind of ["left","center","right"])assert(v.seats.some(x=>x.kind===kind));
   return v;
  }
+ function vehicleMatches(vehicles,query){const q=String(query??"").normalize("NFC").toLowerCase().replace(/\s/g,"");if(!q)return null;const numeric=/^\d+$/.test(q);if(numeric&&(q.length<2||q.length>4))return null;return vehicles.filter(v=>numeric?String(v.plate_last4).includes(q):["color","vehicle_type","manufacturer","model"].some(k=>String(v[k]??"").normalize("NFC").toLowerCase().replace(/\s/g,"").includes(q)));}
  const sort=(a,b)=>a.display_name.localeCompare(b.display_name,"ko")||a.person_id.localeCompare(b.person_id);
  // Keep the physical source order: row ascending, column ascending, same kind only.
  function seatSequence(seats,startId){
@@ -44,6 +45,53 @@
   const v=String(text??"").trim().replace(/[ \t·]/g,"").replace(/^확성부[:：]?/,"").toUpperCase();
   return SOUND_ROLES.find(label=>label.replace(/ /g,"").toUpperCase()===v)??null;
  }
+
+ // AT-1004-TO-12011-010. Presentation order only; raw rows and IDs stay unchanged.
+ const appointmentType=t=>{const v=String(t??"").normalize("NFC").trim();return /평일|주간 집회|MIDWEEK|WEEKDAY/i.test(v)?"weekday":/주말|공개 강연|WEEKEND|특별 강연/i.test(v)?"weekend":"unknown";};
+ function appointmentOrderInfo(row){
+  const raw=String(row.assignment_text??"").normalize("NFC").trim(),v=raw.replace(/\s+/g," ").replace(/[‐‑‒–—―]/g,"-"),compact=v.replace(/[\s·:：()\-]/g,""),type=appointmentType(row.meeting_type);
+  const guide=appointmentRole(raw),sound=soundRole(raw);
+  if(guide)return {kind:"duty",rank:[800,guide==="inside"?0:1,0],known:true};
+  if(sound)return {kind:"duty",rank:[810,SOUND_ROLES.indexOf(sound),0],known:true};
+  const ordinal=/^([1-9]\d*)[.)]\s*(.+)$/.exec(v),body=ordinal?ordinal[2]:v,c=body.replace(/[\s·:：()\-]/g,""),number=ordinal&&Number.isSafeInteger(Number(ordinal[1]))?Number(ordinal[1]):null;
+  const result=(rank,known=true)=>({kind:"program",rank,known,ordinal:number});
+  if(/^(?:(?:주간|평일|주말)집회)?사회자?$/.test(compact)||compact==="공개강연사회자")return result([0,0,0]);
+  if(/^(?:시작기도|기도시작|개회기도)$/.test(compact))return result([10,0,0]);
+  if(/^(?:마침기도|맺음말기도|기도맺음말|기도마침|폐회기도|끝기도)$/.test(compact))return result([700,0,0]);
+  if(type==="weekday"){
+   if(/^성경에담긴보물(?:연설)?$/.test(c))return result([20,0,0]);
+   if(c==="영적보물찾기")return result([30,0,0]);
+   if(/^성경낭독(?:학생)?$/.test(c))return result([40,0,0]);
+   const student=/^학생\s*과제\s*([1-9]\d*)\s*(?:[-:：]\s*)?(전도인|학생|보조자|보조)?$/.exec(body);
+   if(student&&Number.isSafeInteger(Number(student[1])))return result([50,Number(student[1]),/^보조/.test(student[2]??"")?1:0]);
+   const program=/^프로그램\s*([1-9]\d*)$/.exec(body);
+   if(program&&Number.isSafeInteger(Number(program[1])))return result([60,Number(program[1]),0]);
+   if(/^회중성서연구사회자?$/.test(c))return result([70,0,0]);
+   if(/^회중성서연구낭독자?$/.test(c))return result([70,0,1]);
+  }
+  if(type==="weekend"){
+   if(/^(?:공개강연(?:연사|연설자)?)(?:\([^)]*\))?$/.test(body.replace(/\s/g,"")))return result([20,0,0]);
+   if(/^(?:파수대연구|파수대)사회자?$/.test(c))return result([30,0,0]);
+   if(/^(?:파수대연구|파수대)낭독자?$/.test(c))return result([30,0,1]);
+  }
+  // Unknown special/visit roles are preserved and flagged rather than guessed.
+  return result([600,0,0],false);
+ }
+ function appointmentOrderPlan(rows){
+  const grouped=new Map();
+  for(const [index,row] of rows.entries()){const k=JSON.stringify([row.date,row.meeting_type??""]),g=grouped.get(k)??[];g.push({row,index,info:appointmentOrderInfo(row)});grouped.set(k,g);}
+  const result=[],unresolved=[];
+  for(const [,g] of [...grouped].sort(([a],[b])=>a.localeCompare(b))){
+   // Use explicit printed numbers only when ALL middle roles have them.
+   const middle=g.filter(x=>x.info.kind==="program"&&x.info.rank[0]>10&&x.info.rank[0]<700);
+   const numbered=middle.length>0&&middle.every(x=>Number.isSafeInteger(x.info.ordinal)&&x.info.ordinal>0);
+   const ranks=x=>numbered&&middle.includes(x)?[20,x.info.ordinal,x.info.rank[2]]:x.info.rank;
+   g.sort((a,b)=>{const x=ranks(a),y=ranks(b);return x[0]-y[0]||x[1]-y[1]||x[2]-y[2]||a.index-b.index;});
+   for(const x of g){result.push(x.row);if(!x.info.known&&!(numbered&&middle.includes(x)))unresolved.push(x.row);}
+  }
+  return {rows:result,unresolved};
+ }
+ const sortAppointmentRows=rows=>appointmentOrderPlan(rows).rows;
  function monthEnd(day){const [y,m,d]=day.split("-").map(Number),last=new Date(Date.UTC(y,m+1,0)).getUTCDate();return new Date(Date.UTC(y,m,Math.min(d,last))).toISOString().slice(0,10);}
  // Count distinct duties across the whole date, not the current filter, name or section.
  function multipleAppointments(rows){
@@ -61,7 +109,7 @@
   b.onclick=()=>{detail.hidden=!detail.hidden;b.setAttribute("aria-expanded",String(!detail.hidden));};
   wrap.append(b,detail);parent.append(wrap);
  }
- function appointmentPlan(source,day,month=null){const key=x=>JSON.stringify([x.date,x.meeting_type||""]),end=monthEnd(day);const dates=new Map([...source.meeting_dates,...source.appointments].filter(x=>month?x.date.startsWith(month+"-"):x.date>=day&&x.date<=end).map(x=>[key(x),x]));const ordered=[...dates.values()].sort((a,b)=>a.date.localeCompare(b.date)||String(a.meeting_type).localeCompare(String(b.meeting_type)));const type=x=>x.meeting_type==="평일 집회"?"weekday":["공개 강연","주말 집회","공개 강연 및 파수대 연구"].includes(x.meeting_type)?"weekend":null;const first=new Set(["weekday","weekend"].map(k=>ordered.find(x=>x.date>=day&&type(x)===k)).filter(Boolean).map(key));return ordered.map(d=>({date:d.date,meeting_type:d.meeting_type,open:first.has(key(d)),rows:source.appointments.filter(a=>key(a)===key(d))}));}
+ function appointmentPlan(source,day,month=null){const key=x=>JSON.stringify([x.date,x.meeting_type||""]),end=monthEnd(day);const dates=new Map([...source.meeting_dates,...source.appointments].filter(x=>month?x.date.startsWith(month+"-"):x.date>=day&&x.date<=end).map(x=>[key(x),x]));const ordered=[...dates.values()].sort((a,b)=>a.date.localeCompare(b.date)||String(a.meeting_type).localeCompare(String(b.meeting_type)));const type=x=>x.meeting_type==="평일 집회"?"weekday":["공개 강연","주말 집회","공개 강연 및 파수대 연구"].includes(x.meeting_type)?"weekend":null;const first=new Set(["weekday","weekend"].map(k=>ordered.find(x=>x.date>=day&&type(x)===k)).filter(Boolean).map(key));return ordered.map(d=>({date:d.date,meeting_type:d.meeting_type,open:first.has(key(d)),rows:sortAppointmentRows(source.appointments.filter(a=>key(a)===key(d)))}));}
  function todayFromSource(source,day){const types=[...new Set((source?.meeting_dates??[]).filter(x=>x.date===day&&typeof x.meeting_type==="string"&&x.meeting_type.trim()).map(x=>x.meeting_type.trim()))];return {state:types.length===1?"ONE":types.length>1?"AMBIGUOUS":"NONE",date:day,types};}
  // Display projection only: original independent input maps stay unchanged on mode entry.
  function projectModes(two,three,enabled=true){
@@ -71,7 +119,7 @@
   return {two:m2,three:m3};
  }
  function modePriority(modes){return [3,2,1].find(n=>modes.includes(n))??null;}
- function create({make,button,refresh,authorized,read,vibrate,onInput=()=>{},linked=()=>false,allowLinkedEdit=()=>true}){
+ function create({make,button,refresh,authorized,read,vibrate,onInput=()=>{},linked=()=>false,allowLinkedEdit=()=>true,displayOnly=false}){
   let source=null,sourceSha=null,epoch=0,state="idle",mode2=new Map(),mode3=new Map(),temp=[0,0],guest2=null,guest3=null,guestEdits=new Map(),picker=null,query="",vehicleQuery="",vehicleSearched=false,mode2Query="",mode2Pending=false,mode2Done=null,undo3=null,view3=null,view3Snapshot=null,live3=null,live2=null;
   const clear=()=>{epoch++;source=null;sourceSha=null;state="idle";mode2.clear();mode3.clear();temp=[0,0];guest2=null;guest3=null;guestEdits.clear();picker=null;query="";vehicleQuery="";vehicleSearched=false;mode2Query="";mode2Pending=false;mode2Done=null;undo3=null;view3=null;view3Snapshot=null;live3=null;live2=null;};
   const msg=(s)=>make("p",s,"hint");
@@ -79,7 +127,8 @@
   const update=()=>{if(authorized())refresh();};
   const pulse=k=>root.AtHaptic?.play(k);
   const warn=()=>pulse("warning");
-  async function load(){if(!authorized()||state==="loading")return;clear();const e=epoch;state="loading";update();try{const raw=await read(PATH);if(e!==epoch||!authorized())return;const decoded=await decode(raw);if(e!==epoch||!authorized())return;source=decoded;sourceSha=raw.sha256;state="ready";}catch(err){if(e!==epoch||!authorized())return;source=null;state=err?.code==="permission-denied"?"denied":err?.message==="SOURCE_MISSING"?"missing":"error";}update();}
+  async function load(){if(displayOnly)return;if(!authorized()||state==="loading")return;clear();const e=epoch;state="loading";update();try{const raw=await read(PATH);if(e!==epoch||!authorized())return;const decoded=await decode(raw);if(e!==epoch||!authorized())return;source=decoded;sourceSha=raw.sha256;state="ready";}catch(err){if(e!==epoch||!authorized())return;source=null;state=err?.code==="permission-denied"?"denied":err?.message==="SOURCE_MISSING"?"missing":"error";}update();}
+  function setDayDisplay(view){if(!displayOnly||!authorized()||!view?.display||!Array.isArray(view.display.people)||!Array.isArray(view.display.seats))throw Error("DAY_DISPLAY_REQUIRED");clear();source=view.display;sourceSha=view.sourceSha;state="ready";}
   function gate(parent){if(!authorized()){parent.append(msg("실제 개인정보는 등록된 관리자 로그인 후에만 조회할 수 있습니다."));return false;}if(state==="ready"&&source)return true;parent.append(msg(({idle:"로그인 후 실제 원본 명단을 자동으로 불러옵니다.",loading:"서버 원본 확인 중",denied:"Firebase 원본 읽기 권한이 아직 활성화되지 않았습니다.",missing:"Firebase에 이관 원본이 아직 등록되지 않았습니다.",error:"원본 검증 실패 · 데이터 표시 차단"})[state]));const b=button(state==="loading"?"확인 중":"서버 자료 다시 확인",load);b.disabled=state==="loading";parent.append(b);return false;}
   function summary(parent,arr){const t=make("div",undefined,"at-mode1-total");t.setAttribute("aria-live","polite");t.append(make("strong","대면 "+arr[0]+"명"),make("strong","줌 "+arr[1]+"명"),make("strong","총 참석 "+(arr[0]+arr[1])+"명"));parent.append(t);return t;}
   function counters(parent,values,labels,onchange){const grid=make("div",undefined,"at-mode1-grid at-temp-grid");for(let i=0;i<labels.length;i++){const label=labels[i],card=make("div",undefined,"at-count-card"),title=make("strong",label,"at-count-label"),input=make("input",undefined,"at-count-value"),steps=make("div",undefined,"at-count-steps");input.type="number";input.inputMode="numeric";input.min="0";input.max="9999";input.step="1";input.value=values[i];input.setAttribute("aria-label",label);const set=n=>{if(!allowed())return;values[i]=n;input.value=String(n);onchange();};input.oninput=()=>{if(/^\d+$/.test(input.value)&&Number(input.value)<=9999)set(Number(input.value));};input.onchange=()=>{if(!/^\d+$/.test(input.value)||Number(input.value)>9999)warn();input.value=values[i];};for(const delta of [-1,1]){const b=button(delta===1?"+":"−",()=>{if(!allowed())return;const n=Math.max(0,Math.min(9999,values[i]+delta));if(n===values[i]){warn();root.AtMode1Feedback?.finish(b,"limit");return;}set(n);vibrate(delta);root.AtMode1Feedback?.finish(b,"success");});b.className="at-round-step";b.dataset.step=String(delta);b.setAttribute("aria-label",label+(delta===1?" 증가":" 감소"));root.AtMode1Feedback?.bind(b);steps.append(b);}card.append(title,input,steps);grid.append(card);}parent.append(grid);}
@@ -154,9 +203,9 @@
    function changed(p,row,name,inputs){mode2Done=null;syncRow(p,row,name,inputs);totals();if(mode2Pending&&shown().has(p.person_id))names();onInput();}
    function names(){
     list.replaceChildren();jump.replaceChildren();const groups=new Map();
-    for(const p of source.people){if(!p.display_name.includes(mode2Query)||(mode2Pending&&shown().has(p.person_id)))continue;if(!groups.has(p.group_id))groups.set(p.group_id,[]);groups.get(p.group_id).push(p);}
+    for(const p of source.people){if(!p.display_name.includes(mode2Query)||(mode2Pending&&shown().has(p.person_id)))continue;const key=displayOnly?"오늘 집회":p.group_id;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p);}
     for(const [k,people] of [...groups].sort((a,b)=>a[0].localeCompare(b[0],"ko",{numeric:true}))){
-     const field=make("fieldset",undefined,"real-group real-mode2-group");field.dataset.groupId=k;field.append(make("legend",people[0].group_name));jump.append(button(people[0].group_name,()=>{pulse("select");field.scrollIntoView({block:"start",behavior:"auto"});}));
+     const field=make("fieldset",undefined,"real-group real-mode2-group");field.dataset.groupId=k;const title=displayOnly?"오늘 집회":people[0].group_name;field.append(make("legend",title));jump.append(button(title,()=>{pulse("select");field.scrollIntoView({block:"start",behavior:"auto"});}));
      const columns=make("div",undefined,"real-mode2-grid");
      for(const gender of ["남자","여자"]){
       const col=make("div",undefined,"real-mode2-col");col.dataset.gender=gender;col.setAttribute("role","group");col.setAttribute("aria-label",gender);
@@ -287,15 +336,15 @@
    view3Snapshot=()=>workspace.isConnected?{top:hall.scrollTop,left:hall.scrollLeft,picker:pickerSnapshot?.()??null}:null;
    live3=()=>{if(!workspace.isConnected)return false;const top=hall.scrollTop,left=hall.scrollLeft;sync();editor.sync();activeRefresh?.();hall.scrollTop=top;hall.scrollLeft=left;return true;};
   }
-  function renderPage(parent,page){if(!gate(parent))return;const people=new Map(source.people.map(p=>[p.person_id,p.display_name]));if(page==="settings"){parent.append(msg("Firebase 비공개 원본 조회 완료 · 원본 등재 "+source.people.length+"명 · 차량 "+source.vehicles.length+"건 · 임명 기재 "+source.appointments.length+"셀 · 좌석/공간 "+source.seats.length+"개"),msg("현재 원본 이관 단계입니다. 기존 사용자 계정과 소속 이력은 아직 병합하지 않았습니다."));return;}
-   if(page==="vehicles"){const input=make("input"),results=make("div",undefined,"real-vehicle-results"),clearButton=button("지우기",()=>{vehicleQuery="";vehicleSearched=false;input.value="";results.replaceChildren();input.focus();});input.type="text";input.inputMode="numeric";input.maxLength=4;input.placeholder="차량번호 끝 4자리";input.setAttribute("aria-label","차량번호 끝 4자리");input.value=vehicleQuery;const row=make("div",undefined,"real-quickbar");row.append(input,clearButton);parent.append(row,results);
-    function searchVehicle(feedback){results.replaceChildren();if(!allowed()||vehicleQuery.length!==4)return;vehicleSearched=true;const matches=source.vehicles.filter(v=>v.plate_last4===vehicleQuery);if(!matches.length){results.append(make("p","원본 등록 차량 없음","warning"));if(feedback)warn();}else{if(matches.length>1){results.append(make("p","동일 번호 "+matches.length+"건 · 차량과 소유자 확인","warning"));if(feedback)warn();}for(const v of matches){
-     const card=make("section",undefined,"real-vehicle-message");card.append(make("p",v.plate_last4+" · "+people.get(v.person_id)+" · "+[v.manufacturer,v.model].filter(Boolean).join(" ")));
+  function renderPage(parent,page){if(displayOnly)return;if(!gate(parent))return;const people=new Map(source.people.map(p=>[p.person_id,p.display_name]));if(page==="settings"){parent.append(msg("Firebase 비공개 원본 조회 완료 · 원본 등재 "+source.people.length+"명 · 차량 "+source.vehicles.length+"건 · 임명 기재 "+source.appointments.length+"셀 · 좌석/공간 "+source.seats.length+"개"),msg("현재 원본 이관 단계입니다. 기존 사용자 계정과 소속 이력은 아직 병합하지 않았습니다."));return;}
+   if(page==="vehicles"){const input=make("input"),results=make("div",undefined,"real-vehicle-results"),clearButton=button("지우기",()=>{vehicleQuery="";vehicleSearched=false;input.value="";results.replaceChildren();input.focus();});input.type="text";input.inputMode="search";input.maxLength=120;input.placeholder="번호(2자리 이상) · 색상 · 차종 · 제조사 · 모델";input.setAttribute("aria-label","차량 통합 검색");input.value=vehicleQuery;const row=make("div",undefined,"real-quickbar");row.append(input,clearButton);parent.append(row,results);
+    function searchVehicle(feedback){results.replaceChildren();if(!allowed())return;const matches=vehicleMatches(source.vehicles,vehicleQuery);if(matches===null)return;vehicleSearched=true;results.append(make("p","검색 결과 "+matches.length+"대","hint"));if(!matches.length){results.append(make("p","원본 등록 차량 없음","warning"));if(feedback)warn();}else{if(matches.length>1){results.append(make("p","일치 차량 "+matches.length+"대 · 차량과 소유자 확인","warning"));if(feedback)warn();}for(const v of matches){
+     const card=make("section",undefined,"real-vehicle-message");card.append(make("p",v.plate_last4+" · "+people.get(v.person_id)+" · "+[v.manufacturer,v.model,v.color,v.vehicle_type].filter(Boolean).join(" · ")));
      const message=make("textarea");message.rows=3;message.maxLength=500;message.setAttribute("aria-label","차량 안내 메시지");message.value="차량번호 끝 "+v.plate_last4+" 차량 소유자께 안내드립니다. 안내 담당자에게 문의해 주세요.";
      const status=make("p","","hint");status.setAttribute("role","status");const copy=button("안내 메시지 복사",async()=>{if(!allowed())return;const text=message.value.trim();if(!text){status.textContent="메시지를 입력해 주세요.";warn();return;}try{await root.navigator.clipboard.writeText(text);status.textContent="복사 완료 · 직접 전달해 주세요.";pulse("success");}catch{message.focus();message.select();status.textContent="자동 복사 불가 · 선택한 문장을 직접 복사해 주세요.";warn();}});
      card.append(message,copy,status);results.append(card);
     }}}
-    input.oninput=()=>{const old=vehicleQuery;vehicleQuery=input.value.replace(/\D/g,"").slice(0,4);input.value=vehicleQuery;vehicleSearched=false;searchVehicle(old!==vehicleQuery);};searchVehicle(false);parent.append(msg("4자리 입력 시 자동 검색 · 원본에 없는 차량은 추정하지 않습니다."));return;}
+    input.oninput=()=>{const old=vehicleQuery;vehicleQuery=input.value.slice(0,120);vehicleSearched=false;searchVehicle(old!==vehicleQuery);};searchVehicle(false);parent.append(msg("번호는 2~4자리 부분 검색 · 색상/차종/제조사/모델도 같은 검색창에서 자동 검색"));return;}
    if(page==="appointments"){
     parent.append(msg("등록된 임명 전체 조회 · 안내인 및 확성부 우선 표시"));
     const month=make("input"),query=make("input"),list=make("div"),upcoming=button("오늘부터 1개월",()=>{month.value="";draw();});
@@ -310,7 +359,7 @@
       for(const [role,label] of [["inside","실내"],["entrance","출입"]]){const cell=make("div",undefined,"real-guide-cell");cell.append(make("strong",label+" 안내"));appendNames(cell,guides.filter(a=>appointmentRole(a.assignment_text)===role),d.date);strip.append(cell);}section.append(strip);
       const soundBox=make("section",undefined,"real-sound-section");soundBox.append(make("strong","확성부"));const soundGrid=make("div",undefined,"real-sound-grid");
       for(const role of SOUND_ROLES){const cell=make("div",undefined,"real-sound-cell");cell.dataset.soundRole=role;cell.append(make("strong",role));appendNames(cell,sound.filter(a=>soundRole(a.assignment_text)===role),d.date);soundGrid.append(cell);}soundBox.append(soundGrid);section.append(soundBox);
-      for(const a of other.filter(matches).sort((a,b)=>(a.source_row??0)-(b.source_row??0)||(a.source_column??0)-(b.source_column??0))){const name=people.get(a.person_id)??"확인 필요",line=make("p");line.append(make("span",name));appendAppointmentBadge(line,{index:multiple,day:d.date,personId:a.person_id,name,make});line.append(document.createTextNode(" — "+a.assignment_text));section.append(line);}
+      const programOrder=appointmentOrderPlan(other);if(programOrder.unresolved.length)section.append(make("p","진행 순서 확인 필요: "+programOrder.unresolved.length+"건 · 확인되지 않은 임명은 보존","hint"));for(const a of programOrder.rows.filter(matches)){const name=people.get(a.person_id)??"확인 필요",line=make("p");line.append(make("span",name));appendAppointmentBadge(line,{index:multiple,day:d.date,personId:a.person_id,name,make});line.append(document.createTextNode(" — "+a.assignment_text));section.append(line);}
       if(!d.rows.length)section.append(msg("원본 기재 없음"));section.open=!!q||d.open;list.append(section);shown++;}
      if(!shown)list.append(msg("조건에 맞는 등록 일정 또는 임명 없음"));
     }month.oninput=draw;query.oninput=draw;draw();return;
@@ -324,7 +373,7 @@
   function rememberView(){const v=view3Snapshot?.();if(v)view3=v;view3Snapshot=null;live2=null;live3=null;}
   function hasInput(){return mode2.size>0||mode3.size>0||temp.some(Boolean)||guest2!==null||guest3!==null||guestEdits.size>0;}
   function todayMeeting(day){return allowed()?todayFromSource(source,day):{state:"UNAVAILABLE",date:day,types:[]};}
-  return {clear,load,renderMode:(parent,n)=>n===2?renderMode2(parent):renderMode3(parent),renderPage,draftSource,captureDraft,restoreDraft,refreshProjection,rememberView,hasInput,todayMeeting};
+  return {clear,load,setDayDisplay,renderMode:(parent,n)=>n===2?renderMode2(parent):renderMode3(parent),renderPage,draftSource,captureDraft,restoreDraft,refreshProjection,rememberView,hasInput,todayMeeting};
  }
- root.AtRealSource103=Object.freeze({create,decode,referenceLimit,PATH,seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle,todayFromSource,appointmentRole,soundRole,SOUND_ROLES,appointmentPlan,multipleAppointments,appendAppointmentBadge,monthEnd,projectModes,modePriority});
+ root.AtRealSource103=Object.freeze({create,decode,referenceLimit,PATH,vehicleMatches,seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle,todayFromSource,appointmentRole,soundRole,SOUND_ROLES,appointmentOrderInfo,appointmentOrderPlan,sortAppointmentRows,appointmentPlan,multipleAppointments,appendAppointmentBadge,monthEnd,projectModes,modePriority});
 })(globalThis);

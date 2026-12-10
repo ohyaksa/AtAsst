@@ -1,0 +1,2 @@
+# AT-12011-REFERENCE-GUARD-012 v1.0
+2026-12-10 KST. Independent security fix: post-registration MASTER source policy must cover both source-only rebind and legacy unified weekend commits. Previously only the rebind branch called referencePolicy. Apply the same policy on every changed source; talk-only unchanged source unaffected. New negative emulator assertion rejects past appointment mutation through legacy combined schema. No new permissions, no production changes. Focused existing master-reference workflow only; no manual repeat.

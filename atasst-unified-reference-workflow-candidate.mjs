@@ -33,7 +33,7 @@ export function createUnifiedReferenceWorkflow({reader,writer,readActivity,sessi
   }finally{busy=false}
  }
  async function previewOfficialTalk(candidate,{decide}={}){
-  check(officialTalkEnabled===true,'OFFICIAL_TALK_LAB_ONLY');
+  check(officialTalkEnabled===true,'OFFICIAL_TALK_WRITE_DISABLED');
   const g=start();clear();const n=generation;
   try{
    const x=await snapshot(g);current(g,n);

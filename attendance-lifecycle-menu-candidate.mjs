@@ -1,7 +1,7 @@
 // Explicitly enabled isolated UI. The workflow, not the menu, owns server authority.
 const labels={MISSING:'미생성',OPEN:'입력 가능',LOCKED_REVIEW:'검증 잠금',CLOSED:'공식 확정',COPY_IN_PROGRESS:'재개방 복사 중'};
 const key=s=>s&&s.meetingId+'|'+s.revisionId+'|'+s.version;
-export function createAttendanceLifecycleMenu({flow,enabled=false,session,canMutate,dirty,today,modes,source,connectInput,leaveInput,clearDraft,refresh,setBusy,make,button,confirmAction=msg=>globalThis.confirm(msg)}){
+export function createAttendanceLifecycleMenu({flow,enabled=false,registeredSource=false,session,canMutate,dirty,today,modes,source,connectInput,leaveInput,clearDraft,refresh,setBusy,make,button,confirmAction=msg=>globalThis.confirm(msg)}){
  let approval=null,approvalChecked=false,selection=null,review=null,copy=null,official=null,opened=null,day=null,busy=false,message='',epoch=0;
  function clear(){epoch++;approvalChecked=false;approval=selection=review=copy=official=opened=day=null;busy=false;message='';setBusy(false);flow.clear();}
  function inputReady(){return enabled===true&&selection?.state==='OPEN'&&opened===key(selection);}
@@ -54,7 +54,7 @@ export function createAttendanceLifecycleMenu({flow,enabled=false,session,canMut
     else{const d=today(),s=await source();check(d.state==='ONE'&&d.date===selection.day,'오늘 집회 일정 확인 필요');
      change(await flow.provision({meetingDate:d.date,meetingType:d.types[0],selectedModes:modes(),expectedSourceSha:s.sha256,expectedSourceRevision:s.revision},{confirmed:true}));}
     return '신규 집회 생성 완료 · 원본 연결 필요';
-   },{write:true,disabled:!approvalChecked,ask:'승인된 오늘 집회와 선택 모드로 신규 기록을 생성할까요?'});
+   },{write:true,disabled:!approvalChecked||registeredSource&&!approval,ask:'승인된 오늘 집회와 선택 모드로 신규 기록을 생성할까요?'});
   }
   if(selection.state==='OPEN'){
    action('집회 입력 원본 연결',async()=>{check(!dirty(),'미저장 입력 확인 필요');const p=await flow.pinnedInput(selection);await connectInput(p.selection);opened=key(selection);return '집회 당시 입력 원본 연결 완료';});

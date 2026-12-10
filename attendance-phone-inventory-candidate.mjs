@@ -6,7 +6,8 @@ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;
 const unique=(rows,key,code)=>{check(Array.isArray(rows),code);const m=new Map();for(const x of rows){check(id(x?.[key])&&!m.has(x[key]),code);m.set(x[key],x);}return m;};
-export function validateInventory(source,evidence,referenceDay){
+function validateMembershipRows(source,evidence,referenceDay,{requireEvidence}){
+ check(date(referenceDay),'BOOTSTRAP_REFERENCE_DAY');
  const personEvidence=unique(evidence.people,'person_id','BOOTSTRAP_PERSON_EVIDENCE'),groups=unique(evidence.groups,'group_id','BOOTSTRAP_GROUP_EVIDENCE'),history=unique(evidence.memberships,'membership_id','BOOTSTRAP_HISTORY_EVIDENCE');
  check(personEvidence.size>=1&&personEvidence.size<=150&&groups.size>=1&&groups.size<=150&&history.size>=personEvidence.size&&history.size<=2000,'BOOTSTRAP_INVENTORY_LIMIT');
   check(source.people.length===personEvidence.size,'BOOTSTRAP_ROSTER_EVIDENCE_MISMATCH');
@@ -14,7 +15,7 @@ export function validateInventory(source,evidence,referenceDay){
   for(const [p,row] of personEvidence){const s=sourcePeople.get(p);check(s&&row.display_name===s.display_name&&row.is_active===true,'BOOTSTRAP_PERSON_EVIDENCE_MISMATCH');}
   for(const [g,row] of groups){check(['ACTIVE','INACTIVE'].includes(row.active_state)&&typeof row.group_name==='string'&&row.group_name.trim(),'BOOTSTRAP_GROUP_EVIDENCE');}
   const byPerson=new Map([...personEvidence.keys()].map(p=>[p,[]]));
-  for(const [m,row] of history){check(byPerson.has(row.person_id)&&groups.has(row.group_id)&&date(row.valid_from)&&(row.valid_to===null||date(row.valid_to)&&row.valid_to>row.valid_from)&&sha(row.evidence_sha256),'BOOTSTRAP_HISTORY_EVIDENCE');byPerson.get(row.person_id).push(row);}
+  for(const [m,row] of history){check(byPerson.has(row.person_id)&&groups.has(row.group_id)&&date(row.valid_from)&&(row.valid_to===null||date(row.valid_to)&&row.valid_to>row.valid_from)&&(!requireEvidence||sha(row.evidence_sha256)),'BOOTSTRAP_HISTORY_EVIDENCE');byPerson.get(row.person_id).push(row);}
   for(const [p,rows] of byPerson){
    rows.sort((a,b)=>a.valid_from.localeCompare(b.valid_from));
    check(rows.every((row,i)=>i===0||rows[i-1].valid_to!==null&&rows[i-1].valid_to<=row.valid_from),'BOOTSTRAP_OVERLAPPING_HISTORY');
@@ -22,6 +23,18 @@ export function validateInventory(source,evidence,referenceDay){
    check(current.length===1&&current[0].group_id===s.group_id&&groups.get(s.group_id).active_state==='ACTIVE'&&groups.get(s.group_id).group_name===s.group_name,'BOOTSTRAP_CURRENT_MEMBERSHIP_UNRESOLVED');
   }
  return {personEvidence,groups,history};
+}
+// Pure input validates only business structure. It is not a proof and cannot authorize writes.
+export function validateMembershipProposal(source,proposal,referenceDay){
+ check(proposal?.schema==='atasst-membership-input-xlsx-v2'&&proposal.evidence,'MEMBERSHIP_PROPOSAL_SCHEMA');
+ const ev=proposal.evidence,keys=['people','groups','memberships'];
+ check(Object.keys(ev).length===3&&keys.every(k=>Array.isArray(ev[k])),'MEMBERSHIP_PROPOSAL_SCHEMA');
+ const allowed={people:['person_id','display_name','is_active'],groups:['group_id','group_name','active_state'],memberships:['membership_id','person_id','group_id','valid_from','valid_to']};
+ for(const k of keys)check(ev[k].every(row=>row&&Object.keys(row).length===allowed[k].length&&allowed[k].every(c=>Object.hasOwn(row,c))),'MEMBERSHIP_PROPOSAL_EXTRA_FIELD');
+ return validateMembershipRows(source,ev,referenceDay,{requireEvidence:false});
+}
+export function validateInventory(source,evidence,referenceDay){
+ return validateMembershipRows(source,evidence,referenceDay,{requireEvidence:true});
 }
 export function validateExisting(people,accounts,personEvidence,actorUid){
   for(const [p,row] of people){const ev=personEvidence.get(p);check(ev&&row.person_id===p&&row.display_name===ev.display_name&&row.is_active===true,'BOOTSTRAP_EXISTING_PERSON_REVIEW');if(row.user_account_uid)check(accounts.get(row.user_account_uid)?.person_id===p,'BOOTSTRAP_ACCOUNT_LINK_MISMATCH');}

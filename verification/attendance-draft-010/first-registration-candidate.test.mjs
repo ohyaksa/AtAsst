@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {previewFirstRegistration,prepareFirstMembership} from '../../atasst-first-registration-candidate.mjs';
+const a=globalThis.AtSourceIntake105;
+const day='2027-01-10',person={person_id:'p1',display_name:'합성 성원',gender:'남자',group_id:'g1',group_name:'시험 집단',source_group_history:{},source_attendee_type:''};
+const roots=['people','sourceImportBatches','sourceImportState','userAccounts'];
+const blank=()=>a.blankInitialSource();
+test('eight input preflight: preserve existing source and linked account, validate talk and pure membership, block conflicts and missing proof',async()=>{
+ const base={...blank(),people:[person],seats:['left','center','right'].map((kind,i)=>({seat_id:'s'+i,kind,label:'S'+i,source_row:1,source_col:i+1,source_col_span:1})),meeting_dates:[{date:day,meeting_type:'주말 집회',weekday:'일요일',source_row:1}],vehicles:[]};
+ const raw=await a.envelope(base),data=JSON.parse(raw.payload_json);
+ const parts=Object.fromEntries(a.PARTS.map(p=>[p.id,{part:p.id,import_schema:'atasst-initial-part-xlsx-v2',...Object.fromEntries(p.keys.map(k=>[k,[]]))}]));
+ parts.roster.people=[person];parts.roster.vehicles=[{person_id:'p1',plate_last4:'0123',color:'흰색',vehicle_type:'SUV',manufacturer:'현대',model:'가상모델',source_date:''}];
+ const membership={schema:'atasst-membership-input-xlsx-v2',evidence:{people:[{person_id:'p1',display_name:person.display_name,is_active:true}],groups:[{group_id:'g1',group_name:person.group_name,active_state:'ACTIVE'}],memberships:[{membership_id:'h1',person_id:'p1',group_id:'g1',valid_from:'2025-01-01',valid_to:null}]}};
+ const talk={schema:'atasst-public-talk-input-xlsx-v1',topics:Array.from({length:194},(_,i)=>({number:i+1,title:i<162?'합성 강연 '+(i+1):'(사용하지 않음)',active:i<162})),speakers:[],assignments:[{date:day,topic_number:1,speaker_kind:'LOCAL',speaker_id:'p1',speaker_name:person.display_name,congregation:'합성 회중',status:'SCHEDULED'}]};
+ const existingPeople=[{person_id:'p1',display_name:person.display_name,is_active:true,user_account_uid:'u1'}],existingAccounts=[{uid:'u1',data:{person_id:'p1',role:'MASTER_ADMIN',account_status:'ACTIVE'}}];
+ const input={sourceState:{raw,sha256:raw.sha256,revision:2,data},existingPeople,existingAccounts,rootCollections:roots,parts,talk,membership,referenceDay:day,actorUid:'u1',operationId:'op1',decideTalk:()=>true,confirmed:true};
+ const plan=await previewFirstRegistration(input);
+ assert.equal(plan.writes,0);assert.equal(plan.operationalWriteAllowed,false);assert.equal(plan.sourceChanged,true);assert.equal(plan.proposedSourceRevision,3);assert.equal(plan.counts.preservedAccounts,1);assert.equal(plan.counts.talks,1);assert.equal(plan.counts.memberships,1);assert.equal(JSON.parse(plan.sourceRaw.payload_json).vehicles[0].color,'흰색');
+ assert.equal(input.sourceState.raw.sha256,raw.sha256);assert.equal(existingPeople[0].user_account_uid,'u1');
+ const unchanged=await previewFirstRegistration({...input,parts:{...parts,roster:{...parts.roster,vehicles:[]}}});assert.equal(unchanged.sourceRaw.sha256,raw.sha256);assert.equal(unchanged.proposedSourceRevision,2);
+ await assert.rejects(previewFirstRegistration({...input,rootCollections:[...roots,'publicTalkState']}),/FIRST_REGISTRATION_PRECONDITION/);
+ await assert.rejects(previewFirstRegistration({...input,existingAccounts:[]}),/BOOTSTRAP_ACCOUNT_LINK_MISMATCH/);
+ const bad=structuredClone(membership);bad.evidence.memberships[0].group_id='missing';await assert.rejects(previewFirstRegistration({...input,membership:bad}),/BOOTSTRAP_HISTORY_EVIDENCE/);
+ const inventory={schema:'phone-private-inventory-v1',job:'j1',raw:plan.sourceRaw,sourceRevision:3,actorUid:'u1',registeredAt:'2026-12-09T00:00:00.000Z',referenceDay:day,meetingType:'WEEKEND',existingPeople,existingAccounts};
+ await assert.rejects(prepareFirstMembership(plan,inventory),/PHONE_MEMBERSHIP_REVIEW_REQUIRED/);
+ await assert.rejects(prepareFirstMembership(plan,{...inventory,sourceRevision:2}),/FIRST_REGISTRATION_BINDING_CHANGED/);
+});

@@ -144,7 +144,7 @@ export function attendanceMembershipAuthorityRulesCandidate(){
    let m='meeting-'+day;let a=currentApprovedAnchor(day);
    let v=getAfter(rv(m,'rev-1')).data;
    return request.auth!=null && !exists(rv(m,'rev-1')) &&
-    initialRevision(m,'rev-1',a,v) &&
+    v.meeting_id==m && v.revision_id=='rev-1' && v.state=='OPEN' && v.approved_manifest_day==day && v.approved_manifest_sha256==a.manifest_sha256 && v.source_sha256==a.manifest.source_sha256 &&
     (part=='meeting' ? initialMeeting(day,m,a.manifest,request.resource.data) : initialDay(day,m,a.manifest,request.resource.data));
   }
 `+attendance.slice(legacyEnd);

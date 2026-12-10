@@ -16,7 +16,7 @@ const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinit
 const integer=x=>Number.isSafeInteger(x)&&x>=0;
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-export function createAttendanceLifecycleWorkflow({db,sdk,session,canMutate,enabled=false,operationId=()=>crypto.randomUUID(),notify=()=>{}}={}){
+export function createAttendanceLifecycleWorkflow({db,sdk,session,canMutate,enabled=false,registeredSource=false,operationId=()=>crypto.randomUUID(),notify=()=>{}}={}){
  let generation=0,busy=false,reviewToken=null,uncertain=false;
  const current=()=>({busy,uncertain});
  function emit(){notify(current());}
@@ -25,7 +25,7 @@ export function createAttendanceLifecycleWorkflow({db,sdk,session,canMutate,enab
  const read=async(g,n,...parts)=>{guard(g,n);const s=await sdk.getDocFromServer(sdk.doc(db,...parts));guard(g,n);check(s.metadata?.fromCache===false&&!s.metadata.hasPendingWrites,'LIFECYCLE_UNVERIFIED_READ');return s.exists()?s.data():null;};
  function apis(g,n,write){
   const o={db,sdk,enabled:true,getUid:()=>g.uid,sessionValid:u=>u===g.uid&&g.same()&&generation===n&&enabled===true&&(!write||canMutate?.()===true)};
-  return {projected:createProjectedDayProvisionCandidate(o),provision:createSparkProvisionCandidate({...o,activityGate:true,versionedAnchors:true,requireMembershipEpoch:true}),review:createLockedReviewCandidate(o),proof:createLockProofCandidate({...o,attemptScoped:true}),close:createSparkCloseCandidate({...o,activityGate:true,historicalCorrection:true,versionedAnchors:true}),recovery:createLockRecoveryCandidate(o),copy:createSparkHistoricalCopyCandidate({...o,attemptTracking:true,versionedAnchors:true})};
+  return {projected:createProjectedDayProvisionCandidate({...o,registeredSource}),provision:createSparkProvisionCandidate({...o,activityGate:true,versionedAnchors:true,requireMembershipEpoch:true}),review:createLockedReviewCandidate(o),proof:createLockProofCandidate({...o,attemptScoped:true}),close:createSparkCloseCandidate({...o,activityGate:true,historicalCorrection:true,versionedAnchors:true}),recovery:createLockRecoveryCandidate(o),copy:createSparkHistoricalCopyCandidate({...o,attemptTracking:true,versionedAnchors:true})};
  }
  async function run(fn,{write=false,recover=false}={}){
   const g=session?.(),n=generation;guard(g,n);check(!busy,'LIFECYCLE_BUSY');
@@ -67,7 +67,7 @@ export function createAttendanceLifecycleWorkflow({db,sdk,session,canMutate,enab
  async function inspectProjectedApproval(day){return run((g,n,a)=>a.projected.inspect(day));}
  async function provision(input,{confirmed=false}={}){
   check(confirmed===true,'LIFECYCLE_CONFIRMATION_REQUIRED');
-  return run(async(g,n,a,verify)=>{reviewToken=null;const s=await snapshot(g,n,input.meetingDate);check(s.state==='MISSING','LIFECYCLE_MEETING_EXISTS');verify();if(input.projectedApproval===true)await a.projected.provision(input);else await a.provision.provision(input);return snapshot(g,n,input.meetingDate);},{write:true});
+  return run(async(g,n,a,verify)=>{reviewToken=null;const s=await snapshot(g,n,input.meetingDate);check(s.state==='MISSING','LIFECYCLE_MEETING_EXISTS');verify();if(input.projectedApproval===true)await a.projected.provision(input);else {check(!registeredSource,'REGISTERED_DAY_REVIEW_REQUIRED');await a.provision.provision(input);}return snapshot(g,n,input.meetingDate);},{write:true});
  }
  async function pinnedInput(selection){
   return run(async(g,n)=>{const s=await snapshot(g,n,selection.day);expected(s,selection,'OPEN');

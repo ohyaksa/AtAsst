@@ -1,0 +1,23 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import '../../real-source-103.js';import '../../source-intake-105.js';
+import {talkBatchCandidate} from '../../atasst-spark-weekend-commit-candidate.mjs';
+import {emptyTalkState} from '../../public-talk-db-candidate.mjs';
+import {planRosterLifecycle} from '../../atasst-roster-lifecycle-candidate.mjs';
+import {sealRosterMaterialization,verifyRosterCheckpoint} from '../../atasst-roster-materialization-candidate.mjs';
+test('sealed five-step register and transfer packets, deterministic checkpoints, immutable publication and no early unlock',async()=>{
+ const a=AtSourceIntake105,today='2026-12-10',p={person_id:'p1',display_name:'합성 성원',gender:'남자',group_id:'g1',group_name:'시험1',source_group_history:{},source_attendee_type:''};
+ const raw=await a.envelope({...a.blankInitialSource(),people:[p],seats:['left','center','right'].map((kind,i)=>({seat_id:'s'+i,kind,label:'S'+i,source_row:1,source_col:i+1,source_col_span:1}))});
+ const data=await AtRealSource103.decode(raw),tr=await talkBatchCandidate(emptyTalkState(Array.from({length:194},(_,i)=>({number:i+1,title:i<162?'합성 '+(i+1):'(사용하지 않음)',active:i<162}))));
+ const groups=[{group_id:'g1',group_name:'시험1',active_state:'ACTIVE'},{group_id:'g2',group_name:'시험2',active_state:'ACTIVE'}];
+ const base={sourceState:{raw,sha256:raw.sha256,revision:1,data},talkState:{raw:tr,sha256:tr.sha256,revision:1,sourceSha:raw.sha256,sourceRevision:1},activity:{schema:'spark-source-activity-v1',version:0,active_meeting_id:null,active_revision_id:null},membershipEpoch:{schema:'spark-membership-epoch-v1',version:0},registrationReady:true,groups,today,actorUid:'u1',operationId:'op1',confirmed:true};
+ const view={schema:'atasst-membership-view-v1',actorUid:'u1',person:data.people[0],groups,rows:[{membership_id:'m1',person_id:'p1',group_id:'g1',valid_from:'2024-01-01',valid_to:null,revision:1}],today,sourceSha:raw.sha256,sourceRevision:1,controlRevision:0,membershipEpoch:0,activityVersion:0};
+ const move=await planRosterLifecycle({...base,view,request:{kind:'TRANSFER_CURRENT_GROUP',personId:'p1',groupId:'g2',membershipId:'m2',effectiveDate:today,reason:'이동'}});
+ const packet=await sealRosterMaterialization(move);assert.equal(packet.count,5);assert.equal(packet.steps[0].path,'personGroupMemberships/m1');assert.equal(packet.steps[0].after.valid_to,Date.parse(today+'T00:00:00+09:00'));assert.equal(packet.steps[2].path,'personGroupMemberships/m2');assert.equal(packet.publication.talkSha,tr.sha256);assert.deepEqual(await sealRosterMaterialization(move),packet);
+ const checkAt=(next,phase)=>({jobId:packet.jobId,planSha:packet.planSha,rootHash:packet.rootHash,publicationSha:packet.publicationSha,next,nextHash:packet.steps[next]?.digest??'0'.repeat(64),phase});
+ assert.equal((await verifyRosterCheckpoint(move,checkAt(0,'REVIEWED'))).mayCancel,true);const resume=await verifyRosterCheckpoint(move,checkAt(2,'APPLYING'));assert.equal(resume.step.path,'personGroupMemberships/m2');assert.equal(resume.mayCancel,false);assert.equal(resume.mayUnlock,false);
+ assert.equal((await verifyRosterCheckpoint(move,checkAt(5,'APPLYING'))).mayPublish,true);assert.equal((await verifyRosterCheckpoint(move,checkAt(5,'VERIFYING'))).mayUnlock,false);
+ await assert.rejects(verifyRosterCheckpoint(move,{...checkAt(2,'APPLYING'),nextHash:'0'.repeat(64)}),/CHECKPOINT_INVALID/);
+ await assert.rejects(verifyRosterCheckpoint(move,checkAt(1,'REVIEWED')),/CHECKPOINT_PHASE/);
+ const add=await planRosterLifecycle({...base,request:{kind:'REGISTER_PERSON',personId:'p2',groupId:'g2',membershipId:'m3',effectiveDate:today,reason:'등록',displayName:'합성 신규',gender:'여자',attendeeType:''}});
+ const enrolled=await sealRosterMaterialization(add);assert.equal(enrolled.count,5);assert.deepEqual(enrolled.steps.map(x=>x.path),['people/p2','attendanceParticipants/p2','personGroupMemberships/m3','attendanceParticipants/p2/groupMemberships/m3','personMembershipControls/p2']);assert.equal(enrolled.steps[0].after.user_account_uid,undefined);assert.equal(enrolled.operationalWriteAllowed,false);
+});

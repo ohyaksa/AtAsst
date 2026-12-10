@@ -43,7 +43,7 @@ function partitions(rows,prefix,header){const out=[];for(let i=0;i<Math.max(1,ro
 
 // Deterministic, read-only domain projections. Raw documents remain the only
 // restore authority. Unavailable logical snapshots are explicitly labelled.
-const SOURCE_VIEWS=[
+const LEGACY_SOURCE_VIEWS=[
  ['성원','people',['person_id','display_name','gender','group_id','group_name','source_group_history','source_attendee_type']],
  ['차량','vehicles',['person_id','plate_last4','manufacturer','model','source_date']],
  ['집회일','meeting_dates',['date','meeting_type','weekday','source_row']],
@@ -51,6 +51,7 @@ const SOURCE_VIEWS=[
  ['좌석','seats',['seat_id','kind','label','source_col','source_row','source_col_span']],
  ['출처','source_files',['name','sha256']]
 ];
+const sourceViews=version=>LEGACY_SOURCE_VIEWS.map(([name,key,cols])=>[name,key,key==='vehicles'&&version==='3.2'?[...cols,'color','vehicle_type']:cols]);
 const TALK_COLS=['date','topic_number','title','speaker_kind','speaker_id','speaker_name','congregation','status','revision','operation_id'];
 const TALK_VIEWS=[['강연제목','topics','publicTalkTopics',['number','title','active']],['외부연사','speakers','externalSpeakers',['speaker_id','name','congregation']],['강연일정','assignments','publicTalkAssignments',TALK_COLS],['강연이력','history','publicTalkHistory',TALK_COLS]];
 const VIEW_GROUPS=['기초원본','성원소속','임명변경','강연DB','참석기록','집회준비','계정권한','감사복구','기타DB'];
@@ -85,7 +86,8 @@ function typedPreview(v){
  const p=v[0]==='map'?v[1].slice(0,8).map(([k,x])=>[previewCell(k,48),previewCell(human(x),48)]):[];
  return previewCell(p,320)+(v[0]==='map'&&v[1].length>8?' … [추가 필드]':'');
 }
-async function readableViews(docs){
+async function readableViews(docs,version){
+ const SOURCE_VIEWS=sourceViews(version);
  const byPath=new Map(docs.map(d=>[d.path,d])),physical=new Map(VIEW_GROUPS.map(k=>[k,[]]));
  const statuses=[['분류','원본 위치','버전','원본_SHA256','상태','설명']];
  const logical=new Map([...SOURCE_VIEWS,...TALK_VIEWS].map(([n])=>[n,[]]));
@@ -152,21 +154,21 @@ async function readableViews(docs){
  ...VIEW_GROUPS.flatMap(k=>partitions(physical.get(k),'DB_'+k+'_',cols))];
 }
 
-export async function archiveSheets(archive,{createdAt,specVersion='3.1'}){
- check(date(createdAt)&&['3.0','3.1'].includes(specVersion),'FULL_BACKUP_TIME_OR_VERSION');const {manifest:m,documents:docs}=await inspectTypedArchive(archive),encoded=base64(archive.payload_json),chunks=[];
+export async function archiveSheets(archive,{createdAt,specVersion='3.2'}){
+ check(date(createdAt)&&['3.0','3.1','3.2'].includes(specVersion),'FULL_BACKUP_TIME_OR_VERSION');const {manifest:m,documents:docs}=await inspectTypedArchive(archive),encoded=base64(archive.payload_json),chunks=[];
  for(let i=0;i<encoded.length;i+=CHUNK)chunks.push([String(chunks.length),encoded.slice(i,i+CHUNK)]);
  const inventory=[];for(let i=0;i<docs.length;i+=64)inventory.push(...await Promise.all(docs.slice(i,i+64).map(async (d,j)=>[String(i+j),d.path,d.path.split('/')[0],await hash(json(d.value))])));
- const meta={schema:FULL_BACKUP_SCHEMA,spec_version:specVersion,scope:SCOPE,source_project:m.source_project,created_at_utc:createdAt,timezone:'UTC',document_count:String(docs.length),archive_schema:RAW_SCHEMA,archive_sha256:archive.sha256,archive_bytes:String(enc.encode(archive.payload_json).length),auth_credentials_included:'false',environment:'EMULATOR_ONLY',...(specVersion==='3.1'?{view_schema:'atasst-archive-readable-v1'}:{})};
+ const meta={schema:FULL_BACKUP_SCHEMA,spec_version:specVersion,scope:SCOPE,source_project:m.source_project,created_at_utc:createdAt,timezone:'UTC',document_count:String(docs.length),archive_schema:RAW_SCHEMA,archive_sha256:archive.sha256,archive_bytes:String(enc.encode(archive.payload_json).length),auth_credentials_included:'false',environment:'EMULATOR_ONLY',...(specVersion!=='3.0'?{view_schema:specVersion==='3.2'?'atasst-archive-readable-v2':'atasst-archive-readable-v1'}:{})};
  const guide=['안내',[...Object.entries(meta),['manifest_sha256',await hash(json(meta))],['주의','격리 시험용 전체 Firestore 문서 백업 · 편집 금지 · 인증/Rules/IAM/인덱스 제외']]];
- return [guide,['컬렉션 목록',[['collection','document_count'],...Object.entries(m.collection_counts).map(([k,v])=>[k,String(v)])]],...partitions(inventory,'문서목록_',['index','path','collection','value_sha256']),...partitions(chunks,'DB원본_',['index','payload_base64']),...(specVersion==='3.1'?await readableViews(docs):[])];
+ return [guide,['컬렉션 목록',[['collection','document_count'],...Object.entries(m.collection_counts).map(([k,v])=>[k,String(v)])]],...partitions(inventory,'문서목록_',['index','path','collection','value_sha256']),...partitions(chunks,'DB원본_',['index','payload_base64']),...(specVersion!=='3.0'?await readableViews(docs,specVersion):[])];
 }
 export async function exportOperationalArchiveWorkbook(archive,{createdAt,workbook=globalThis.AtSourceIntake105?.compressedArchiveWorkbook}={}){
  check(typeof workbook==='function','FULL_BACKUP_WRITER');const sheets=await archiveSheets(archive,{createdAt});check(sheets.length<=290,'FULL_BACKUP_SHEET_LIMIT');
  const blob=await workbook(sheets);check(blob.size<=MAX_XLSX_BYTES,'FULL_BACKUP_XLSX_CAPACITY');return blob;
 }
 export async function readOperationalArchiveWorkbook({meta,partId,sheetNames,table}){
- check(!partId&&meta?.schema===FULL_BACKUP_SCHEMA&&['3.0','3.1'].includes(meta.spec_version)&&(meta.spec_version==='3.0'?meta.view_schema===undefined:meta.view_schema==='atasst-archive-readable-v1')&&meta.scope===SCOPE&&meta.archive_schema===RAW_SCHEMA&&meta.auth_credentials_included==='false'&&meta.environment==='EMULATOR_ONLY'&&meta.timezone==='UTC'&&date(meta.created_at_utc)&&sha(meta.archive_sha256)&&sha(meta.manifest_sha256),'FULL_BACKUP_METADATA');
- const fields=['schema','spec_version','scope','source_project','created_at_utc','timezone','document_count','archive_schema','archive_sha256','archive_bytes','auth_credentials_included','environment',...(meta.spec_version==='3.1'?['view_schema']:[])];
+ check(!partId&&meta?.schema===FULL_BACKUP_SCHEMA&&['3.0','3.1','3.2'].includes(meta.spec_version)&&(meta.spec_version==='3.0'?meta.view_schema===undefined:meta.view_schema===(meta.spec_version==='3.2'?'atasst-archive-readable-v2':'atasst-archive-readable-v1'))&&meta.scope===SCOPE&&meta.archive_schema===RAW_SCHEMA&&meta.auth_credentials_included==='false'&&meta.environment==='EMULATOR_ONLY'&&meta.timezone==='UTC'&&date(meta.created_at_utc)&&sha(meta.archive_sha256)&&sha(meta.manifest_sha256),'FULL_BACKUP_METADATA');
+ const fields=['schema','spec_version','scope','source_project','created_at_utc','timezone','document_count','archive_schema','archive_sha256','archive_bytes','auth_credentials_included','environment',...(meta.spec_version!=='3.0'?['view_schema']:[])];
  const expectedMeta=Object.fromEntries(fields.map(k=>[k,meta[k]]));
  check(await hash(json(expectedMeta))===meta.manifest_sha256&&/^\d+$/.test(meta.document_count)&&/^\d+$/.test(meta.archive_bytes),'FULL_BACKUP_METADATA_HASH');
  const names=sheetNames.filter(n=>/^DB원본_\d{3}$/.test(n)).sort(),parts=[];

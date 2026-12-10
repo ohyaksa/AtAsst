@@ -20,21 +20,25 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
   if(!a||c&&c.job!==a.job)throw Error('PHONE_APPROVAL_REQUIRED');
   return {job:a.job,total:a.count,next:c?.next??0,ready:c?.ready===true};
  }
- async function stagePlan(plan){
+ async function stagePlan(plan,{startIndex=0,limit=4600,stillCurrent=()=>true}={}){
+  if(!Number.isSafeInteger(startIndex)||startIndex<0||startIndex>plan?.steps?.length||!Number.isSafeInteger(limit)||limit<1||limit>4600||!stillCurrent())throw Error('PHONE_STAGE_RANGE');
   const a=await server(authority);
   if(!a||plan?.schema!=='phone-private-plan-v1'||plan.job!==a.job||plan.rootHash!==a.rootHash||
      plan.sourceSha!==a.sourceSha||plan.sourceRevision!==a.sourceRevision||plan.steps?.length!==a.count)throw Error('PHONE_PLAN_MISMATCH');
   await verifyPrivatePlan(plan);
-  for(const step of plan.steps){
+  for(const step of plan.steps.slice(startIndex,startIndex+limit)){
+   if(!stillCurrent())throw Error('PHONE_SESSION_CHANGED');
    const path=ref('phonePreparationPlans',a.job,'steps',String(step.index));
    await sdk.runTransaction(db,async tx=>{
+    if(!stillCurrent())throw Error('PHONE_SESSION_CHANGED');
     if(!(await tx.get(path)).exists())tx.set(path,typedPhoneStep(step,sdk.Timestamp));
    });
   }
   return preview();
  }
- async function advance(job,expected){
+ async function advance(job,expected,stillCurrent=()=>true){
   return sdk.runTransaction(db,async tx=>{
+   if(!stillCurrent())throw Error('PHONE_SESSION_CHANGED');
    const a=(await tx.get(authority)).data(),c=(await tx.get(cursor)).data();
    if(!a||a.job!==job||c&&c.job!==job)throw Error('PHONE_APPROVAL_CHANGED');
    if(!c){if(expected!==0)throw Error('PHONE_CURSOR_CHANGED');tx.set(cursor,{job,next:0,ready:false});return;}
@@ -51,13 +55,14 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
    tx.set(target,i.row);tx.update(cursor,{next:c.next+1});
   });
  }
- async function resume({job,limit=8,confirmed=false}){
-  if(!confirmed||!Number.isSafeInteger(limit)||limit<1||limit>32)throw Error('PHONE_CONFIRMATION_REQUIRED');
+ async function resume({job,limit=8,confirmed=false,stillCurrent=()=>true}){
+  if(!stillCurrent()||!confirmed||!Number.isSafeInteger(limit)||limit<1||limit>32)throw Error('PHONE_CONFIRMATION_REQUIRED');
   let p=await preview();
   if(p.job!==job)throw Error('PHONE_APPROVAL_CHANGED');
   for(let n=0;n<limit&&!p.ready;n++){
+   if(!stillCurrent())throw Error('PHONE_SESSION_CHANGED');
    const expected=p.next;
-   try{await advance(job,expected);}
+   try{await advance(job,expected,stillCurrent);}
    catch(error){
     // Rules may reject a losing transaction before the SDK retries it.
     // Accept only progress that the protected server cursor proves.
@@ -89,23 +94,34 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
  }
  // A separate designated reviewer must independently compare the private
  // source, manifest and appointment version before attesting this exact envelope.
- async function buildDayCandidate({day,uid,stillCurrent=()=>true}){
+ async function buildDayCandidate({day,uid,stillCurrent=()=>true,registeredSource=false}){
   const {buildPhoneDayCandidate}=await import('./attendance-phone-projection-review-candidate.mjs');
-  return buildPhoneDayCandidate({db,sdk,day,uid,stillCurrent});
+  return buildPhoneDayCandidate({db,sdk,day,uid,stillCurrent,registeredSource});
  }
- async function verifyDayProposal({day,uid,stillCurrent=()=>true}){
+ async function verifyDayProposal({day,uid,stillCurrent=()=>true,registeredSource=false}){
   const {verifyPhoneDayProposal}=await import('./attendance-phone-projection-review-candidate.mjs');
-  return verifyPhoneDayProposal({db,sdk,day,uid,stillCurrent});
+  return verifyPhoneDayProposal({db,sdk,day,uid,stillCurrent,registeredSource});
  }
  async function approveDay({review,actorUid,reviewerUid,confirmed=false,stillCurrent=()=>true}){
   if(confirmed!==true||!review||typeof actorUid!=='string'||typeof reviewerUid!=='string'||actorUid===reviewerUid||!stillCurrent())throw Error('PHONE_INDEPENDENT_REVIEW_REQUIRED');
   const {day,key,envelope}=review;
   if(key!==dayReviewKey(envelope)||envelope.binding.day!==day)throw Error('PHONE_DAY_ENVELOPE_INVALID');
-  const checkedProposal=await verifyDayProposal({day,uid:reviewerUid,stillCurrent});
+  const registeredSource=envelope.sourceMode==='MASTER_REGISTERED';
+  if(registeredSource&&envelope.preparedBy!==actorUid)throw Error('PHONE_REGISTERED_PREPARER_MISMATCH');
+  const checkedProposal=await verifyDayProposal({day,uid:reviewerUid,stillCurrent,registeredSource});
   if(checkedProposal.receiptId!==envelope.binding.receiptId||checkedProposal.projectionSha!==envelope.binding.projectionSha||checkedProposal.manifestSha!==envelope.binding.manifestSha||checkedProposal.appointmentRevision!==envelope.appointmentRevision||checkedProposal.appointmentOperation!==envelope.appointmentOperation)throw Error('PHONE_DAY_REVIEW_STALE');
   const dst=ref('phonePreparationDayReviews',day,'versions',key);
   const data={envelope,actorUid,reviewerUid,approvedAt:sdk.serverTimestamp()};
-  await sdk.runTransaction(db,async tx=>{
+  if(registeredSource){
+   // The registered envelope and review receipt are create-only. Avoid a
+   // transaction with redundant reads; Rules bind the exact envelope and
+   // current source to the separate reviewer at creation.
+   const old=await server(dst);
+   if(!old){
+    if(!stillCurrent())throw Error('PHONE_SESSION_CHANGED');
+    try{await sdk.setDoc(dst,data);}catch(e){const found=await server(dst);if(!found||found.actorUid!==actorUid||found.reviewerUid!==reviewerUid||!sameData(found.envelope,envelope))throw e;}
+   }else if(old.actorUid!==actorUid||old.reviewerUid!==reviewerUid||!sameData(old.envelope,envelope))throw Error('PHONE_DAY_REVIEW_ALREADY_ASSIGNED');
+  }else await sdk.runTransaction(db,async tx=>{
    if(!stillCurrent())throw Error('PHONE_SESSION_CHANGED');
    const [old,current]=await Promise.all([tx.get(dst),tx.get(ref('phonePreparationDays',day))]);
    if(!sameData(current.data(),envelope))throw Error('PHONE_DAY_REVIEW_STALE');
@@ -171,6 +187,14 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
  async function prepareDay(day){
   if(!/^\d{4}-\d\d-\d\d$/.test(day))throw Error('PHONE_DATE_INVALID');
   const dst=ref('attendanceProjectedDays',day);
+  const pending=await server(ref('phonePreparationDays',day));
+  if(pending?.sourceMode==='MASTER_REGISTERED'){
+   // Every link attempt (including retries) is server-authorized. This is
+   // only the prepared-day pointer; no OPEN meeting is created.
+   await sdk.setDoc(dst,pending.binding);
+   if(!sameData(await server(dst),pending.binding))throw Error('PHONE_DAY_READBACK_REQUIRED');
+   return pending.binding.receiptId;
+  }
   const result=await sdk.runTransaction(db,async tx=>{
    const a=(await tx.get(ref('phonePreparationDays',day))).data();
    if(!a)throw Error('PHONE_DAY_APPROVAL_MISSING');
