@@ -72,7 +72,7 @@
   return {two:m2,three:m3};
  }
  function modePriority(modes){return [3,2,1].find(n=>modes.includes(n))??null;}
- function create({make,button,refresh,authorized,read,vibrate,onInput=()=>{},linked=()=>false,allowLinkedEdit=()=>true}){
+ function create({make,button,refresh,authorized,read,vibrate,onInput=()=>{},linked=()=>false,allowLinkedEdit=()=>true,displayOnly=false}){
   let source=null,sourceSha=null,epoch=0,state="idle",mode2=new Map(),mode3=new Map(),temp=[0,0],guest2=null,guest3=null,guestEdits=new Map(),picker=null,query="",vehicleQuery="",vehicleSearched=false,mode2Query="",mode2Pending=false,mode2Done=null,undo3=null,view3=null,view3Snapshot=null,live3=null,live2=null;
   const clear=()=>{epoch++;source=null;sourceSha=null;state="idle";mode2.clear();mode3.clear();temp=[0,0];guest2=null;guest3=null;guestEdits.clear();picker=null;query="";vehicleQuery="";vehicleSearched=false;mode2Query="";mode2Pending=false;mode2Done=null;undo3=null;view3=null;view3Snapshot=null;live3=null;live2=null;};
   const msg=(s)=>make("p",s,"hint");
@@ -80,7 +80,8 @@
   const update=()=>{if(authorized())refresh();};
   const pulse=k=>root.AtHaptic?.play(k);
   const warn=()=>pulse("warning");
-  async function load(){if(!authorized()||state==="loading")return;clear();const e=epoch;state="loading";update();try{const raw=await read(PATH);if(e!==epoch||!authorized())return;const decoded=await decode(raw);if(e!==epoch||!authorized())return;source=decoded;sourceSha=raw.sha256;state="ready";}catch(err){if(e!==epoch||!authorized())return;source=null;state=err?.code==="permission-denied"?"denied":err?.message==="SOURCE_MISSING"?"missing":"error";}update();}
+  async function load(){if(displayOnly)return;if(!authorized()||state==="loading")return;clear();const e=epoch;state="loading";update();try{const raw=await read(PATH);if(e!==epoch||!authorized())return;const decoded=await decode(raw);if(e!==epoch||!authorized())return;source=decoded;sourceSha=raw.sha256;state="ready";}catch(err){if(e!==epoch||!authorized())return;source=null;state=err?.code==="permission-denied"?"denied":err?.message==="SOURCE_MISSING"?"missing":"error";}update();}
+  function setDayDisplay(view){if(!displayOnly||!authorized()||!view?.display||!Array.isArray(view.display.people)||!Array.isArray(view.display.seats))throw Error("DAY_DISPLAY_REQUIRED");clear();source=view.display;sourceSha=view.sourceSha;state="ready";}
   function gate(parent){if(!authorized()){parent.append(msg("실제 개인정보는 등록된 관리자 로그인 후에만 조회할 수 있습니다."));return false;}if(state==="ready"&&source)return true;parent.append(msg(({idle:"로그인 후 실제 원본 명단을 자동으로 불러옵니다.",loading:"서버 원본 확인 중",denied:"Firebase 원본 읽기 권한이 아직 활성화되지 않았습니다.",missing:"Firebase에 이관 원본이 아직 등록되지 않았습니다.",error:"원본 검증 실패 · 데이터 표시 차단"})[state]));const b=button(state==="loading"?"확인 중":"서버 자료 다시 확인",load);b.disabled=state==="loading";parent.append(b);return false;}
   function summary(parent,arr){const t=make("div",undefined,"at-mode1-total");t.setAttribute("aria-live","polite");t.append(make("strong","대면 "+arr[0]+"명"),make("strong","줌 "+arr[1]+"명"),make("strong","총 참석 "+(arr[0]+arr[1])+"명"));parent.append(t);return t;}
   function counters(parent,values,labels,onchange){const grid=make("div",undefined,"at-mode1-grid at-temp-grid");for(let i=0;i<labels.length;i++){const label=labels[i],card=make("div",undefined,"at-count-card"),title=make("strong",label,"at-count-label"),input=make("input",undefined,"at-count-value"),steps=make("div",undefined,"at-count-steps");input.type="number";input.inputMode="numeric";input.min="0";input.max="9999";input.step="1";input.value=values[i];input.setAttribute("aria-label",label);const set=n=>{if(!allowed())return;values[i]=n;input.value=String(n);onchange();};input.oninput=()=>{if(/^\d+$/.test(input.value)&&Number(input.value)<=9999)set(Number(input.value));};input.onchange=()=>{if(!/^\d+$/.test(input.value)||Number(input.value)>9999)warn();input.value=values[i];};for(const delta of [-1,1]){const b=button(delta===1?"+":"−",()=>{if(!allowed())return;const n=Math.max(0,Math.min(9999,values[i]+delta));if(n===values[i]){warn();root.AtMode1Feedback?.finish(b,"limit");return;}set(n);vibrate(delta);root.AtMode1Feedback?.finish(b,"success");});b.className="at-round-step";b.dataset.step=String(delta);b.setAttribute("aria-label",label+(delta===1?" 증가":" 감소"));root.AtMode1Feedback?.bind(b);steps.append(b);}card.append(title,input,steps);grid.append(card);}parent.append(grid);}
@@ -155,9 +156,9 @@
    function changed(p,row,name,inputs){mode2Done=null;syncRow(p,row,name,inputs);totals();if(mode2Pending&&shown().has(p.person_id))names();onInput();}
    function names(){
     list.replaceChildren();jump.replaceChildren();const groups=new Map();
-    for(const p of source.people){if(!p.display_name.includes(mode2Query)||(mode2Pending&&shown().has(p.person_id)))continue;if(!groups.has(p.group_id))groups.set(p.group_id,[]);groups.get(p.group_id).push(p);}
+    for(const p of source.people){if(!p.display_name.includes(mode2Query)||(mode2Pending&&shown().has(p.person_id)))continue;const key=displayOnly?"오늘 집회":p.group_id;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p);}
     for(const [k,people] of [...groups].sort((a,b)=>a[0].localeCompare(b[0],"ko",{numeric:true}))){
-     const field=make("fieldset",undefined,"real-group real-mode2-group");field.dataset.groupId=k;field.append(make("legend",people[0].group_name));jump.append(button(people[0].group_name,()=>{pulse("select");field.scrollIntoView({block:"start",behavior:"auto"});}));
+     const field=make("fieldset",undefined,"real-group real-mode2-group");field.dataset.groupId=k;const title=displayOnly?"오늘 집회":people[0].group_name;field.append(make("legend",title));jump.append(button(title,()=>{pulse("select");field.scrollIntoView({block:"start",behavior:"auto"});}));
      const columns=make("div",undefined,"real-mode2-grid");
      for(const gender of ["남자","여자"]){
       const col=make("div",undefined,"real-mode2-col");col.dataset.gender=gender;col.setAttribute("role","group");col.setAttribute("aria-label",gender);
@@ -288,7 +289,7 @@
    view3Snapshot=()=>workspace.isConnected?{top:hall.scrollTop,left:hall.scrollLeft,picker:pickerSnapshot?.()??null}:null;
    live3=()=>{if(!workspace.isConnected)return false;const top=hall.scrollTop,left=hall.scrollLeft;sync();editor.sync();activeRefresh?.();hall.scrollTop=top;hall.scrollLeft=left;return true;};
   }
-  function renderPage(parent,page){if(!gate(parent))return;const people=new Map(source.people.map(p=>[p.person_id,p.display_name]));if(page==="settings"){parent.append(msg("Firebase 비공개 원본 조회 완료 · 원본 등재 "+source.people.length+"명 · 차량 "+source.vehicles.length+"건 · 임명 기재 "+source.appointments.length+"셀 · 좌석/공간 "+source.seats.length+"개"),msg("현재 원본 이관 단계입니다. 기존 사용자 계정과 소속 이력은 아직 병합하지 않았습니다."));return;}
+  function renderPage(parent,page){if(displayOnly)return;if(!gate(parent))return;const people=new Map(source.people.map(p=>[p.person_id,p.display_name]));if(page==="settings"){parent.append(msg("Firebase 비공개 원본 조회 완료 · 원본 등재 "+source.people.length+"명 · 차량 "+source.vehicles.length+"건 · 임명 기재 "+source.appointments.length+"셀 · 좌석/공간 "+source.seats.length+"개"),msg("현재 원본 이관 단계입니다. 기존 사용자 계정과 소속 이력은 아직 병합하지 않았습니다."));return;}
    if(page==="vehicles"){const input=make("input"),results=make("div",undefined,"real-vehicle-results"),clearButton=button("지우기",()=>{vehicleQuery="";vehicleSearched=false;input.value="";results.replaceChildren();input.focus();});input.type="text";input.inputMode="search";input.maxLength=120;input.placeholder="번호(2자리 이상) · 색상 · 차종 · 제조사 · 모델";input.setAttribute("aria-label","차량 통합 검색");input.value=vehicleQuery;const row=make("div",undefined,"real-quickbar");row.append(input,clearButton);parent.append(row,results);
     function searchVehicle(feedback){results.replaceChildren();if(!allowed())return;const matches=vehicleMatches(source.vehicles,vehicleQuery);if(matches===null)return;vehicleSearched=true;results.append(make("p","검색 결과 "+matches.length+"대","hint"));if(!matches.length){results.append(make("p","원본 등록 차량 없음","warning"));if(feedback)warn();}else{if(matches.length>1){results.append(make("p","일치 차량 "+matches.length+"대 · 차량과 소유자 확인","warning"));if(feedback)warn();}for(const v of matches){
      const card=make("section",undefined,"real-vehicle-message");card.append(make("p",v.plate_last4+" · "+people.get(v.person_id)+" · "+[v.manufacturer,v.model,v.color,v.vehicle_type].filter(Boolean).join(" · ")));
@@ -325,7 +326,7 @@
   function rememberView(){const v=view3Snapshot?.();if(v)view3=v;view3Snapshot=null;live2=null;live3=null;}
   function hasInput(){return mode2.size>0||mode3.size>0||temp.some(Boolean)||guest2!==null||guest3!==null||guestEdits.size>0;}
   function todayMeeting(day){return allowed()?todayFromSource(source,day):{state:"UNAVAILABLE",date:day,types:[]};}
-  return {clear,load,renderMode:(parent,n)=>n===2?renderMode2(parent):renderMode3(parent),renderPage,draftSource,captureDraft,restoreDraft,refreshProjection,rememberView,hasInput,todayMeeting};
+  return {clear,load,setDayDisplay,renderMode:(parent,n)=>n===2?renderMode2(parent):renderMode3(parent),renderPage,draftSource,captureDraft,restoreDraft,refreshProjection,rememberView,hasInput,todayMeeting};
  }
  root.AtRealSource103=Object.freeze({create,decode,referenceLimit,PATH,vehicleMatches,seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle,todayFromSource,appointmentRole,soundRole,SOUND_ROLES,appointmentPlan,multipleAppointments,appendAppointmentBadge,monthEnd,projectModes,modePriority});
 })(globalThis);

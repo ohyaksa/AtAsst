@@ -1,9 +1,9 @@
 // ADMIN minimal read-only screen, no MASTER tools or raw source access.
 // The existing authenticated client must provide server-confirmed projection.
-export function createAdminReadMenu({client,session,make,button,refresh,mode1=null}){
- let rows=null,message='참석자 명단을 조회하세요.',busy=false,generation=0;
- function clear(){generation++;rows=null;busy=false;message='참석자 명단을 조회하세요.';mode1?.clear();}
- function invalidate(reason='서버 권한을 다시 확인하세요.'){generation++;rows=null;busy=false;message=reason;mode1?.invalidate(reason);refresh();}
+export function createAdminReadMenu({client,session,make,button,refresh,mode1=null,mode2=null,mode3=null}){
+ let active=mode2?2:1;const modes={1:mode1,2:mode2,3:mode3};let rows=null,message='참석자 명단을 조회하세요.',busy=false,generation=0;
+ function clear(){generation++;rows=null;busy=false;message='참석자 명단을 조회하세요.';for(const m of Object.values(modes))m?.clear();active=mode2?2:1;}
+ function invalidate(reason='서버 권한을 다시 확인하세요.'){generation++;rows=null;busy=false;message=reason;for(const m of Object.values(modes))m?.invalidate(reason);refresh();}
  function render(parent){
   const g=session();if(!g?.same())return;
   const root=make('section');root.append(make('h2','참석관리 · ADMIN'),make('p',mode1?'당일 집계 및 허용 명단 조회 · 관리자 설정 제외':'허용된 성원 명단 조회 · 참석 입력과 관리자 설정은 아직 연결되지 않았습니다.','hint'));
@@ -14,7 +14,7 @@ export function createAdminReadMenu({client,session,make,button,refresh,mode1=nu
    finally{if(g.same()&&n===generation){busy=false;refresh();}}
   });load.disabled=busy;root.append(load,make('p',message,'at-intake-status'));
   if(rows)for(const p of rows)root.append(make('p',p.displayName,'trial-person'));
-  parent.append(root);if(mode1)mode1.render(parent);
+  parent.append(root);if(mode1){const bar=make('div',undefined,'modes');for(const [n,m] of Object.entries(modes)){if(!m)continue;const b=button('모드 '+n,()=>{if(busy||modes[active]?.current().busy||modes[active]?.current().dirty)return;active=Number(n);refresh();});b.setAttribute('aria-pressed',String(active===Number(n)));b.disabled=busy||!!modes[active]?.current().busy||!!modes[active]?.current().dirty;bar.append(b);}parent.append(bar);if(modes[active]?.current().dirty)parent.append(make('p','모드 전환 전 저장 또는 서버 재조회가 필요합니다.','hint'));modes[active]?.render(parent);}
  }
- return Object.freeze({render,clear,invalidate,current:()=>({busy:busy||!!mode1?.current().busy,dirty:!!mode1?.current().dirty,hasRows:rows!==null})});
+ return Object.freeze({render,clear,invalidate,current:()=>({busy:busy||Object.values(modes).some(m=>m?.current().busy),dirty:Object.values(modes).some(m=>m?.current().dirty),hasRows:rows!==null})});
 }

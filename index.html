@@ -333,11 +333,14 @@ try {
  let approvedUid=null,adminClient=null,adminStop=null;
  function clearAdmin(){adminStop?.();adminStop=null;adminReadMenu?.clear();adminClient?.clear();adminView=null;}
  if(adminReadLab){
-  const [{createAdminAttendanceReadCandidate},{createAdminReadMenu},{createAdminMode1Candidate},{createAdminMode1Menu}]=await Promise.all([import('./atasst-admin-attendance-read-candidate.mjs'),import('./atasst-admin-read-menu-candidate.mjs'),import('./atasst-admin-mode1-candidate.mjs'),import('./atasst-admin-mode1-menu-candidate.mjs')]);
+  const [{createAdminAttendanceReadCandidate},{createAdminReadMenu},{createAdminMode1Candidate},{createAdminMode1Menu},{createAdminMode2Candidate,createAdminMode3Candidate},{createAdminNamedMenu}]=await Promise.all([import('./atasst-admin-attendance-read-candidate.mjs'),import('./atasst-admin-read-menu-candidate.mjs'),import('./atasst-admin-mode1-candidate.mjs'),import('./atasst-admin-mode1-menu-candidate.mjs'),import('./atasst-admin-mode2-candidate.mjs'),import('./atasst-admin-named-menu-candidate.mjs')]);
   adminClient=createAdminAttendanceReadCandidate({db,sdk:dbSdk,auth,authSdk,enabled:true});
   const adminSession=()=>{const a=adminView;return {same:()=>!!a&&a===adminView&&auth.currentUser?.uid===a.uid};};
   const mode1=createAdminMode1Menu({client:createAdminMode1Candidate({db,sdk:dbSdk,account:adminClient,today:kstDate,enabled:true}),session:adminSession,make,button:trialButton,refresh:render});
-  adminReadMenu=createAdminReadMenu({client:adminClient,session:adminSession,make,button:trialButton,refresh:render,mode1});
+  const namedOptions={db,sdk:dbSdk,account:adminClient,today:kstDate,enabled:true,requireDisplay:true};
+  const namedUI=(mode,client)=>createAdminNamedMenu({mode,client,session:adminSession,make,button:trialButton,refresh:render});
+  const mode2=namedUI(2,createAdminMode2Candidate(namedOptions)),mode3=namedUI(3,createAdminMode3Candidate(namedOptions));
+  adminReadMenu=createAdminReadMenu({client:adminClient,session:adminSession,make,button:trialButton,refresh:render,mode1,mode2,mode3});
   adminDetails.hidden=false;adminDetails.querySelector('summary').textContent='ADMIN 성명 로그인';adminDetails.querySelector('p.hint').textContent='등록된 일반 운영자 계정으로 로그인합니다. 현재 격리 조회판입니다.';adminName.value='';adminLogin.textContent='ADMIN 로그인';document.getElementById('password-test').hidden=true;
   const hide=()=>{if(adminView)adminReadMenu.invalidate('서버 명단을 다시 조회하세요.');};
   window.addEventListener('offline',hide);document.addEventListener('visibilitychange',()=>{if(document.hidden)hide();});

@@ -1,8 +1,9 @@
+import {validateDayDisplay} from './atasst-day-display-candidate.mjs';
 // Mode 2 shared observations, no full-source or private person reads.
 const check=(x,c)=>{if(!x)throw Error(c)},id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(x),sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const statuses=['IN_PERSON','ZOOM','ABSENT','UNSELECTED'];
 const same=(a,b)=>a.uid===b.uid&&a.personId===b.personId&&a.generation===b.generation;
-function createNamedAttendanceCandidate({db,sdk,account,today,enabled=false,mode=2}={}){
+function createNamedAttendanceCandidate({db,sdk,account,today,enabled=false,mode=2,requireDisplay=false}={}){
  check(enabled===true&&db?.app?.options?.projectId==='demo-atasst-draft-010','ADMIN_MODE2_DEMO_ONLY');
  const ref=(...p)=>sdk.doc(db,...p),val=s=>{check(!s.metadata.fromCache&&!s.metadata.hasPendingWrites,'ADMIN_MODE2_SERVER_REQUIRED');return s.exists()?s.data():null;};
  const dayRef=d=>ref('attendanceMeetingDays',d),base=p=>['attendanceMeetings',p.meeting_id,'attendanceRevisions',p.revision_id,'modeObservations','mode'+mode];
@@ -12,7 +13,7 @@ function createNamedAttendanceCandidate({db,sdk,account,today,enabled=false,mode
   const v=val(await sdk.getDocFromServer(ref('attendanceMeetings',p.meeting_id,'attendanceRevisions',p.revision_id)));
   check(v?.state==='OPEN'&&v.meeting_id===p.meeting_id&&v.revision_id===p.revision_id&&v.source_sha256===p.source_sha256&&v.selected_modes?.includes(mode)&&Array.isArray(v.roster_ids)&&v.roster_ids.length>0&&v.roster_ids.length<=150&&v.roster_ids.every(id)&&new Set(v.roster_ids).size===v.roster_ids.length,'ADMIN_MODE2_PINNED_ROSTER');
   check(Array.isArray(v.seat_ids)&&v.seat_ids.length<=300&&v.seat_ids.every(id)&&new Set(v.seat_ids).size===v.seat_ids.length,'ADMIN_PINNED_SEATS');
-  return {roster:v.roster_ids,seats:v.seat_ids};
+  return {roster:v.roster_ids,seats:v.seat_ids,...(requireDisplay?{receiptId:v.projected_source_receipt_id}:{})};
  };
  const item=(x,p,k)=>{check(x&&x.person_id===k&&x.source_sha256===p.source_sha256&&statuses.includes(x.status)&&(mode===3&&x.status==='IN_PERSON'?id(x.position_id):x.position_id===null)&&Number.isSafeInteger(x.revision)&&x.revision>0,'ADMIN_MODE2_ITEM_INVALID');return {personId:k,status:x.status,revision:x.revision,...(mode===3?{positionId:x.position_id}:{})};};
  const aggregate=(x,p)=>{if(!x)return {counts:[0,0],guestCounts:null,countRevision:0};check(x.source_sha256===p.source_sha256&&Array.isArray(x.counts)&&x.counts.length===2&&x.counts.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=9999)&&Number.isSafeInteger(x.revision)&&x.revision>0,'ADMIN_MODE2_AGG_INVALID');return {counts:x.counts,guestCounts:x.guest_counts??null,countRevision:x.revision};};
@@ -26,7 +27,15 @@ function createNamedAttendanceCandidate({db,sdk,account,today,enabled=false,mode
   check(roster.every(k=>map.has(k))&&rows.every(x=>roster.includes(x.personId)),'ADMIN_MODE2_PINNED_NAME_MISSING');
   const again=await exactRoster(latest);check(JSON.stringify(binding)===JSON.stringify(again)&&same(a,await account.current()),'ADMIN_MODE2_STALE');
   if(mode===3){const occupied=rows.filter(x=>x.positionId!==null).map(x=>x.positionId);check(occupied.every(k=>seats.includes(k))&&new Set(occupied).size===occupied.length,'ADMIN_MODE3_SEAT_CONFLICT');}
-  return {day:d,meetingId:p.meeting_id,revisionId:p.revision_id,sourceSha:p.source_sha256,participants:roster.map(k=>map.get(k)),items:rows,...(mode===3?{seatIds:seats}:{}),...aggregate(val(ag),p)};
+  let display=null;
+  if(requireDisplay){
+   check(sha(binding.receiptId),'ADMIN_DAY_DISPLAY_RECEIPT');
+   const v=val(await sdk.getDocFromServer(ref('attendanceDayDisplay',binding.receiptId)));
+   display=validateDayDisplay(v,{day:d,receiptId:binding.receiptId,sourceSha:p.source_sha256,rosterIds:roster,seatIds:seats});
+   check(display.people.every(x=>map.get(x.person_id)?.displayName===x.display_name),'ADMIN_DAY_DISPLAY_NAME');
+   const last=await exactRoster(await pointer(d));check(JSON.stringify(last)===JSON.stringify(binding)&&same(a,await account.current())&&today()===d,'ADMIN_DAY_DISPLAY_STALE');
+  }
+  return {day:d,meetingId:p.meeting_id,revisionId:p.revision_id,sourceSha:p.source_sha256,participants:roster.map(k=>map.get(k)),items:rows,...(mode===3?{seatIds:seats}:{}),...aggregate(val(ag),p),...(requireDisplay?{display}:{})};
  }
  async function save(view,change,{confirmed=false,operationId}={}){
   const a=await account.current(),d=today(),p=await pointer(d);
