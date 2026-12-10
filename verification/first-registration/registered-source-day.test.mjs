@@ -10,7 +10,10 @@ const require=createRequire(new URL('../attendance-draft-010/package.json',impor
 const {initializeTestEnvironment,assertFails}=require('@firebase/rules-unit-testing');
 const sdk=require('firebase/firestore');
 import '../../real-source-103.js';import '../../source-intake-105.js';
-import {registeredDayPublicationRules} from './registered-day-publication-rules.mjs';
+import {adminMode3Rules} from './admin-mode3-rules.mjs';
+import {createAdminAttendanceReadCandidate} from '../../atasst-admin-attendance-read-candidate.mjs';
+import {createAdminMode1Candidate} from '../../atasst-admin-mode1-candidate.mjs';
+import {createAdminMode2Candidate,createAdminMode3Candidate} from '../../atasst-admin-mode2-candidate.mjs';
 import {createMaintenanceFenceCandidate} from '../../atasst-maintenance-fence-candidate.mjs';
 import {createRosterPublicationCandidate} from '../../atasst-roster-publication-candidate.mjs';
 import {createRosterApplyCandidate} from '../../atasst-roster-apply-candidate.mjs';
@@ -22,7 +25,7 @@ import {emptyTalkState} from '../../public-talk-db-candidate.mjs';
 const project='demo-atasst-draft-010';
 test('direct registered source day candidate without physical reference store',async()=>{
  if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');
- const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:registeredDayPublicationRules()}});
+ const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:adminMode3Rules()}});
  try{
  const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),uid='u1',a=AtSourceIntake105;
  const person={person_id:'p1',display_name:'합성 성원',gender:'남자',group_id:'g1',group_name:'시험1',source_group_history:{},source_attendee_type:''};
@@ -31,7 +34,7 @@ test('direct registered source day candidate without physical reference store',a
  const stamp=sdk.Timestamp.fromMillis(Date.parse('2020-01-01T00:00:00+09:00')),m={membership_id:'m1',person_id:'p1',group_id:'g1',valid_from:stamp,valid_to:null,revision:1,last_correction_id:null,created_at:stamp,created_by_uid:uid,updated_at:stamp,updated_by_uid:uid,change_reason:'fixture'};
  const acct={person_id:'p1',role:'MASTER_ADMIN',account_status:'ACTIVE'},linked={person_id:'p1',display_name:person.display_name,is_active:true,user_account_uid:uid};
  await env.withSecurityRulesDisabled(async c=>{const d=c.firestore(),batch=sdk.writeBatch(d),set=(p,v)=>batch.set(sdk.doc(d,p),v);
- set('userAccounts/u1',acct);set('people/p1',linked);set('userAccounts/u2',{person_id:'p2',role:'MASTER_ADMIN',account_status:'ACTIVE'});set('people/p2',{person_id:'p2',display_name:'합성 검토자',is_active:true,user_account_uid:'u2'});set('phonePreparationReviewers/u2',{enabled:true,personId:'p2'});set('attendanceParticipants/p1',{display_name:person.display_name,is_active:true});
+ set('userAccounts/u1',acct);set('userAccounts/admin',{role:'ADMIN',account_status:'ACTIVE',person_id:'p3',demo_policy_group_id:'group',auth_not_before:100,must_change_password:false});set('people/p3',{person_id:'p3',is_active:true,user_account_uid:'admin'});set('demoAdminGroupPolicies/group',{attendance_read:'ALLOW',attendance_input:'ALLOW'});set('demoAdminPersonalPolicies/admin',{attendance_read:'UNSET',attendance_input:'UNSET'});set('people/p1',linked);set('userAccounts/u2',{person_id:'p2',role:'MASTER_ADMIN',account_status:'ACTIVE'});set('people/p2',{person_id:'p2',display_name:'합성 검토자',is_active:true,user_account_uid:'u2'});set('phonePreparationReviewers/u2',{enabled:true,personId:'p2'});set('attendanceParticipants/p1',{display_name:person.display_name,is_active:true});
  for(let i=1;i<=2;i++)set('groups/g'+i,{group_id:'g'+i,group_name:'시험'+i,active_state:'ACTIVE'});
  set('personGroupMemberships/m1',m);set('attendanceParticipants/p1/groupMemberships/m1',{person_id:'p1',group_id:'g1',valid_from:stamp,valid_to:null});
  set('personMembershipControls/p1',{person_id:'p1',membership_revision:0,last_correction_id:null,updated_at:stamp,updated_by_uid:uid});
@@ -46,8 +49,12 @@ test('direct registered source day candidate without physical reference store',a
  assert.equal(candidate.sourceMode,'MASTER_REGISTERED');assert.equal(candidate.verified,true);assert.equal(candidate.authorityVerified,false);assert.equal(candidate.publicationAllowed,false);
  assert.equal(candidate.envelope.binding.fullSourceSha,raw.sha256);assert.equal(candidate.envelope.binding.legacySourceSha,raw.sha256);assert.equal(candidate.anchor.manifest.memberships[0].group_id,'g1');assert.equal(candidate.typed.rows.r0.assignment_text,'사회');
  assert.equal((await get('phonePreparationDays/'+today)),undefined);
+ const adminDb=env.authenticatedContext('admin',{auth_time:200,firebase:{sign_in_provider:'password'}}).firestore(),adminAuth={currentUser:{uid:'admin'}},adminSdk={getIdTokenResult:async()=>({signInProvider:'password',claims:{auth_time:200}})};
+ const adminAccount=createAdminAttendanceReadCandidate({db:adminDb,sdk,auth:adminAuth,authSdk:adminSdk,enabled:true}),adminOpts={db:adminDb,sdk,account:adminAccount,today:()=>today,enabled:true,requireDisplay:true};
+ const m1=createAdminMode1Candidate(adminOpts),m2=createAdminMode2Candidate(adminOpts),m3=createAdminMode3Candidate(adminOpts);
  const publisher=createRegisteredDayPublisher(common);await assertFails(sdk.setDoc(ref('attendanceProjectedBatches/'+candidate.batch.sha256),{...candidate.batch,preparedDay:today}));
  const saved=await publisher.publish(candidate,{confirmed:true});
+ await assertFails(sdk.getDocFromServer(sdk.doc(adminDb,'attendanceDayDisplay/'+saved.receiptId)));
  const display=await get('attendanceDayDisplay/'+saved.receiptId);assert.deepEqual(display,candidate.display);assert.deepEqual(Object.keys(display.people.p1).sort(),['display_name','gender']);assert.equal(Object.hasOwn(display,'appointments'),false);await assertFails(sdk.updateDoc(ref('attendanceDayDisplay/'+saved.receiptId),{sourceSha:'0'.repeat(64)}));
  await assertFails(sdk.updateDoc(ref('registeredDayPending/'+today),{preparedBy:'foreign'}));
  await assertFails(sdk.updateDoc(ref('attendanceProjectedBatches/'+candidate.batch.sha256),{payload_json:'{}'}));
@@ -76,14 +83,23 @@ test('direct registered source day candidate without physical reference store',a
  const pinned=await opener.pinnedInput(opened);assert.equal(pinned.sourceSha,candidate.batch.sha256);assert.equal(pinned.source.people[0].person_id,'p1');
  const binding=bindingFromSource(pinned.source,pinned.sourceSha,opened.selectedModes);
  const store=createObservationStore({db,sdk,getUid:()=>uid,sessionValid:u=>u===uid,directSeatSwap:true});
- const input=await store.connect(opened.meetingId,opened.revisionId,binding);
- await store.save(input,1,{expectedRevision:0,operationId:'registered-m1',counts:[0,1,0,0,0,0]});
- await store.save(input,2,{personId:'p1',expectedRevision:0,operationId:'registered-m2-item',value:'IN_PERSON'});
- await store.save(input,2,{expectedRevision:0,operationId:'registered-m2-counts',counts:[0,0],guestCounts:Array(12).fill(0)});
- await store.save(input,3,{personId:'p1',expectedRevision:0,operationId:'registered-m3-item',value:'s0'});
- await store.save(input,3,{expectedRevision:0,operationId:'registered-m3-counts',counts:[0,0],guestCounts:Array(12).fill(0)});
+ // New cross-role end-to-end coverage: an authorized ADMIN reads the
+ // actual reviewed display and saves all three modes. MASTER finalizes
+ // those same observations using the previously verified lifecycle.
+ const [v1,v2,v3]=await Promise.all([m1.load(),m2.load(),m3.load()]);
+ assert.deepEqual(v2.display.people,[{person_id:'p1',display_name:person.display_name,gender:person.gender}]);
+ assert.deepEqual(v3.display.seats,candidate.display?Object.entries(candidate.display.seats).map(([seat_id,x])=>({seat_id,...x})):[]);
+ await assertFails(sdk.getDocFromServer(sdk.doc(adminDb,'sourceImportBatches/'+raw.sha256)));
+ await assertFails(sdk.getDocFromServer(sdk.doc(adminDb,'attendanceProjectedBatches/'+candidate.batch.sha256)));
+ const opts=operationId=>({confirmed:true,operationId});
+ await m1.save(v1,[0,1,0,0,0,0],opts('registered-m1'));
+ await m2.save(v2,{personId:'p1',expectedRevision:0,status:'IN_PERSON'},opts('registered-m2-item'));
+ await m2.save(v2,{expectedRevision:0,guestCounts:Array(12).fill(0)},opts('registered-m2-counts'));
+ await m3.save(v3,{personId:'p1',expectedRevision:0,status:'IN_PERSON',positionId:'s0'},opts('registered-m3-item'));
+ await m3.save(v3,{expectedRevision:0,guestCounts:Array(12).fill(0)},opts('registered-m3-counts'));
  console.log('REGISTERED_DAY_ALL_THREE_MODES_SAVED');
  const latest=await opener.inspect(today);const locked=await opener.lock(latest,{confirmed:true});assert.equal(locked.state,'LOCKED_REVIEW');
+ await assert.rejects(m2.load());await assertFails(sdk.getDocFromServer(sdk.doc(adminDb,'attendanceDayDisplay/'+saved.receiptId)));
  console.log('REGISTERED_DAY_LOCKED');
  const evidence=await opener.review(locked);assert.equal(evidence.evidence.observationReady,true);assert.equal(evidence.evidence.totals.total,1);
  let progress=evidence.progress;for(let i=0;i<12&&!progress.observationProofComplete;i++)progress=await opener.advanceProof(locked,{steps:12});
