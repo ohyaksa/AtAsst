@@ -161,6 +161,6 @@ export function exportWeekendNumberTemplate(workbook=globalThis.AtSourceIntake10
 export function publicTalkViews(source,state){
  validateTalkState(state);
  const rows=state.assignments.filter(x=>x.status!=='CANCELLED').map(clone);
- const weekends=source.meeting_dates.filter(d=>weekend(d.meeting_type)).map(d=>({date:d.date,program:source.appointments.filter(a=>a.date===d.date),publicTalk:rows.find(x=>x.date===d.date)??null})).sort((a,b)=>a.date.localeCompare(b.date));
+ const weekends=source.meeting_dates.filter(d=>weekend(d.meeting_type)).map(d=>({date:d.date,program:globalThis.AtRealSource103.sortAppointmentRows(source.appointments.filter(a=>a.date===d.date)),publicTalk:rows.find(x=>x.date===d.date)??null})).sort((a,b)=>a.date.localeCompare(b.date));
  return {weekends,publicTalks:rows,reports:talkReports(state)};
 }

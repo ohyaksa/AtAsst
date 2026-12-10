@@ -45,6 +45,53 @@
   const v=String(text??"").trim().replace(/[ \t·]/g,"").replace(/^확성부[:：]?/,"").toUpperCase();
   return SOUND_ROLES.find(label=>label.replace(/ /g,"").toUpperCase()===v)??null;
  }
+
+ // AT-1004-TO-12011-010. Presentation order only; raw rows and IDs stay unchanged.
+ const appointmentType=t=>{const v=String(t??"").normalize("NFC").trim();return /평일|주간 집회|MIDWEEK|WEEKDAY/i.test(v)?"weekday":/주말|공개 강연|WEEKEND|특별 강연/i.test(v)?"weekend":"unknown";};
+ function appointmentOrderInfo(row){
+  const raw=String(row.assignment_text??"").normalize("NFC").trim(),v=raw.replace(/\s+/g," ").replace(/[‐‑‒–—―]/g,"-"),compact=v.replace(/[\s·:：()\-]/g,""),type=appointmentType(row.meeting_type);
+  const guide=appointmentRole(raw),sound=soundRole(raw);
+  if(guide)return {kind:"duty",rank:[800,guide==="inside"?0:1,0],known:true};
+  if(sound)return {kind:"duty",rank:[810,SOUND_ROLES.indexOf(sound),0],known:true};
+  const ordinal=/^([1-9]\d*)[.)]\s*(.+)$/.exec(v),body=ordinal?ordinal[2]:v,c=body.replace(/[\s·:：()\-]/g,""),number=ordinal&&Number.isSafeInteger(Number(ordinal[1]))?Number(ordinal[1]):null;
+  const result=(rank,known=true)=>({kind:"program",rank,known,ordinal:number});
+  if(/^(?:(?:주간|평일|주말)집회)?사회자?$/.test(compact)||compact==="공개강연사회자")return result([0,0,0]);
+  if(/^(?:시작기도|기도시작|개회기도)$/.test(compact))return result([10,0,0]);
+  if(/^(?:마침기도|맺음말기도|기도맺음말|기도마침|폐회기도|끝기도)$/.test(compact))return result([700,0,0]);
+  if(type==="weekday"){
+   if(/^성경에담긴보물(?:연설)?$/.test(c))return result([20,0,0]);
+   if(c==="영적보물찾기")return result([30,0,0]);
+   if(/^성경낭독(?:학생)?$/.test(c))return result([40,0,0]);
+   const student=/^학생\s*과제\s*([1-9]\d*)\s*(?:[-:：]\s*)?(전도인|학생|보조자|보조)?$/.exec(body);
+   if(student&&Number.isSafeInteger(Number(student[1])))return result([50,Number(student[1]),/^보조/.test(student[2]??"")?1:0]);
+   const program=/^프로그램\s*([1-9]\d*)$/.exec(body);
+   if(program&&Number.isSafeInteger(Number(program[1])))return result([60,Number(program[1]),0]);
+   if(/^회중성서연구사회자?$/.test(c))return result([70,0,0]);
+   if(/^회중성서연구낭독자?$/.test(c))return result([70,0,1]);
+  }
+  if(type==="weekend"){
+   if(/^(?:공개강연(?:연사|연설자)?)(?:\([^)]*\))?$/.test(body.replace(/\s/g,"")))return result([20,0,0]);
+   if(/^(?:파수대연구|파수대)사회자?$/.test(c))return result([30,0,0]);
+   if(/^(?:파수대연구|파수대)낭독자?$/.test(c))return result([30,0,1]);
+  }
+  // Unknown special/visit roles are preserved and flagged rather than guessed.
+  return result([600,number??0,0],false);
+ }
+ function appointmentOrderPlan(rows){
+  const grouped=new Map();
+  for(const [index,row] of rows.entries()){const k=JSON.stringify([row.date,row.meeting_type??""]),g=grouped.get(k)??[];g.push({row,index,info:appointmentOrderInfo(row)});grouped.set(k,g);}
+  const result=[],unresolved=[];
+  for(const [,g] of [...grouped].sort(([a],[b])=>a.localeCompare(b))){
+   // Use explicit printed numbers only when ALL middle roles have them.
+   const middle=g.filter(x=>x.info.kind==="program"&&x.info.rank[0]>10&&x.info.rank[0]<700);
+   const numbered=middle.length>0&&middle.every(x=>Number.isSafeInteger(x.info.ordinal)&&x.info.ordinal>0);
+   const ranks=x=>numbered&&middle.includes(x)?[20,x.info.ordinal,x.info.rank[2]]:x.info.rank;
+   g.sort((a,b)=>{const x=ranks(a),y=ranks(b);return x[0]-y[0]||x[1]-y[1]||x[2]-y[2]||a.index-b.index;});
+   for(const x of g){result.push(x.row);if(!x.info.known&&!(numbered&&middle.includes(x)))unresolved.push(x.row);}
+  }
+  return {rows:result,unresolved};
+ }
+ const sortAppointmentRows=rows=>appointmentOrderPlan(rows).rows;
  function monthEnd(day){const [y,m,d]=day.split("-").map(Number),last=new Date(Date.UTC(y,m+1,0)).getUTCDate();return new Date(Date.UTC(y,m,Math.min(d,last))).toISOString().slice(0,10);}
  // Count distinct duties across the whole date, not the current filter, name or section.
  function multipleAppointments(rows){
@@ -62,7 +109,7 @@
   b.onclick=()=>{detail.hidden=!detail.hidden;b.setAttribute("aria-expanded",String(!detail.hidden));};
   wrap.append(b,detail);parent.append(wrap);
  }
- function appointmentPlan(source,day,month=null){const key=x=>JSON.stringify([x.date,x.meeting_type||""]),end=monthEnd(day);const dates=new Map([...source.meeting_dates,...source.appointments].filter(x=>month?x.date.startsWith(month+"-"):x.date>=day&&x.date<=end).map(x=>[key(x),x]));const ordered=[...dates.values()].sort((a,b)=>a.date.localeCompare(b.date)||String(a.meeting_type).localeCompare(String(b.meeting_type)));const type=x=>x.meeting_type==="평일 집회"?"weekday":["공개 강연","주말 집회","공개 강연 및 파수대 연구"].includes(x.meeting_type)?"weekend":null;const first=new Set(["weekday","weekend"].map(k=>ordered.find(x=>x.date>=day&&type(x)===k)).filter(Boolean).map(key));return ordered.map(d=>({date:d.date,meeting_type:d.meeting_type,open:first.has(key(d)),rows:source.appointments.filter(a=>key(a)===key(d))}));}
+ function appointmentPlan(source,day,month=null){const key=x=>JSON.stringify([x.date,x.meeting_type||""]),end=monthEnd(day);const dates=new Map([...source.meeting_dates,...source.appointments].filter(x=>month?x.date.startsWith(month+"-"):x.date>=day&&x.date<=end).map(x=>[key(x),x]));const ordered=[...dates.values()].sort((a,b)=>a.date.localeCompare(b.date)||String(a.meeting_type).localeCompare(String(b.meeting_type)));const type=x=>x.meeting_type==="평일 집회"?"weekday":["공개 강연","주말 집회","공개 강연 및 파수대 연구"].includes(x.meeting_type)?"weekend":null;const first=new Set(["weekday","weekend"].map(k=>ordered.find(x=>x.date>=day&&type(x)===k)).filter(Boolean).map(key));return ordered.map(d=>({date:d.date,meeting_type:d.meeting_type,open:first.has(key(d)),rows:sortAppointmentRows(source.appointments.filter(a=>key(a)===key(d)))}));}
  function todayFromSource(source,day){const types=[...new Set((source?.meeting_dates??[]).filter(x=>x.date===day&&typeof x.meeting_type==="string"&&x.meeting_type.trim()).map(x=>x.meeting_type.trim()))];return {state:types.length===1?"ONE":types.length>1?"AMBIGUOUS":"NONE",date:day,types};}
  // Display projection only: original independent input maps stay unchanged on mode entry.
  function projectModes(two,three,enabled=true){
@@ -312,7 +359,7 @@
       for(const [role,label] of [["inside","실내"],["entrance","출입"]]){const cell=make("div",undefined,"real-guide-cell");cell.append(make("strong",label+" 안내"));appendNames(cell,guides.filter(a=>appointmentRole(a.assignment_text)===role),d.date);strip.append(cell);}section.append(strip);
       const soundBox=make("section",undefined,"real-sound-section");soundBox.append(make("strong","확성부"));const soundGrid=make("div",undefined,"real-sound-grid");
       for(const role of SOUND_ROLES){const cell=make("div",undefined,"real-sound-cell");cell.dataset.soundRole=role;cell.append(make("strong",role));appendNames(cell,sound.filter(a=>soundRole(a.assignment_text)===role),d.date);soundGrid.append(cell);}soundBox.append(soundGrid);section.append(soundBox);
-      for(const a of other.filter(matches).sort((a,b)=>(a.source_row??0)-(b.source_row??0)||(a.source_column??0)-(b.source_column??0))){const name=people.get(a.person_id)??"확인 필요",line=make("p");line.append(make("span",name));appendAppointmentBadge(line,{index:multiple,day:d.date,personId:a.person_id,name,make});line.append(document.createTextNode(" — "+a.assignment_text));section.append(line);}
+      const programOrder=appointmentOrderPlan(other);if(programOrder.unresolved.length)section.append(make("p","진행 순서 확인 필요: "+programOrder.unresolved.length+"건 · 확인되지 않은 임명은 보존","hint"));for(const a of programOrder.rows.filter(matches)){const name=people.get(a.person_id)??"확인 필요",line=make("p");line.append(make("span",name));appendAppointmentBadge(line,{index:multiple,day:d.date,personId:a.person_id,name,make});line.append(document.createTextNode(" — "+a.assignment_text));section.append(line);}
       if(!d.rows.length)section.append(msg("원본 기재 없음"));section.open=!!q||d.open;list.append(section);shown++;}
      if(!shown)list.append(msg("조건에 맞는 등록 일정 또는 임명 없음"));
     }month.oninput=draw;query.oninput=draw;draw();return;
@@ -328,5 +375,5 @@
   function todayMeeting(day){return allowed()?todayFromSource(source,day):{state:"UNAVAILABLE",date:day,types:[]};}
   return {clear,load,setDayDisplay,renderMode:(parent,n)=>n===2?renderMode2(parent):renderMode3(parent),renderPage,draftSource,captureDraft,restoreDraft,refreshProjection,rememberView,hasInput,todayMeeting};
  }
- root.AtRealSource103=Object.freeze({create,decode,referenceLimit,PATH,vehicleMatches,seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle,todayFromSource,appointmentRole,soundRole,SOUND_ROLES,appointmentPlan,multipleAppointments,appendAppointmentBadge,monthEnd,projectModes,modePriority});
+ root.AtRealSource103=Object.freeze({create,decode,referenceLimit,PATH,vehicleMatches,seatSequence,nextVacant,mode2Unselected,mode2Complete,mode2NameToggle,todayFromSource,appointmentRole,soundRole,SOUND_ROLES,appointmentOrderInfo,appointmentOrderPlan,sortAppointmentRows,appointmentPlan,multipleAppointments,appendAppointmentBadge,monthEnd,projectModes,modePriority});
 })(globalThis);

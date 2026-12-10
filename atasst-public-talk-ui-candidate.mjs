@@ -51,6 +51,7 @@ export function renderPublicTalkCandidate(parent,{source,talk,section='appointme
     const legacy=day.program.filter(r=>isLegacyPublicTalkAssignment(r.assignment_text));
     if(q&&!matches(day.publicTalk??{},q)&&!ordinary.some(r=>String(names.get(r.person_id)??'').toLocaleLowerCase('ko').includes(q)||r.assignment_text.toLocaleLowerCase('ko').includes(q)))continue;
     const item=make('section');item.append(make('h3',day.date+' · '+day.meeting_type));
+    if(globalThis.AtRealSource103.appointmentOrderPlan(ordinary).unresolved.length)item.append(make('p','진행 순서 확인 필요 · 임명 내용 보존','hint'));
     for(const r of ordinary){const name=names.get(r.person_id)??'확인 필요',line=make('p',r.assignment_text+' · '+name);globalThis.AtRealSource103.appendAppointmentBadge(line,{index:multiple,day:r.date,personId:r.person_id,name,make});item.append(line);}
     if(day.publicTalk)item.append(card(day.publicTalk));else item.append(make('p','공개 강연 정보 미등록','hint'));
     for(const r of legacy)item.append(make('p','기존 원본 · 확인 필요: '+r.assignment_text+' · '+(names.get(r.person_id)??'확인 필요'),'hint'));
@@ -93,7 +94,7 @@ export function createPublicTalkUICandidate({reader,authorized,make,button,today
        const form=make('details'),action=make('select'),row=make('select'),person=make('select'),assignment=make('input'),reason=make('input'),feedback=make('p');
        form.append(make('summary','미래 임명 추가·수정·취소 요청'));
        for(const [v,label] of [['ADD','추가'],['UPDATE','수정'],['CANCEL','취소']]){const o=make('option',label);o.value=v;action.append(o);}
-       for(const [i,a] of x.appointments.filter(a=>a.date===day.date).entries()){if(!independent.editableIds.includes('r'+i))continue;const o=make('option',a.assignment_text+' · '+names.get(a.person_id));o.value='r'+i;row.append(o);}
+       const dayRows=x.appointments.filter(a=>a.date===day.date);for(const a of globalThis.AtRealSource103.sortAppointmentRows(dayRows)){const i=dayRows.indexOf(a);if(!independent.editableIds.includes('r'+i))continue;const o=make('option',a.assignment_text+' · '+names.get(a.person_id));o.value='r'+i;row.append(o);}
        for(const p of x.people){const o=make('option',p.display_name+' · '+p.group_name);o.value=p.person_id;person.append(o);}
        for(const [el,label] of [[action,'변경 종류'],[row,'기존 임명 선택'],[person,'새 담당 성원'],[assignment,'새 임명 내용'],[reason,'변경 사유']])el.setAttribute('aria-label',day.date+' '+label);
        const refresh=()=>{row.disabled=action.value==='ADD';person.disabled=assignment.disabled=action.value==='CANCEL';};action.onchange=refresh;refresh();
@@ -103,9 +104,8 @@ export function createPublicTalkUICandidate({reader,authorized,make,button,today
         }catch{feedback.textContent='요청 생성 실패 · 최신 자료와 변경 내용을 확인하세요.';}finally{request.disabled=false;}});
        form.append(action,row,person,assignment,reason,request,feedback);out.append(form);
       }
-      for(const [index,a] of x.appointments.entries()){
-       if(a.date!==day.date)continue;
-       const rowId='r'+dayIndex++;
+      const rawDayRows=x.appointments.filter(a=>a.date===day.date);const ordered=globalThis.AtRealSource103.appointmentOrderPlan(rawDayRows);if(ordered.unresolved.length)out.append(make('p','진행 순서 확인 필요 '+ordered.unresolved.length+'건','hint'));for(const a of ordered.rows){const index=x.appointments.indexOf(a);
+       const rowId='r'+rawDayRows.indexOf(a);
        const direct=reader.reassignAppointment&&independent?.editableIds.includes(rowId);
        const name=names.get(a.person_id)??"확인 필요",line=make("p",a.assignment_text+" · "+name);globalThis.AtRealSource103.appendAppointmentBadge(line,{index:multiple,day:a.date,personId:a.person_id,name,make});out.append(line);
        if((!reader.updateAppointment&&!direct)||isLegacyPublicTalkAssignment(a.assignment_text))continue;
@@ -126,7 +126,7 @@ export function createPublicTalkUICandidate({reader,authorized,make,button,today
        editor.append(select,field,save,feedback);out.append(editor);
       }
       const talk=x.talks.find(t=>t.date===day.date);if(talk)out.append(make("p",heading(talk)+" · "+talk.speaker_name));
-      if(independent&&reader.historical){const history=make('div'),open=button('당시 임명자료 조회',async()=>{if(open.disabled||!authorized())return;open.disabled=true;history.textContent='서버 확인 중';try{const result=await reader.historical(day.date);if(e!==epoch||!authorized()||!history.isConnected)return;history.replaceChildren(make('p','집회 당시 임명자료 버전 '+result.pin.revision));const historicalNames=new Map(result.people.map(p=>[p.person_id,p.display_name]));const historicalMultiple=globalThis.AtRealSource103.multipleAppointments(result.appointments);for(const a of result.appointments){const name=historicalNames.get(a.person_id)??'확인 필요',line=make('p','당시: '+a.assignment_text+' · '+name);globalThis.AtRealSource103.appendAppointmentBadge(line,{index:historicalMultiple,day:a.date,personId:a.person_id,name,make});history.append(line);}}catch{if(e===epoch&&authorized()&&history.isConnected)history.textContent='집회 당시 임명자료 확인 불가 · 기존 기록을 변경하지 않았습니다.';}finally{open.disabled=false;}});out.append(open,history);}
+      if(independent&&reader.historical){const history=make('div'),open=button('당시 임명자료 조회',async()=>{if(open.disabled||!authorized())return;open.disabled=true;history.textContent='서버 확인 중';try{const result=await reader.historical(day.date);if(e!==epoch||!authorized()||!history.isConnected)return;history.replaceChildren(make('p','집회 당시 임명자료 버전 '+result.pin.revision));const historicalNames=new Map(result.people.map(p=>[p.person_id,p.display_name]));const historicalMultiple=globalThis.AtRealSource103.multipleAppointments(result.appointments);for(const a of globalThis.AtRealSource103.sortAppointmentRows(result.appointments)){const name=historicalNames.get(a.person_id)??'확인 필요',line=make('p','당시: '+a.assignment_text+' · '+name);globalThis.AtRealSource103.appendAppointmentBadge(line,{index:historicalMultiple,day:a.date,personId:a.person_id,name,make});history.append(line);}}catch{if(e===epoch&&authorized()&&history.isConnected)history.textContent='집회 당시 임명자료 확인 불가 · 기존 기록을 변경하지 않았습니다.';}finally{open.disabled=false;}});out.append(open,history);}
      }
      if(!x.meeting_dates.length)out.textContent="조회 결과 없음";
     }catch{if(e===epoch)out.textContent="월별 자료 조회 실패";}

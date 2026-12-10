@@ -18,6 +18,7 @@ const PURE_INPUT_SPECS=[
 const inputKey=k=>({attendee_type:"source_attendee_type",seat_row:"source_row",seat_column:"source_col",seat_column_span:"source_col_span"}[k]||k);
 const pureSpecs=part=>PURE_INPUT_SPECS.filter(([,key])=>!part||part.keys.includes(key));
 const pureCells=(row,cols)=>cols.map(k=>text(row[inputKey(k)]));
+const orderedAppointments=rows=>root.AtRealSource103.sortAppointmentRows(rows);
 const VEHICLE_TYPES=Object.freeze(["승용차","SUV","트럭","기타"]);
 const SEAT_KINDS=Object.freeze(["left","center","right","stage","podium","auxpodium","sound","mic","attendant","eldersOther"]);
 const INPUT_GUIDE=Object.freeze({
@@ -62,7 +63,7 @@ function inputGuideRows(specs,scope){
  for(const [name,key,cols] of specs)for(const c of cols){const v=INPUT_GUIDE[c];req(v,"입력 안내 누락: "+c);rows.push([name+" / "+c,...v]);}
  if(scope==="guides")rows.push(["안내 역할","실내 안내 / 출입 안내 중 하나씩 한 행"]);
  if(scope==="sound")rows.push(["확성부 역할","PC / 앰프 / 노트 / 주마이크 / 청중마이크 1 / 청중마이크 2 중 하나씩 한 행"]);
- if(scope==="program_weekday")rows.push(["평일 프로","평일 집회 임명만 입력. 안내·확성부는 별도 파일."]);
+ if(scope==="program_weekday")rows.push(["평일 프로","평일 집회 임명만 입력. 안내·확성부는 별도 파일. 실제 진행 순서로 표시하며 학생 과제 번호와 전도인/보조 구분 유지."]);
  if(scope==="program_weekend")rows.push(["주말 프로","주말 집회 임명만 입력. 안내·확성부는 별도 파일."]);
  if(scope==="other")rows.push(["좌석","좌·중·우 각각 1개 이상 필요. 집회일은 날짜별 한 행."]);
  if(scope==="membership")rows.push(["소속 검증","성원·집단 ID는 명단과 일치. 기간 중복 금지. 독립 증빙 확인은 AtAsst 별도 검토 절차."]);
@@ -342,7 +343,7 @@ async function exportPart(input,id){
 function exportAppointmentImport(id,rows=[]){
  req(dateMergeScope(id)&&Array.isArray(rows)&&rows.length<=1500&&rows.every(x=>belongs(x,id)),"임명 양식 종류 오류");
  const cols=PURE_INPUT_SPECS.find(x=>x[1]==="appointments")[2];
- return workbook([["안내",[["schema","atasst-appointment-import-v2"],["part",id],["주의","날짜 YYYY-MM-DD · 성원 ID · 실제 임명 내용만 입력 · 동일 날짜는 확인 후 수정"]]],["임명표",[cols,...rows.map(x=>pureCells(x,cols))]]]);
+ return workbook([["안내",[["schema","atasst-appointment-import-v2"],["part",id],["주의","날짜 YYYY-MM-DD · 성원 ID · 실제 임명 내용만 입력 · 동일 날짜는 확인 후 수정"]]],["임명표",[cols,...orderedAppointments(rows).map(x=>pureCells(x,cols))]]]);
 }
 async function exportHorizontalDuty(input,id,finalDesign=false,guideRows=[]){
  req(["guides","sound"].includes(id),"가로형 임명표 종류 오류");
@@ -375,7 +376,7 @@ async function exportReferencePart({source,talk},id,guideRows=[]){
  }else{
   const {isLegacyPublicTalkAssignment,TALK_INPUT_COLUMNS}=await import("./atasst-final-excel-candidate.mjs");
   const members=new Map(source.people.map(p=>[p.person_id,p.display_name]));
-  const rows=partData(source,id).appointments.map(row=>{
+  const rows=orderedAppointments(partData(source,id).appointments).map(row=>{
    req(id!=="program_weekend"||!isLegacyPublicTalkAssignment(row.assignment_text),"기존 공개 강연 행 확인 필요 · 전체자료 백업을 사용하세요");
    req(members.has(row.person_id),"성원 참조 오류");
    return [row.date,members.get(row.person_id)+" ["+row.person_id+"]",row.assignment_text];
@@ -656,7 +657,7 @@ function create({make,button,authorized,refresh,readState,save,afterSave,restore
    finally{if(active(e)){busy=false;refresh();}}
   });commit.disabled=busy;const cancel=button("미리보기 취소",()=>{if(!authorized()||busy)return;unifiedWorkflow()?.clear();pendingUnified=null;notice="미리보기 취소 · 저장하지 않음";refresh();});cancel.disabled=busy;wrap.append(commit,cancel);box.append(wrap);
  }
- if(draft){box.append(make("h3",scoped?"편집 내용 확인":"2. 편집 내용 확인"));const tabs=make("div",undefined,"modes");SPECS.forEach(([n,k],i)=>{if(k==="source_files")return;const b=button(n+" "+draft[k].length,()=>{tab=i;refresh();});b.setAttribute("aria-pressed",String(i===tab));b.disabled=busy;tabs.append(b);});if(!scoped)box.append(tabs);const [name,key]=SPECS[tab],cols=(PURE_INPUT_SPECS.find(x=>x[1]===key)?.[2]??[]).map(inputKey),wrap=make("div",undefined,"at-import-scroll"),table=make("table"),head=make("tr");head.append(make("th","행"));for(const c of cols)head.append(make("th",key==="seats"?({source_row:"실제 좌석 행",source_col:"실제 좌석 열",source_col_span:"좌석 너비"}[c]||COLS_KO[c]||c):c==="source_attendee_type"?"참석자 유형":COLS_KO[c]||c));table.append(head);draft[key].forEach((r,i)=>{const tr=make("tr");tr.append(make("th",String(i+2)));for(const c of cols){const td=make("td"),inp=make("input");inp.type="text";inp.value=text(r[c]);inp.disabled=busy||origin==="restore"||origin==="initial-backup";inp.setAttribute("aria-label",name+" "+(i+2)+" "+(COLS_KO[c]||c));inp.oninput=()=>{if(authorized()&&!busy){r[c]=inp.value;if(key==="meeting_dates"&&c==="date"){const ms=Date.parse(inp.value+"T00:00:00Z");r.weekday=Number.isFinite(ms)?weekdays[new Date(ms).getUTCDay()]:"";}validation="수정됨 · 저장 전 자동 재검증";const v=box.querySelector("[data-intake-validation]");if(v)v.textContent="자료 검증: "+validation;}};td.append(inp);tr.append(td);}table.append(tr);});wrap.append(table);box.append(wrap);const add=button("항목 추가",()=>{if(!authorized()||busy)return;if(key==="source_files")return;const input=Object.fromEntries((PURE_INPUT_SPECS.find(x=>x[1]===key)[2]).map(c=>[c,""])),row=internalInputRow(key,input,draft[key].length);if(key==="appointments"){row.source_row=Math.max(0,...draft[key].map(x=>Number(x.source_row)||0))+1;}draft[key].push(row);validation="수정됨 · 저장 전 자동 재검증";refresh();});add.disabled=busy||origin==="restore"||origin==="initial-backup";box.append(add);
+ if(draft){box.append(make("h3",scoped?"편집 내용 확인":"2. 편집 내용 확인"));const tabs=make("div",undefined,"modes");SPECS.forEach(([n,k],i)=>{if(k==="source_files")return;const b=button(n+" "+draft[k].length,()=>{tab=i;refresh();});b.setAttribute("aria-pressed",String(i===tab));b.disabled=busy;tabs.append(b);});if(!scoped)box.append(tabs);const [name,key]=SPECS[tab],cols=(PURE_INPUT_SPECS.find(x=>x[1]===key)?.[2]??[]).map(inputKey),wrap=make("div",undefined,"at-import-scroll"),table=make("table"),head=make("tr");head.append(make("th","행"));for(const c of cols)head.append(make("th",key==="seats"?({source_row:"실제 좌석 행",source_col:"실제 좌석 열",source_col_span:"좌석 너비"}[c]||COLS_KO[c]||c):c==="source_attendee_type"?"참석자 유형":COLS_KO[c]||c));table.append(head);const displayRows=key==="appointments"?orderedAppointments(draft[key]):draft[key];if(key==="appointments"){const n=root.AtRealSource103.appointmentOrderPlan(draft[key]).unresolved.length;if(n)box.append(make("p","진행 순서 확인 필요 "+n+"건 · 원본 내용 보존","hint"));}displayRows.forEach((r,i)=>{const tr=make("tr");tr.append(make("th",String(i+2)));for(const c of cols){const td=make("td"),inp=make("input");inp.type="text";inp.value=text(r[c]);inp.disabled=busy||origin==="restore"||origin==="initial-backup";inp.setAttribute("aria-label",name+" "+(i+2)+" "+(COLS_KO[c]||c));inp.oninput=()=>{if(authorized()&&!busy){r[c]=inp.value;if(key==="meeting_dates"&&c==="date"){const ms=Date.parse(inp.value+"T00:00:00Z");r.weekday=Number.isFinite(ms)?weekdays[new Date(ms).getUTCDay()]:"";}validation="수정됨 · 저장 전 자동 재검증";const v=box.querySelector("[data-intake-validation]");if(v)v.textContent="자료 검증: "+validation;}};td.append(inp);tr.append(td);}table.append(tr);});wrap.append(table);box.append(wrap);const add=button("항목 추가",()=>{if(!authorized()||busy)return;if(key==="source_files")return;const input=Object.fromEntries((PURE_INPUT_SPECS.find(x=>x[1]===key)[2]).map(c=>[c,""])),row=internalInputRow(key,input,draft[key].length);if(key==="appointments"){row.source_row=Math.max(0,...draft[key].map(x=>Number(x.source_row)||0))+1;}draft[key].push(row);validation="수정됨 · 저장 전 자동 재검증";refresh();});add.disabled=busy||origin==="restore"||origin==="initial-backup";box.append(add);
  const validate=button("변경 내용 검증",async()=>{const e=epoch;try{const doc=await envelope(draft);if(active(e)){validation="PASS";notice="자료 검증 완료 · Firebase 저장을 실행하세요.";}}catch(err){if(active(e)){validation="실패";notice="검증 실패: "+String(err.message).slice(0,150);}}if(active(e))refresh();});validate.disabled=busy;box.append(validate);const valid=make("p","자료 검증: "+validation,"at-intake-status");valid.dataset.intakeValidation="";box.append(valid,make("h3","3. 변경사항 저장"));
  const commit=button("변경사항 저장 및 반영",async()=>{if(busy||!authorized()||!base)return;const e=epoch;busy=true;refresh();try{
  if(origin==="restore"){
