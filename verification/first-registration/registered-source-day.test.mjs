@@ -1,5 +1,6 @@
 import test from 'node:test';
 import {createRegisteredDayPublisher} from '../../atasst-registered-day-publisher-candidate.mjs';
+import {createProjectedDayProvisionCandidate} from '../../attendance-projected-day-provision-candidate.mjs';
 import {createPhonePreparationCandidate} from '../../attendance-phone-preparation-candidate.mjs';
 import {buildPhoneDayCandidate} from '../../attendance-phone-projection-review-candidate.mjs';
 import assert from 'node:assert/strict';
@@ -62,7 +63,12 @@ test('direct registered source day candidate without physical reference store',a
  assert.equal(await get('attendanceMeetingDays/'+today),undefined);
  await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await sdk.updateDoc(sdk.doc(d,'sparkMembershipEpoch/current'),{version:1});});
  await assertFails(prep.prepareDay(today));
- await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await sdk.updateDoc(sdk.doc(d,'phonePreparationState/bootstrap'),{ready:false});});
- await assert.rejects(buildPhoneDayCandidate({db,sdk,day:today,uid,registeredSource:true}),/PHONE_REGISTERED_SOURCE_NOT_READY_OR_MIXED/);
+ await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await sdk.updateDoc(sdk.doc(d,'sparkMembershipEpoch/current'),{version:0});});
+ const opener=createProjectedDayProvisionCandidate({db,sdk,getUid:()=>uid,sessionValid:u=>u===uid,enabled:true,registeredSource:true});
+ const openView=await opener.inspect(today);assert.equal(openView.receiptId,saved.receiptId);
+ const args={meetingDate:today,meetingType:openView.meetingType,selectedModes:[1,2,3],expectedReceiptId:openView.receiptId,expectedFullSourceSha:openView.fullSourceSha,expectedFullSourceRevision:openView.fullSourceRevision,expectedAppointmentPin:openView.appointmentPin};
+ await assertFails(sdk.setDoc(ref('attendanceAppointmentPinsLab/'+today),openView.appointmentPin));
+ const opened=await opener.provision(args);assert.equal(opened.state,'CREATED');assert.equal((await get('attendanceMeetings/meeting-'+today+'/attendanceRevisions/rev-1')).state,'OPEN');assert.deepEqual((await get('attendanceAppointmentPinsLab/'+today)),openView.appointmentPin);assert.equal((await get('sparkSourceActivity/current')).active_meeting_id,opened.meetingId);
+ await assert.rejects(opener.provision(args));
  }finally{await env.cleanup();}
 });

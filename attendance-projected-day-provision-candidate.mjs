@@ -7,13 +7,14 @@ const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const check=(x,c)=>{if(!x)throw Error(c)};
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const exact=(a,b)=>a&&Object.keys(a).length===Object.keys(b).length&&Object.entries(b).every(([k,v])=>same(a[k],v));
-export function createProjectedDayProvisionCandidate({db,sdk,getUid,sessionValid,enabled=false}={}){
+export function createProjectedDayProvisionCandidate({db,sdk,getUid,sessionValid,enabled=false,registeredSource=false}={}){
  const {doc,getDocFromServer,runTransaction}=sdk;
  const guard=u=>check(enabled===true&&id(u)&&getUid()===u&&sessionValid(u),'PROJECTED_CLIENT_NOT_AUTHORIZED');
  const read=s=>{check(s.metadata?.fromCache===false&&!s.metadata.hasPendingWrites,'PROJECTED_UNVERIFIED_READ');return s.exists()?s.data():null;};
  const validDay=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
  const ref=(...p)=>doc(db,...p);
  const approvalRef=d=>ref('attendanceProjectedDays',d),sourceRef=ref('sourceImportState','current'),epochRef=ref('sparkMembershipEpoch','current'),gateRef=ref('sparkSourceActivity','current'),workRef=ref('excelReferenceLab','current');
+ const registeredRef=day=>ref('phonePreparationDays',day),talkRef=ref('publicTalkState','current');
  const typedRef=p=>ref('typedAppointmentDaysLab',appointmentDayKey(p.fullSourceSha,p.day)),pinRef=day=>ref('attendanceAppointmentPinsLab',day);
  function appointmentPin(p,work,t){
   if(t===null){check(p.independentAppointmentsRequired!==true,'PROJECTED_INDEPENDENT_DAY_REQUIRED');return null;}
@@ -25,18 +26,25 @@ export function createProjectedDayProvisionCandidate({db,sdk,getUid,sessionValid
   check(source?.sha256===p.legacySourceSha&&source.revision===p.legacySourceRevision&&epoch?.schema==='spark-membership-epoch-v1'&&epoch.version===p.membershipEpoch,'PROJECTED_APPROVAL_STALE');
   check(work?.sourceSha===p.fullSourceSha&&work.sourceRevision===p.fullSourceRevision,'PROJECTED_WORK_SOURCE_STALE');
  }
+ async function registeredWork(day,p,u){
+  const [a,t,w,g]=await Promise.all([registeredRef(day),talkRef,workRef,gateRef].map(async x=>read(await getDocFromServer(x))));guard(u);
+  check(!w&&a?.sourceMode==='MASTER_REGISTERED'&&same(a.binding,p)&&t?.sha256===a.talkSha&&t.revision===a.talkRevision&&t.source_sha256===p.fullSourceSha&&t.source_revision===p.fullSourceRevision&&p.fullSourceSha===p.legacySourceSha&&p.fullSourceRevision===p.legacySourceRevision&&g?.version===p.activityVersion&&g.active_meeting_id===null&&g.active_revision_id===null,'PROJECTED_REGISTERED_SOURCE_STALE');
+  return {sourceSha:t.source_sha256,sourceRevision:t.source_revision,talkRevision:t.revision};
+ }
  async function load(day,u){
   guard(u);check(validDay(day),'PROJECTED_DATE_INVALID');
   const p=read(await getDocFromServer(approvalRef(day)));guard(u);
   if(!p)return null;
   const [source,epoch,work,a,b]=await Promise.all([sourceRef,epochRef,workRef,ref('sparkManifestVersions',p.manifestSha),ref('attendanceProjectedBatches',p.projectionSha)].map(async x=>read(await getDocFromServer(x))));guard(u);
-  valid(p,day,source,epoch,work);
+  const effectiveWork=registeredSource?await registeredWork(day,p,u):work;
+  valid(p,day,source,epoch,effectiveWork);
   check(a?.schema==='spark-approved-day-lab-v1'&&a.date===day&&a.manifest_sha256===p.manifestSha&&a.day_start?.toMillis?.()===p.dayStart.toMillis()&&b?.sha256===p.projectionSha,'PROJECTED_APPROVED_BATCH_MISSING');
   const h=(await verifyPinnedHistoricalManifestCandidate({batch:b,meetingDate:day,meetingType:p.meetingType,manifest:a.manifest,pinnedSha:p.manifestSha})).manifest;guard(u);
   const [again,latestSource,latestEpoch,latestWork]=await Promise.all([approvalRef(day),sourceRef,epochRef,workRef].map(async z=>read(await getDocFromServer(z))));guard(u);
-  valid(again,day,latestSource,latestEpoch,latestWork);check(same(p,again),'PROJECTED_APPROVAL_CHANGED');
+  const effectiveLatestWork=registeredSource?await registeredWork(day,p,u):latestWork;
+  valid(again,day,latestSource,latestEpoch,effectiveLatestWork);check(same(p,again),'PROJECTED_APPROVAL_CHANGED');
   const typed=read(await getDocFromServer(typedRef(p)));guard(u);
-  return {p,a,h,appointmentPin:appointmentPin(p,latestWork,typed)};
+  return {p,a,h,appointmentPin:appointmentPin(p,effectiveLatestWork,typed)};
  }
  const publicView=(p,pin)=>({appointmentPin:pin,day:p.day,meetingType:p.meetingType,receiptId:p.receiptId,fullSourceSha:p.fullSourceSha,fullSourceRevision:p.fullSourceRevision,projectionSha:p.projectionSha});
  async function inspect(day){const u=getUid?.();const x=await load(day,u);return x?publicView(x.p,x.appointmentPin):null;}
@@ -49,7 +57,16 @@ export function createProjectedDayProvisionCandidate({db,sdk,getUid,sessionValid
   const meet={meeting_id:m,meeting_date:day,meeting_type:meetingType,active_revision_id:r,pending_revision_id:null,latest_finalized_revision_id:null};
   const revision={meeting_id:m,revision_id:r,revision_no:1,state:'OPEN',version:0,item_document_count:0,source_sha256:p.projectionSha,roster_ids:[...h.roster_ids],seat_ids:[...h.seat_ids],selected_modes:modes,lock_contract:'spark-lock-v1',approved_manifest_sha256:p.manifestSha,approved_manifest_day:day,projected_source_receipt_id:p.receiptId,projected_legacy_source_sha256:p.legacySourceSha,projected_legacy_source_revision:p.legacySourceRevision};
   const pointer={date:day,meeting_type:meetingType,source_sha256:p.projectionSha,meeting_id:m,revision_id:r};
-  await runTransaction(db,async tx=>{
+  if(registeredSource){
+   // All five writes are coupled by Rules. The transaction only reads the
+   // activity gate; the server checks current linked day, source, epoch,
+   // reviewed appointment pin and freshness of the meeting in the same commit.
+   await runTransaction(db,async tx=>{
+    guard(u);const gs=await tx.get(gateRef),g=gs.data();
+    check(g?.schema==='spark-source-activity-v1'&&g.active_meeting_id===null&&g.active_revision_id===null&&g.version===p.activityVersion&&pin,'PROJECTED_REGISTERED_SOURCE_STALE');
+    guard(u);tx.set(pinRef(day),pin);tx.set(mr,meet);tx.set(vr,revision);tx.set(dr,pointer);tx.update(gateRef,{active_meeting_id:m,active_revision_id:r,version:g.version+1});
+   });
+  }else await runTransaction(db,async tx=>{
    guard(u);const [ps,ss,es,ws,gs,as,ms,vs,ds,ts,aps]=await Promise.all([approvalRef(day),sourceRef,epochRef,workRef,gateRef,ref('sparkManifestVersions',p.manifestSha),mr,vr,dr,typedRef(p),pinRef(day)].map(z=>tx.get(z)));
    valid(ps.data(),day,ss.data(),es.data(),ws.data());check(same(ps.data(),p)&&same(as.data(),a),'PROJECTED_APPROVAL_CHANGED');
    check(!ms.exists()&&!vs.exists()&&!ds.exists(),'PROJECTED_MEETING_EXISTS');const g=gs.data();

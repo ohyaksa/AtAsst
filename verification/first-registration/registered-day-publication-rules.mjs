@@ -12,6 +12,16 @@ export function registeredDayPublicationRules(){
  const linkGrant="allow create,update: if mfNormalWrite() && (ppMaster() && ppDay(day));";
  if(s.split(linkGrant).length!==2)throw Error('REGISTERED_LINK_ANCHOR');
  s=s.replace(linkGrant,"allow create,update: if mfNormalWrite() && ppMaster() && (get(rdEnvelope(day)).data.get('sourceMode','')=='MASTER_REGISTERED' ? rdLink(day,request.resource.data) : ppDay(day));");
+ // Keep physical-route opening unchanged. The registered route has a
+ // separate, narrower revision predicate and appointment-pin predicate.
+ const oldRev="master() && preparedProjectionReady(day,p,a) && !exists(mt(m)) && existsAfter(mt(m)) && independentAppointmentPinReady(day,p) &&";
+ if(s.split(oldRev).length!==2)throw Error('REGISTERED_OPEN_REV_ANCHOR');
+ s=s.replace(oldRev,"master() && (rdDirect(p) ? rdOpenRevision(day,p,a,m) : (preparedProjectionReady(day,p,a) && !exists(mt(m)) && existsAfter(mt(m)) && independentAppointmentPinReady(day,p))) &&");
+ const oldPin="master() && exists(projectedDayPath(day)) &&";
+ if(s.split(oldPin).length!==2)throw Error('REGISTERED_OPEN_PIN_ANCHOR');
+ // The existing pin rule is retained for physical days. Direct pin branch
+ // is a separate grant with exact review and current source/talk checks.
+ s=s.replace(oldPin,"master() && exists(projectedDayPath(day)) && !rdDirect(get(projectedDayPath(day)).data) &&");
  return s.replace(anchor,()=>`
   function rdTicket(d){return /databases/$(database)/documents/registeredDayPending/$(d);}
   function rdEnvelope(d){return /databases/$(database)/documents/phonePreparationDays/$(d);}
@@ -46,6 +56,29 @@ export function registeredDayPublicationRules(){
     rdReviewCurrent(a) && e.schema=='spark-membership-epoch-v1' && e.version==p.membershipEpoch &&
     idle(g) && g.version==p.activityVersion;
   }
+  function rdDirect(p){return p.independentAppointmentsRequired==true && p.fullSourceSha==p.legacySourceSha && p.fullSourceRevision==p.legacySourceRevision && !exists(stagedReferencePath());}
+  function rdOpenRevision(day,p,a,m){
+   let s=get(statePath()).data;let e=get(ppEpoch()).data;
+   return p.schema=='atasst-projected-meeting-lab-v1' && p.preparedOnly==true && p.day==day && p.meetingId==m && p.revisionId=='rev-1' &&
+    request.time>=p.dayStart && request.time<p.dayStart+duration.value(1,'d') &&
+    a.schema=='spark-approved-day-lab-v1' && a.date==day && a.day_start==p.dayStart && a.manifest_sha256==p.manifestSha &&
+    a.manifest.source_sha256==p.projectionSha && a.manifest.meeting_date==day && a.manifest.meeting_type==p.meetingType &&
+    s.sha256==p.fullSourceSha && s.revision==p.fullSourceRevision && e.schema=='spark-membership-epoch-v1' && e.version==p.membershipEpoch &&
+    !exists(mt(m)) && existsAfter(mt(m)) && !exists(appointmentPinPath(day)) && existsAfter(appointmentPinPath(day));
+  }
+  function rdOpenPin(day,pin){
+   let p=get(projectedDayPath(day)).data;let a=get(rdEnvelope(day)).data;let approval=get(ppDayReviewPath(day,a)).data;
+   let t=get(talkPointerPath()).data;let g=get(ppGate()).data;let v=getAfter(rv(p.meetingId,p.revisionId)).data;
+   // Linked registered envelope and its revision-zero typed appointment
+   // object are immutable on this path. The typed update grant requires the
+   // absent physical head. Exact link/review established their content.
+   return request.auth!=null && a.sourceMode=='MASTER_REGISTERED' && p==a.binding && approval.envelope==a &&
+    approval.actorUid==a.preparedBy && approval.reviewerUid!=approval.actorUid && a.appointmentRevision==0 && a.appointmentOperation==null &&
+    t.sha256==a.talkSha && t.revision==a.talkRevision && t.source_sha256==p.fullSourceSha && t.source_revision==p.fullSourceRevision &&
+    idle(g) && g.version==p.activityVersion && !exists(rv(p.meetingId,p.revisionId)) && v.state=='OPEN' && v.projected_source_receipt_id==p.receiptId &&
+    pin=={'schema':'atasst-meeting-appointment-pin-lab-v1','day':day,'meetingId':p.meetingId,'sourceSha':p.fullSourceSha,'sourceRevision':p.fullSourceRevision,'talkRevision':t.revision,'membershipEpoch':p.membershipEpoch,'revision':0,'lastOperationId':null};
+  }
+  match /attendanceAppointmentPinsLab/{day}{allow create: if mfNormalWrite() && rdOpenPin(day,request.resource.data);}
   function rdPendingGate(p){let g=get(ppGate()).data;return idle(g) && g.version==p.activityVersion;}
   function rdBatchShape(x,p){return x.keys().hasOnly(['schema','sha256','payload_json','preparedDay']) && x.preparedDay==p.day && x.schema=='atasst-private-source-v1' && x.sha256==p.projectionSha && x.payload_json is string && x.payload_json.size()>0 && x.payload_json.size()<=262143 && ppHash(x.payload_json)==p.projectionSha;}
   function rdAnchorShape(x,p){let h=x.manifest;return x.keys().hasOnly(['schema','date','day_start','source_revision','manifest_sha256','manifest']) && x.schema=='spark-approved-day-lab-v1' && x.date==p.day && x.day_start==p.dayStart && x.source_revision==p.fullSourceRevision && x.manifest_sha256==p.manifestSha && h.schema=='atasst-spark-historical-manifest-v1' && h.meeting_date==p.day && h.meeting_type==p.meetingType && h.source_sha256==p.projectionSha && h.roster_ids is list && h.roster_ids.size()>0 && h.roster_ids.size()<=150 && h.roster_ids.toSet().size()==h.roster_ids.size() && h.seat_ids is list && h.seat_ids.size()<=300 && h.seat_ids.toSet().size()==h.seat_ids.size() && h.memberships is list && h.memberships.size()==h.roster_ids.size();}

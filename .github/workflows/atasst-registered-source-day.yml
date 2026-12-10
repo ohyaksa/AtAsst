@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'atasst-registered-day-publisher-candidate.mjs'
+      - 'attendance-projected-day-provision-candidate.mjs'
       - 'verification/first-registration/registered-day-publication-rules.mjs'
       - 'attendance-phone-projection-review-candidate.mjs'
       - 'attendance-phone-preparation-candidate.mjs'
