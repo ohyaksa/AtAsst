@@ -38,7 +38,7 @@ export async function planPureFutureAppointments(base,candidate,scope,{today,dec
   // Existing merge checks references, role class, coordinates and complete source.
   // A declined date is never passed to the merge. Additions also need approval.
   const before=await intake.mergeAppointmentsByDate(next,{...candidate,appointments:rows},scope,()=>true);
-  if(await decide({date,old:structuredClone(old),incoming:structuredClone(rows)})!==true)continue;
+  if(await decide({date,old:structuredClone(globalThis.AtRealSource103.sortAppointmentRows(old)),incoming:structuredClone(globalThis.AtRealSource103.sortAppointmentRows(rows))})!==true)continue;
   next=before.data;changedDates.push(date);
  }
  protectMasterReference(base,next,today);const raw=await intake.envelope(next);

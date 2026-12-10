@@ -500,6 +500,16 @@ try{
     return {genders,dirty,saved,cleared,geometry};
    }finally{live=false;host.remove();}
   });assert.deepEqual(namedUI,{genders:true,dirty:true,saved:true,cleared:true,geometry:true});pass('ADMIN existing mode2/3 renderer with minimal day display');
+  const programOrderRoundtrip=await page.evaluate(async()=>{
+   const a=AtSourceIntake105,{sortAppointmentRows,appointmentOrderPlan}=AtRealSource103,roles=['사회자','시작 기도','성경에 담긴 보물','영적 보물 찾기','성경 낭독','학생 과제 1 — 전도인','학생 과제 1 — 보조','학생 과제 2 — 전도인','프로그램 1','회중 성서 연구 사회','회중 성서 연구 낭독','마침 기도'];
+   const day='2027-01-07',type='평일 집회',rows=roles.map((assignment_text,i)=>({date:day,meeting_type:type,person_id:'p1',assignment_text,source_row:i+2,source_column:1})).reverse();
+   const book=a.exportAppointmentImport('program_weekday',rows),parsed=await a.readXlsx(await book.arrayBuffer(),'program_weekday');
+   const excel=JSON.stringify(parsed.appointments.map(x=>x.assignment_text))===JSON.stringify(roles);
+   const base={...a.blankInitialSource(),people:[{person_id:'p1',display_name:'합성 성원',gender:'남자',group_id:'g1',group_name:'합성 집단',source_group_history:{},source_attendee_type:''}],meeting_dates:[{date:day,meeting_type:type,weekday:'목요일',source_row:1}],seats:['left','center','right'].map((kind,i)=>({seat_id:'s'+i,kind,label:'S'+i,source_row:1,source_col:i+1,source_col_span:1})),appointments:rows};
+   const raw=await a.envelope(base),data=await AtRealSource103.decode(raw),backup=await a.exportFullBackup({raw,sha256:raw.sha256,revision:1,data}),restored=await a.readXlsx(await backup.arrayBuffer());
+   const fromBackup=await AtRealSource103.decode(restored.backup.raw),sameRaw=restored.backup.raw.payload_json===raw.payload_json&&restored.backup.raw.sha256===raw.sha256,display=JSON.stringify(sortAppointmentRows(fromBackup.appointments).map(x=>x.assignment_text))===JSON.stringify(roles);
+   return {excel,sameRaw,display,unchanged:base.appointments[0].assignment_text==='마침 기도',unresolved:appointmentOrderPlan(rows).unresolved.length};
+  });assert.deepEqual(programOrderRoundtrip,{excel:true,sameRaw:true,display:true,unchanged:true,unresolved:0});pass('program order Excel export/reimport and exact backup restored view');
   const soundMerge=await page.evaluate(async()=>{
    const a=AtSourceIntake105,raw=atTestOps.draftSource().source;
    const base=a.canonical({...raw,source_note:'sound',source_files:[],people:raw.people.map(p=>({...p,source_group_history:{},source_attendee_type:''})),vehicles:raw.vehicles.map(v=>({...v,source_date:'2026-12-01',plate_last4:'0123'})),appointments:raw.appointments.map((x,i)=>({...x,source_row:1,source_column:i+1})),meeting_dates:raw.meeting_dates.map(x=>({...x,weekday:'일요일',source_row:1}))});

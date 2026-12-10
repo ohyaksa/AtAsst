@@ -87,8 +87,8 @@ export function createPublicTalkUICandidate({reader,authorized,make,button,today
    async function load(){const e=++epoch;selectedMonth=input.value;out.textContent="서버 확인 중";
     try{const x=await reader.month(selectedMonth);if(e!==epoch||!authorized()||!out.isConnected)return;
      out.replaceChildren();const names=new Map(x.people.map(p=>[p.person_id,p.display_name])),multiple=globalThis.AtRealSource103.multipleAppointments(x.appointments);
-     for(const day of x.meeting_dates){out.append(make("h3",day.date+" · "+day.meeting_type));
-      const independent=x.independentDays?.[day.date];let dayIndex=0;
+     for(const day of [...x.meeting_dates].sort((a,b)=>a.date.localeCompare(b.date))){out.append(make("h3",day.date+" · "+day.meeting_type));
+      const independent=x.independentDays?.[day.date];
       if(independent)out.append(make('p','독립 임명자료 버전 '+independent.revision+' · 격리 시험','hint'));
       if(independent&&independentExcel&&day.date>today()){
        const form=make('details'),action=make('select'),row=make('select'),person=make('select'),assignment=make('input'),reason=make('input'),feedback=make('p');

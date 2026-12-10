@@ -307,7 +307,7 @@ async function mergeAppointmentsByDate(base,imported,id,decide=()=>false,resolve
   const old=next.appointments.filter(x=>x.date===date&&belongs(x,id));
   if(sameRows(old,rows)){report.unchanged++;continue;}
   if(old.length){
-   if(await decide({date,meeting_type:rows[0].meeting_type,old:[...old],incoming:[...rows]})!==true){report.kept++;continue;}
+   if(await decide({date,meeting_type:rows[0].meeting_type,old:orderedAppointments(old),incoming:orderedAppointments(rows)})!==true){report.kept++;continue;}
    approvedDates.push(date);report.replaced++;
    next.appointments=next.appointments.filter(x=>!(x.date===date&&belongs(x,id)));
   }else report.added++;

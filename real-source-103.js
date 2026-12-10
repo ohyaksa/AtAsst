@@ -75,7 +75,7 @@
    if(/^(?:파수대연구|파수대)낭독자?$/.test(c))return result([30,0,1]);
   }
   // Unknown special/visit roles are preserved and flagged rather than guessed.
-  return result([600,number??0,0],false);
+  return result([600,0,0],false);
  }
  function appointmentOrderPlan(rows){
   const grouped=new Map();
