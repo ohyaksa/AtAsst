@@ -69,6 +69,13 @@ test('post-registration official talk and future appointment updates retain prev
  const month=await client.reader.month(m.month);assert.equal(month.appointments[index].person_id,'p1');assert.equal(month.appointments.find(x=>x.assignment_text==='실내 안내').person_id,'p1');assert.equal(month.appointments.find(x=>x.date===past).person_id,'p1');
  await assert.rejects(client.reader.updateAppointment(args),/MASTER_APPOINTMENT_STALE/);
  assert.equal((await get('sourceImportBatches',after.sourceState.sha256)).payload_json,after.sourceState.raw.payload_json);
+ const added=await client.reader.addAppointment({period:month.month,revision:month.revision,sourceSha:month.sourceSha,date:future,scope:'program_weekend',personId:'p2',assignment:'파수대 연구 낭독자',confirmed:true});assert.equal(added.sourceRevision,4);
+ const updated=await client.reader.month(month.month);assert.equal(updated.appointments.length,month.appointments.length+1);
+ await assert.rejects(client.reader.addAppointment({period:updated.month,revision:updated.revision,sourceSha:updated.sourceSha,date:future,scope:'program_weekend',personId:'p2',assignment:'파수대 연구 낭독자',confirmed:true}),/DUPLICATE/);
+ await assert.rejects(client.reader.addAppointment({period:updated.month,revision:updated.revision,sourceSha:updated.sourceSha,date:past,scope:'program_weekend',personId:'p2',assignment:'파수대 연구 낭독자',confirmed:true}),/ADD_CONFIRMATION/);
+ await assert.rejects(client.reader.addAppointment({period:updated.month,revision:updated.revision,sourceSha:updated.sourceSha,date:future,scope:'guides',personId:'p2',assignment:'파수대 연구 낭독자',confirmed:true}),/SCOPE/);
+ assert.equal((await get('sourceImportBatches',month.sourceSha)).sha256,month.sourceSha);
+ const exported=await client.reader.exportMonth(updated.month,'program_weekend');assert.ok(exported.blob.size>0);assert.equal(exported.filename,'AtAsst_2027-01_program_weekend.xlsx');
  const blocked=await client.workflow.previewOfficialTalk({...input,assignments:[{...assignment,topic_number:3}]},{decide:()=>true});
  await seed(d=>sdk.updateDoc(sdk.doc(d,'sparkSourceActivity','current'),{version:1,active_meeting_id:'busy',active_revision_id:'rev-1'}));
  await assert.rejects(client.workflow.commitWeekend(blocked.token,{confirmed:true}),/SOURCE_ACTIVITY_BUSY/);

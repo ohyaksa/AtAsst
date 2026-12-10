@@ -125,6 +125,16 @@ export function createPublicTalkUICandidate({reader,authorized,make,button,today
        });
        editor.append(select,field,save,feedback);out.append(editor);
       }
+      if(x.registeredSource&&reader.addAppointment&&day.date>today()){
+       const add=make('details'),scope=make('select'),person=make('select'),role=make('input'),feedback=make('p');add.append(make('summary','미래 임명 추가'));
+       for(const [v,label] of [['program_weekday','평일 프로'],['program_weekend','주말 프로'],['guides','안내인'],['sound','확성부']]){const o=make('option',label);o.value=v;scope.append(o);}
+       for(const p of x.people){const o=make('option',p.display_name+' · '+p.group_name);o.value=p.person_id;person.append(o);}
+       for(const [el,name] of [[scope,'임명 분야'],[person,'담당 성원'],[role,'임명 내용']])el.setAttribute('aria-label',day.date+' '+name);
+       const save=button('신규 임명 저장',async()=>{if(save.disabled||e!==epoch||!authorized()||!add.isConnected||!role.value.trim()||!confirm(day.date+' '+role.value.trim()+' 임명을 추가할까요?'))return;save.disabled=true;
+        try{await reader.addAppointment({period:x.month,revision:x.revision,sourceSha:x.sourceSha,date:day.date,scope:scope.value,personId:person.value,assignment:role.value.trim(),confirmed:true});if(e===epoch&&authorized()&&add.isConnected)await load();}
+        catch{if(add.isConnected)feedback.textContent='추가 결과 확인 필요 · 중복, 집회 종류 및 최신 자료를 확인하세요.';}
+       });add.append(scope,person,role,save,feedback);out.append(add);
+      }
       const talk=x.talks.find(t=>t.date===day.date);if(talk)out.append(make("p",heading(talk)+" · "+talk.speaker_name));
       if(independent&&reader.historical){const history=make('div'),open=button('당시 임명자료 조회',async()=>{if(open.disabled||!authorized())return;open.disabled=true;history.textContent='서버 확인 중';try{const result=await reader.historical(day.date);if(e!==epoch||!authorized()||!history.isConnected)return;history.replaceChildren(make('p','집회 당시 임명자료 버전 '+result.pin.revision));const historicalNames=new Map(result.people.map(p=>[p.person_id,p.display_name]));const historicalMultiple=globalThis.AtRealSource103.multipleAppointments(result.appointments);for(const a of globalThis.AtRealSource103.sortAppointmentRows(result.appointments)){const name=historicalNames.get(a.person_id)??'확인 필요',line=make('p','당시: '+a.assignment_text+' · '+name);globalThis.AtRealSource103.appendAppointmentBadge(line,{index:historicalMultiple,day:a.date,personId:a.person_id,name,make});history.append(line);}}catch{if(e===epoch&&authorized()&&history.isConnected)history.textContent='집회 당시 임명자료 확인 불가 · 기존 기록을 변경하지 않았습니다.';}finally{open.disabled=false;}});out.append(open,history);}
      }
@@ -150,6 +160,14 @@ export function createPublicTalkUICandidate({reader,authorized,make,button,today
     }
     }catch{if(tools.isConnected)status.textContent='구조 변경 조회 중단 · 최신 월별 Excel과 원본을 확인하세요.';}finally{structural.disabled=false;}});
     tools.append(scope,download,file,inspect,structural,status,selection,apply);parent.append(tools);
+   }
+   if(reader.exportMonth){
+    const exportScope=make('select'),feedback=make('p');exportScope.setAttribute('aria-label','내보낼 임명 종류');
+    for(const [v,label] of [['program_weekday','평일 프로'],['program_weekend','주말 프로'],['guides','안내인'],['sound','확성부']]){const o=make('option',label);o.value=v;exportScope.append(o);}
+    const download=button('월별 표준 Excel 내보내기',async()=>{const e=epoch,period=input.value,scope=exportScope.value;if(download.disabled||!authorized())return;download.disabled=true;
+     try{const x=await reader.exportMonth(period,scope);if(e!==epoch||!authorized()||!download.isConnected||input.value!==period||exportScope.value!==scope)return;const url=URL.createObjectURL(x.blob),a=make('a');a.href=url;a.download=x.filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);feedback.textContent='비공개 표준 Excel 내보내기 완료';}
+     catch{if(download.isConnected)feedback.textContent='내보내기 실패 · 최신 자료 확인 필요';}finally{download.disabled=false;}
+    });parent.append(exportScope,download,feedback);
    }
    parent.append(out);void load();return;
   }

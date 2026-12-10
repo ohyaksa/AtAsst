@@ -76,5 +76,30 @@ export function createMasterReferenceCandidate({db,sdk,session,readSource,today,
   const actual=await month(period);check(actual.revision===result.revision&&actual.sourceSha===raw.sha256&&same(actual.appointments[index],data.appointments[absolute]),'MASTER_APPOINTMENT_COMMIT_UNKNOWN');
   return {sourceRevision:result.revision,sourceSha:result.sha256};
  }
- return Object.freeze({reader:Object.freeze({...reader,month,updateAppointment}),writer,workflow,readActivity});
+ const scopes=['program_weekday','program_weekend','guides','sound'];
+ async function addAppointment({period,revision,sourceSha,date,scope,personId,assignment,confirmed=false}={}){
+  const g=session();guard(g);check(confirmed===true&&canWrite()&&periodValid(period)&&day(date)&&date.startsWith(period+'-')&&date>today()&&scopes.includes(scope),'MASTER_APPOINTMENT_ADD_CONFIRMATION');
+  const x=await reader.load();guard(g);check(x.sourceRevision===revision&&x.sourceState.sha256===sourceSha,'MASTER_APPOINTMENT_STALE');
+  const meeting=x.source.meeting_dates.find(d=>d.date===date);
+  check(meeting&&x.source.people.some(p=>p.person_id===personId)&&typeof assignment==='string'&&assignment.trim()===assignment&&assignment.length>0&&assignment.length<=2000&&!isLegacyPublicTalkAssignment(assignment),'MASTER_APPOINTMENT_ADD_INVALID');
+  const coords=x.source.appointments.filter(a=>a.date===date).map(a=>a.source_row);
+  const row={date,meeting_type:meeting.meeting_type,person_id:personId,assignment_text:assignment,source_row:Math.max(0,...coords)+1,source_column:1};
+  const intake=globalThis.AtSourceIntake105;
+  check(intake.partData({appointments:[row]},scope).appointments.length===1,'MASTER_APPOINTMENT_SCOPE');
+  check(!x.source.appointments.some(a=>key(a)===key(row)),'MASTER_APPOINTMENT_DUPLICATE');
+  const data=structuredClone(x.source);data.appointments.push(row);protectMasterReference(x.source,data,today());
+  const raw=await intake.envelope(data);guard(g);const result=await workflow.saveReference(raw,{revision,sha256:sourceSha});guard(g);
+  const actual=await month(period);check(actual.revision===result.revision&&actual.sourceSha===raw.sha256&&actual.appointments.some(a=>same(a,row)),'MASTER_APPOINTMENT_COMMIT_UNKNOWN');
+  return {sourceRevision:result.revision,sourceSha:result.sha256};
+ }
+ async function exportMonth(period,scope){
+  check(scopes.includes(scope),'MASTER_APPOINTMENT_SCOPE');
+  const g=session();guard(g);const x=await month(period),intake=globalThis.AtSourceIntake105;
+  const spec=intake.PURE_INPUT_SPECS.find(([,k])=>k==='appointments');
+  const rows=globalThis.AtRealSource103.sortAppointmentRows(intake.partData(x,scope).appointments);
+  const blob=intake.workbook([['안내',[['schema','atasst-initial-part-xlsx-v2'],['part',scope],['spec_version','2.0'],['주의','표준 입력 양식 · 실제 임명만 · 비공개 보관 · 가져오기 시 별도 검토'],...intake.inputGuideRows([spec],scope)]],[spec[0],[spec[2],...rows.map(a=>spec[2].map(k=>String(a[k]??'')))]]]);
+  const after=await month(period);guard(g);check(after.revision===x.revision&&after.sourceSha===x.sourceSha,'MASTER_APPOINTMENT_STALE');
+  return {blob,filename:'AtAsst_'+period+'_'+scope+'.xlsx'};
+ }
+ return Object.freeze({reader:Object.freeze({...reader,month,updateAppointment,addAppointment,exportMonth}),writer,workflow,readActivity});
 }
