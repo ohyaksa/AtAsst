@@ -2,6 +2,8 @@ name: AtAsst registered source day bridge
 on:
   push:
     paths:
+      - 'atasst-registered-day-publisher-candidate.mjs'
+      - 'verification/first-registration/registered-day-publication-rules.mjs'
       - 'attendance-phone-projection-review-candidate.mjs'
       - 'attendance-phone-preparation-candidate.mjs'
       - 'verification/first-registration/registered-source-day.test.mjs'

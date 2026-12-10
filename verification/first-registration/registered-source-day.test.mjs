@@ -44,7 +44,8 @@ test('direct registered source day candidate without physical reference store',a
  assert.equal(candidate.envelope.binding.fullSourceSha,raw.sha256);assert.equal(candidate.envelope.binding.legacySourceSha,raw.sha256);assert.equal(candidate.anchor.manifest.memberships[0].group_id,'g1');assert.equal(candidate.typed.rows.r0.assignment_text,'사회');
  assert.equal((await get('phonePreparationDays/'+today)),undefined);
  const publisher=createRegisteredDayPublisher(common);await assertFails(sdk.setDoc(ref('attendanceProjectedBatches/'+candidate.batch.sha256),{...candidate.batch,preparedDay:today}));
- const saved=await publisher.publish(candidate,{confirmed:true});assert.equal(saved.state,'PENDING_INDEPENDENT_REVIEW');assert.equal(saved.meetingOpened,false);assert.equal((await get('phonePreparationDays/'+today)).preparedBy,uid);assert.equal(await get('attendanceMeetingDays/'+today),undefined);assert.equal(await get('attendanceProjectedDays/'+today),undefined);
+ const saved=await publisher.publish(candidate,{confirmed:true});
+ const replay=await publisher.publish(await publisher.preview(today),{confirmed:true});assert.equal(replay.receiptId,saved.receiptId);assert.equal(saved.state,'PENDING_INDEPENDENT_REVIEW');assert.equal(saved.meetingOpened,false);assert.equal((await get('phonePreparationDays/'+today)).preparedBy,uid);assert.equal(await get('attendanceMeetingDays/'+today),undefined);assert.equal(await get('attendanceProjectedDays/'+today),undefined);
  await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await sdk.updateDoc(sdk.doc(d,'phonePreparationState/bootstrap'),{ready:false});});
  await assert.rejects(buildPhoneDayCandidate({db,sdk,day:today,uid,registeredSource:true}),/PHONE_REGISTERED_SOURCE_NOT_READY_OR_MIXED/);
  }finally{await env.cleanup();}
