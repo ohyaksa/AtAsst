@@ -7,6 +7,11 @@ export function registeredDayPublicationRules(){
  const old='v.envelope==a && key==ppDayReviewKey(a) && a.binding.day==day &&';
  if(s.split(old).length!==2)throw Error('REGISTERED_DAY_REVIEW_ANCHOR');
  s=s.replace(old,"v.envelope==a && key==ppDayReviewKey(a) && a.binding.day==day && (a.get('sourceMode','')!='MASTER_REGISTERED' || (a.preparedBy==v.actorUid && rdReviewCurrent(a))) &&");
+ // Select the registered-source branch before evaluating the older physical
+ // source predicates. A linked day is not yet an OPEN meeting.
+ const linkGrant="allow create,update: if mfNormalWrite() && (ppMaster() && ppDay(day));";
+ if(s.split(linkGrant).length!==2)throw Error('REGISTERED_LINK_ANCHOR');
+ s=s.replace(linkGrant,"allow create,update: if mfNormalWrite() && ppMaster() && (get(rdEnvelope(day)).data.get('sourceMode','')=='MASTER_REGISTERED' ? rdLink(day,request.resource.data) : ppDay(day));");
  return s.replace(anchor,()=>`
   function rdTicket(d){return /databases/$(database)/documents/registeredDayPending/$(d);}
   function rdEnvelope(d){return /databases/$(database)/documents/phonePreparationDays/$(d);}
@@ -30,6 +35,17 @@ export function registeredDayPublicationRules(){
    return c.ready==true && c.job==root.job && root.reviewMode=='MASTER_SELF' && p.fullSourceSha==s.sha256 && p.fullSourceRevision==s.revision && a.talkSha==t.sha256 && a.talkRevision==t.revision && t.source_sha256==s.sha256 && t.source_revision==s.revision;
   }
   function rdReviewCurrent(a){let s=get(statePath()).data;let t=get(talkPointerPath()).data;return s.sha256==a.binding.fullSourceSha && s.revision==a.binding.fullSourceRevision && t.sha256==a.talkSha && t.revision==a.talkRevision && t.source_sha256==s.sha256 && t.source_revision==s.revision;}
+  function rdLink(day,p){
+   let a=get(rdEnvelope(day)).data;
+   let approval=get(ppDayReviewPath(day,a)).data;
+   let e=get(ppEpoch()).data;
+   let g=get(ppGate()).data;
+   return a.sourceMode=='MASTER_REGISTERED' && a.preparedBy==request.auth.uid && approval.actorUid==request.auth.uid && approval.reviewerUid!=request.auth.uid && approval.envelope==a &&
+    p==a.binding && p.day==day && p.preparedOnly==true && p.independentAppointmentsRequired==true &&
+    request.time<p.dayStart+duration.value(1,'d') && !existsAfter(dayPath(day)) &&
+    rdReviewCurrent(a) && e.schema=='spark-membership-epoch-v1' && e.version==p.membershipEpoch &&
+    idle(g) && g.version==p.activityVersion;
+  }
   function rdPendingGate(p){let g=get(ppGate()).data;return idle(g) && g.version==p.activityVersion;}
   function rdBatchShape(x,p){return x.keys().hasOnly(['schema','sha256','payload_json','preparedDay']) && x.preparedDay==p.day && x.schema=='atasst-private-source-v1' && x.sha256==p.projectionSha && x.payload_json is string && x.payload_json.size()>0 && x.payload_json.size()<=262143 && ppHash(x.payload_json)==p.projectionSha;}
   function rdAnchorShape(x,p){let h=x.manifest;return x.keys().hasOnly(['schema','date','day_start','source_revision','manifest_sha256','manifest']) && x.schema=='spark-approved-day-lab-v1' && x.date==p.day && x.day_start==p.dayStart && x.source_revision==p.fullSourceRevision && x.manifest_sha256==p.manifestSha && h.schema=='atasst-spark-historical-manifest-v1' && h.meeting_date==p.day && h.meeting_type==p.meetingType && h.source_sha256==p.projectionSha && h.roster_ids is list && h.roster_ids.size()>0 && h.roster_ids.size()<=150 && h.roster_ids.toSet().size()==h.roster_ids.size() && h.seat_ids is list && h.seat_ids.size()<=300 && h.seat_ids.toSet().size()==h.seat_ids.size() && h.memberships is list && h.memberships.size()==h.roster_ids.size();}

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import {createRegisteredDayPublisher} from '../../atasst-registered-day-publisher-candidate.mjs';
+import {createPhonePreparationCandidate} from '../../attendance-phone-preparation-candidate.mjs';
 import {buildPhoneDayCandidate} from '../../attendance-phone-projection-review-candidate.mjs';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
@@ -28,7 +29,7 @@ test('direct registered source day candidate without physical reference store',a
  const stamp=sdk.Timestamp.fromMillis(Date.parse('2020-01-01T00:00:00+09:00')),m={membership_id:'m1',person_id:'p1',group_id:'g1',valid_from:stamp,valid_to:null,revision:1,last_correction_id:null,created_at:stamp,created_by_uid:uid,updated_at:stamp,updated_by_uid:uid,change_reason:'fixture'};
  const acct={person_id:'p1',role:'MASTER_ADMIN',account_status:'ACTIVE'},linked={person_id:'p1',display_name:person.display_name,is_active:true,user_account_uid:uid};
  await env.withSecurityRulesDisabled(async c=>{const d=c.firestore(),batch=sdk.writeBatch(d),set=(p,v)=>batch.set(sdk.doc(d,p),v);
- set('userAccounts/u1',acct);set('people/p1',linked);set('attendanceParticipants/p1',{display_name:person.display_name,is_active:true});
+ set('userAccounts/u1',acct);set('people/p1',linked);set('userAccounts/u2',{person_id:'p2',role:'MASTER_ADMIN',account_status:'ACTIVE'});set('people/p2',{person_id:'p2',display_name:'합성 검토자',is_active:true,user_account_uid:'u2'});set('phonePreparationReviewers/u2',{enabled:true,personId:'p2'});set('attendanceParticipants/p1',{display_name:person.display_name,is_active:true});
  for(let i=1;i<=2;i++)set('groups/g'+i,{group_id:'g'+i,group_name:'시험'+i,active_state:'ACTIVE'});
  set('personGroupMemberships/m1',m);set('attendanceParticipants/p1/groupMemberships/m1',{person_id:'p1',group_id:'g1',valid_from:stamp,valid_to:null});
  set('personMembershipControls/p1',{person_id:'p1',membership_revision:0,last_correction_id:null,updated_at:stamp,updated_by_uid:uid});
@@ -48,6 +49,19 @@ test('direct registered source day candidate without physical reference store',a
  await assertFails(sdk.updateDoc(ref('registeredDayPending/'+today),{preparedBy:'foreign'}));
  await assertFails(sdk.updateDoc(ref('attendanceProjectedBatches/'+candidate.batch.sha256),{payload_json:'{}'}));
  const replay=await publisher.publish(await publisher.preview(today),{confirmed:true});assert.equal(replay.receiptId,saved.receiptId);assert.equal(saved.state,'PENDING_INDEPENDENT_REVIEW');assert.equal(saved.meetingOpened,false);assert.equal((await get('phonePreparationDays/'+today)).preparedBy,uid);assert.equal(await get('attendanceMeetingDays/'+today),undefined);assert.equal(await get('attendanceProjectedDays/'+today),undefined);
+ const prep=createPhonePreparationCandidate({db,sdk,enabled:true});
+ const review=await prep.inspectDayReview(today);
+ await assert.rejects(prep.approveDay({review,actorUid:uid,reviewerUid:uid,confirmed:true}),/PHONE_INDEPENDENT_REVIEW_REQUIRED/);
+ await assertFails(prep.prepareDay(today));
+ const reviewerDb=env.authenticatedContext('u2',{firebase:{sign_in_provider:'google.com'},auth_time:Math.floor(Date.now()/1000)}).firestore();
+ const reviewer=createPhonePreparationCandidate({db:reviewerDb,sdk,enabled:true});
+ await reviewer.approveDay({review,actorUid:uid,reviewerUid:'u2',confirmed:true});
+ await assertFails(reviewer.prepareDay(today));
+ assert.equal(await prep.prepareDay(today),saved.receiptId);
+ assert.equal((await get('attendanceProjectedDays/'+today)).receiptId,saved.receiptId);
+ assert.equal(await get('attendanceMeetingDays/'+today),undefined);
+ await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await sdk.updateDoc(sdk.doc(d,'sparkMembershipEpoch/current'),{version:1});});
+ await assertFails(prep.prepareDay(today));
  await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await sdk.updateDoc(sdk.doc(d,'phonePreparationState/bootstrap'),{ready:false});});
  await assert.rejects(buildPhoneDayCandidate({db,sdk,day:today,uid,registeredSource:true}),/PHONE_REGISTERED_SOURCE_NOT_READY_OR_MIXED/);
  }finally{await env.cleanup();}

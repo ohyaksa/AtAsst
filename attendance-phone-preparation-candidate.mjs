@@ -112,7 +112,16 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
   if(checkedProposal.receiptId!==envelope.binding.receiptId||checkedProposal.projectionSha!==envelope.binding.projectionSha||checkedProposal.manifestSha!==envelope.binding.manifestSha||checkedProposal.appointmentRevision!==envelope.appointmentRevision||checkedProposal.appointmentOperation!==envelope.appointmentOperation)throw Error('PHONE_DAY_REVIEW_STALE');
   const dst=ref('phonePreparationDayReviews',day,'versions',key);
   const data={envelope,actorUid,reviewerUid,approvedAt:sdk.serverTimestamp()};
-  await sdk.runTransaction(db,async tx=>{
+  if(registeredSource){
+   // The registered envelope and review receipt are create-only. Avoid a
+   // transaction with redundant reads; Rules bind the exact envelope and
+   // current source to the separate reviewer at creation.
+   const old=await server(dst);
+   if(!old){
+    if(!stillCurrent())throw Error('PHONE_SESSION_CHANGED');
+    try{await sdk.setDoc(dst,data);}catch(e){const found=await server(dst);if(!found||found.actorUid!==actorUid||found.reviewerUid!==reviewerUid||!sameData(found.envelope,envelope))throw e;}
+   }else if(old.actorUid!==actorUid||old.reviewerUid!==reviewerUid||!sameData(old.envelope,envelope))throw Error('PHONE_DAY_REVIEW_ALREADY_ASSIGNED');
+  }else await sdk.runTransaction(db,async tx=>{
    if(!stillCurrent())throw Error('PHONE_SESSION_CHANGED');
    const [old,current]=await Promise.all([tx.get(dst),tx.get(ref('phonePreparationDays',day))]);
    if(!sameData(current.data(),envelope))throw Error('PHONE_DAY_REVIEW_STALE');
@@ -178,6 +187,14 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
  async function prepareDay(day){
   if(!/^\d{4}-\d\d-\d\d$/.test(day))throw Error('PHONE_DATE_INVALID');
   const dst=ref('attendanceProjectedDays',day);
+  const pending=await server(ref('phonePreparationDays',day));
+  if(pending?.sourceMode==='MASTER_REGISTERED'){
+   // Every link attempt (including retries) is server-authorized. This is
+   // only the prepared-day pointer; no OPEN meeting is created.
+   await sdk.setDoc(dst,pending.binding);
+   if(!sameData(await server(dst),pending.binding))throw Error('PHONE_DAY_READBACK_REQUIRED');
+   return pending.binding.receiptId;
+  }
   const result=await sdk.runTransaction(db,async tx=>{
    const a=(await tx.get(ref('phonePreparationDays',day))).data();
    if(!a)throw Error('PHONE_DAY_APPROVAL_MISSING');
