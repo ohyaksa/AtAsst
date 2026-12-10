@@ -1,6 +1,7 @@
 import test from 'node:test';
 import {createRegisteredDayPublisher} from '../../atasst-registered-day-publisher-candidate.mjs';
-import {createProjectedDayProvisionCandidate} from '../../attendance-projected-day-provision-candidate.mjs';
+import {createAttendanceLifecycleWorkflow} from '../../attendance-lifecycle-workflow-candidate.mjs';
+import {bindingFromSource,createObservationStore} from '../../attendance-mode-store.mjs';
 import {createPhonePreparationCandidate} from '../../attendance-phone-preparation-candidate.mjs';
 import {buildPhoneDayCandidate} from '../../attendance-phone-projection-review-candidate.mjs';
 import assert from 'node:assert/strict';
@@ -64,11 +65,29 @@ test('direct registered source day candidate without physical reference store',a
  await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await sdk.updateDoc(sdk.doc(d,'sparkMembershipEpoch/current'),{version:1});});
  await assertFails(prep.prepareDay(today));
  await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await sdk.updateDoc(sdk.doc(d,'sparkMembershipEpoch/current'),{version:0});});
- const opener=createProjectedDayProvisionCandidate({db,sdk,getUid:()=>uid,sessionValid:u=>u===uid,enabled:true,registeredSource:true});
- const openView=await opener.inspect(today);assert.equal(openView.receiptId,saved.receiptId);
+ const opener=createAttendanceLifecycleWorkflow({db,sdk,session,canMutate:()=>true,enabled:true,registeredSource:true});
+ const openView=await opener.inspectProjectedApproval(today);assert.equal(openView.receiptId,saved.receiptId);
  const args={meetingDate:today,meetingType:openView.meetingType,selectedModes:[1,2,3],expectedReceiptId:openView.receiptId,expectedFullSourceSha:openView.fullSourceSha,expectedFullSourceRevision:openView.fullSourceRevision,expectedAppointmentPin:openView.appointmentPin};
  await assertFails(sdk.setDoc(ref('attendanceAppointmentPinsLab/'+today),openView.appointmentPin));
- const opened=await opener.provision(args);assert.equal(opened.state,'CREATED');assert.equal((await get('attendanceMeetings/meeting-'+today+'/attendanceRevisions/rev-1')).state,'OPEN');assert.deepEqual((await get('attendanceAppointmentPinsLab/'+today)),openView.appointmentPin);assert.equal((await get('sparkSourceActivity/current')).active_meeting_id,opened.meetingId);
- await assert.rejects(opener.provision(args));
+ const opened=await opener.provision({...args,projectedApproval:true},{confirmed:true});assert.equal(opened.state,'OPEN');assert.equal((await get('attendanceMeetings/meeting-'+today+'/attendanceRevisions/rev-1')).state,'OPEN');assert.deepEqual((await get('attendanceAppointmentPinsLab/'+today)),openView.appointmentPin);assert.equal((await get('sparkSourceActivity/current')).active_meeting_id,opened.meetingId);
+ // New integration coverage: the actual lifecycle workflow must connect
+ // the immutable projected input, not the mutable full registration source.
+ const pinned=await opener.pinnedInput(opened);assert.equal(pinned.sourceSha,candidate.batch.sha256);assert.equal(pinned.source.people[0].person_id,'p1');
+ const binding=bindingFromSource(pinned.source,pinned.sourceSha,opened.selectedModes);
+ const store=createObservationStore({db,sdk,getUid:()=>uid,sessionValid:u=>u===uid,directSeatSwap:true});
+ const input=await store.connect(opened.meetingId,opened.revisionId,binding);
+ await store.save(input,1,{expectedRevision:0,operationId:'registered-m1',counts:[0,1,0,0,0,0]});
+ await store.save(input,2,{personId:'p1',expectedRevision:0,operationId:'registered-m2-item',value:{status:'IN_PERSON',position_id:null}});
+ await store.save(input,2,{expectedRevision:0,operationId:'registered-m2-counts',counts:[0,0],guestCounts:Array(12).fill(0)});
+ await store.save(input,3,{personId:'p1',expectedRevision:0,operationId:'registered-m3-item',value:{status:'IN_PERSON',position_id:'s0'}});
+ await store.save(input,3,{expectedRevision:0,operationId:'registered-m3-counts',counts:[0,0],guestCounts:Array(12).fill(0)});
+ const latest=await opener.inspect(today);const locked=await opener.lock(latest,{confirmed:true});assert.equal(locked.state,'LOCKED_REVIEW');
+ const evidence=await opener.review(locked);assert.equal(evidence.evidence.observationReady,true);assert.equal(evidence.evidence.totals.total,1);
+ let progress=evidence.progress;for(let i=0;i<12&&!progress.observationProofComplete;i++)progress=await opener.advanceProof(locked,{steps:12});
+ assert.equal(progress.observationProofComplete,true);
+ const closed=await opener.close(locked,{token:evidence.token,confirmed:true});assert.equal(closed.official,true);
+ const official=await opener.readOfficial(today);assert.equal(official.totals.total,1);
+ assert.equal((await get('sparkSourceActivity/current')).active_meeting_id,null);
+ await assert.rejects(opener.provision({...args,projectedApproval:true},{confirmed:true}));
  }finally{await env.cleanup();}
 });
