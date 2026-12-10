@@ -6,7 +6,7 @@ export function registeredDayPublicationRules(){
  if(s.split(anchor).length!==2)throw Error('REGISTERED_DAY_RULES_ANCHOR');
  const old='v.envelope==a && key==ppDayReviewKey(a) && a.binding.day==day &&';
  if(s.split(old).length!==2)throw Error('REGISTERED_DAY_REVIEW_ANCHOR');
- s=s.replace(old,"v.envelope==a && key==ppDayReviewKey(a) && a.binding.day==day && (a.get('sourceMode','')!='MASTER_REGISTERED' || a.preparedBy==v.actorUid) &&");
+ s=s.replace(old,"v.envelope==a && key==ppDayReviewKey(a) && a.binding.day==day && (a.get('sourceMode','')!='MASTER_REGISTERED' || (a.preparedBy==v.actorUid && rdReviewCurrent(a))) &&");
  return s.replace(anchor,()=>`
   function rdTicket(d){return /databases/$(database)/documents/registeredDayPending/$(d);}
   function rdEnvelope(d){return /databases/$(database)/documents/phonePreparationDays/$(d);}
@@ -15,30 +15,32 @@ export function registeredDayPublicationRules(){
   function rdTyped(k){return /databases/$(database)/documents/typedAppointmentDaysLab/$(k);}
   function rdPublisher(){return ppDesignatedReviewer() && mfNormalWrite();}
   function rdReady(a,d){
-   let p=a.binding;let s=get(statePath()).data;let t=get(talkPointerPath()).data;let e=get(ppEpoch()).data;let g=get(ppGate()).data;
+   let p=a.binding;
    return a.keys().hasOnly(['binding','appointmentRevision','appointmentOperation','sourceMode','preparedBy','talkSha','talkRevision','schema']) &&
     a.sourceMode=='MASTER_REGISTERED' && a.preparedBy==request.auth.uid && a.appointmentRevision==0 && a.appointmentOperation==null &&
     p.schema=='atasst-projected-meeting-lab-v1' && p.day==d && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && p.meetingId=='meeting-'+d && p.revisionId=='rev-1' && p.preparedOnly==true && p.independentAppointmentsRequired==true &&
     p.dayStart is timestamp && p.dayStart.hours()==15 && p.dayStart.minutes()==0 && p.dayStart.seconds()==0 && p.dayStart.nanos()==0 && request.time<p.dayStart+duration.value(1,'d') &&
-    sha(p.projectionSha) && sha(p.manifestSha) && sha(p.receiptId) && p.fullSourceSha==s.sha256 && p.legacySourceSha==s.sha256 && p.fullSourceRevision==s.revision && p.legacySourceRevision==s.revision &&
-    t.sha256==a.talkSha && t.revision==a.talkRevision && t.source_sha256==s.sha256 && t.source_revision==s.revision &&
-    e.schema=='spark-membership-epoch-v1' && e.version==p.membershipEpoch && idle(g) && g.version==p.activityVersion;
+    sha(p.projectionSha) && sha(p.manifestSha) && sha(p.receiptId) && sha(p.fullSourceSha) && p.legacySourceSha==p.fullSourceSha && p.fullSourceRevision is int && p.fullSourceRevision>0 && p.legacySourceRevision==p.fullSourceRevision && sha(a.talkSha) && a.talkRevision is int && a.talkRevision>0 && p.membershipEpoch is int && p.membershipEpoch>=0 && p.activityVersion is int && p.activityVersion>=0;
   }
-  function rdStable(d){
-   let c=get(ppCursor()).data;let a=get(ppRoot()).data;
-   return c.ready==true && c.job==a.job && a.reviewMode=='MASTER_SELF' && !exists(stagedReferencePath()) && !exists(dayPath(d)) &&
-    getAfter(statePath()).data==get(statePath()).data && getAfter(talkPointerPath()).data==get(talkPointerPath()).data && getAfter(ppEpoch()).data==get(ppEpoch()).data && getAfter(ppGate()).data==get(ppGate()).data;
+  // Ticket is a proposal, never an opening authority. Check registration and
+  // source/talk here; review and opening must validate the current complete
+  // snapshot. The client checks epoch, activity and day before and after.
+  function rdTicketCurrent(a){
+   let c=get(ppCursor()).data;let root=get(ppRoot()).data;let s=get(statePath()).data;let t=get(talkPointerPath()).data;let p=a.binding;
+   return c.ready==true && c.job==root.job && root.reviewMode=='MASTER_SELF' && p.fullSourceSha==s.sha256 && p.fullSourceRevision==s.revision && a.talkSha==t.sha256 && a.talkRevision==t.revision && t.source_sha256==s.sha256 && t.source_revision==s.revision;
   }
+  function rdReviewCurrent(a){let s=get(statePath()).data;let t=get(talkPointerPath()).data;return s.sha256==a.binding.fullSourceSha && s.revision==a.binding.fullSourceRevision && t.sha256==a.talkSha && t.revision==a.talkRevision && t.source_sha256==s.sha256 && t.source_revision==s.revision;}
+  function rdPendingGate(p){let g=get(ppGate()).data;return idle(g) && g.version==p.activityVersion;}
   function rdBatchShape(x,p){return x.keys().hasOnly(['schema','sha256','payload_json','preparedDay']) && x.preparedDay==p.day && x.schema=='atasst-private-source-v1' && x.sha256==p.projectionSha && x.payload_json is string && x.payload_json.size()>0 && x.payload_json.size()<=262143 && ppHash(x.payload_json)==p.projectionSha;}
   function rdAnchorShape(x,p){let h=x.manifest;return x.keys().hasOnly(['schema','date','day_start','source_revision','manifest_sha256','manifest']) && x.schema=='spark-approved-day-lab-v1' && x.date==p.day && x.day_start==p.dayStart && x.source_revision==p.fullSourceRevision && x.manifest_sha256==p.manifestSha && h.schema=='atasst-spark-historical-manifest-v1' && h.meeting_date==p.day && h.meeting_type==p.meetingType && h.source_sha256==p.projectionSha && h.roster_ids is list && h.roster_ids.size()>0 && h.roster_ids.size()<=150 && h.roster_ids.toSet().size()==h.roster_ids.size() && h.seat_ids is list && h.seat_ids.size()<=300 && h.seat_ids.toSet().size()==h.seat_ids.size() && h.memberships is list && h.memberships.size()==h.roster_ids.size();}
   function rdTypedShape(x,p){return x.keys().hasOnly(['schema','day','meetingType','sourceSha','sourceRevision','membershipEpoch','rosterIds','editableIds','rows','claims','revision','lastOperationId','appliedRevision']) && x.schema=='atasst-typed-appointment-day-lab-v1' && x.day==p.day && x.meetingType==p.meetingType && x.sourceSha==p.fullSourceSha && x.sourceRevision==p.fullSourceRevision && x.membershipEpoch==p.membershipEpoch && x.revision==0 && x.appliedRevision==0 && x.lastOperationId==null && x.rows is map && x.rows.size()<=100 && x.claims is map && x.claims.size()==x.rows.size() && x.editableIds is list && x.editableIds.size()<=x.rows.size();}
   function rdNewEnvelope(d,a){
    let p=a.binding;let h=get(rdManifest(p.manifestSha)).data;let t=get(rdTyped(p.fullSourceSha+'_'+d)).data;
    let k=get(rdTicket(d)).data;
-   return rdPublisher() && !('schema' in a) && k.schema=='atasst-registered-day-pending-v1' && k.binding==a.binding && k.appointmentRevision==a.appointmentRevision && k.appointmentOperation==a.appointmentOperation && k.preparedBy==a.preparedBy && k.sourceMode==a.sourceMode && k.talkSha==a.talkSha && k.talkRevision==a.talkRevision && rdReady(a,d) && rdStable(d) && get(rdBatch(p.projectionSha)).data.sha256==p.projectionSha && h.manifest_sha256==p.manifestSha && t.sourceSha==p.fullSourceSha && t.rosterIds==h.manifest.roster_ids;
+   return rdPublisher() && !('schema' in a) && k.schema=='atasst-registered-day-pending-v1' && k.binding==a.binding && k.appointmentRevision==a.appointmentRevision && k.appointmentOperation==a.appointmentOperation && k.preparedBy==a.preparedBy && k.sourceMode==a.sourceMode && k.talkSha==a.talkSha && k.talkRevision==a.talkRevision && rdReady(a,d) && rdPendingGate(p) && get(rdBatch(p.projectionSha)).data.sha256==p.projectionSha && h.manifest_sha256==p.manifestSha && t.sourceSha==p.fullSourceSha && t.rosterIds==h.manifest.roster_ids;
   }
   function rdCompanion(d,a){return rdPublisher() && a.schema=='atasst-registered-day-pending-v1' && a.sourceMode=='MASTER_REGISTERED' && a.preparedBy==request.auth.uid && a.binding.day==d && !exists(rdEnvelope(d));}
-  match /registeredDayPending/{d}{allow get: if ppMaster() && mfNormalRead();allow create: if rdPublisher() && request.resource.data.schema=='atasst-registered-day-pending-v1' && rdReady(request.resource.data,d) && rdStable(d);allow list,update,delete: if false;}
+  match /registeredDayPending/{d}{allow get: if ppMaster() && mfNormalRead();allow create: if rdPublisher() && request.resource.data.schema=='atasst-registered-day-pending-v1' && rdReady(request.resource.data,d) && rdTicketCurrent(request.resource.data);allow list,update,delete: if false;}
   match /phonePreparationDays/{d}{allow create: if rdNewEnvelope(d,request.resource.data);}
   // The content-addressed artifacts have no embedded day in the raw source
   // envelope itself. Publish via the exact day bound in the anchor/typed row;
