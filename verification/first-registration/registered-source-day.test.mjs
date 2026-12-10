@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {createRegisteredDayPublisher} from '../../atasst-registered-day-publisher-candidate.mjs';
 import {buildPhoneDayCandidate} from '../../attendance-phone-projection-review-candidate.mjs';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
@@ -6,7 +7,7 @@ const require=createRequire(new URL('../attendance-draft-010/package.json',impor
 const {initializeTestEnvironment,assertFails}=require('@firebase/rules-unit-testing');
 const sdk=require('firebase/firestore');
 import '../../real-source-103.js';import '../../source-intake-105.js';
-import {maintenanceRosterPublicationRules} from './maintenance-roster-publication-rules.mjs';
+import {registeredDayPublicationRules} from './registered-day-publication-rules.mjs';
 import {createMaintenanceFenceCandidate} from '../../atasst-maintenance-fence-candidate.mjs';
 import {createRosterPublicationCandidate} from '../../atasst-roster-publication-candidate.mjs';
 import {createRosterApplyCandidate} from '../../atasst-roster-apply-candidate.mjs';
@@ -18,7 +19,7 @@ import {emptyTalkState} from '../../public-talk-db-candidate.mjs';
 const project='demo-atasst-draft-010';
 test('direct registered source day candidate without physical reference store',async()=>{
  if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');
- const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:maintenanceRosterPublicationRules()}});
+ const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:registeredDayPublicationRules()}});
  try{
  const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),uid='u1',a=AtSourceIntake105;
  const person={person_id:'p1',display_name:'합성 성원',gender:'남자',group_id:'g1',group_name:'시험1',source_group_history:{},source_attendee_type:''};
@@ -42,6 +43,8 @@ test('direct registered source day candidate without physical reference store',a
  assert.equal(candidate.sourceMode,'MASTER_REGISTERED');assert.equal(candidate.verified,true);assert.equal(candidate.authorityVerified,false);assert.equal(candidate.publicationAllowed,false);
  assert.equal(candidate.envelope.binding.fullSourceSha,raw.sha256);assert.equal(candidate.envelope.binding.legacySourceSha,raw.sha256);assert.equal(candidate.anchor.manifest.memberships[0].group_id,'g1');assert.equal(candidate.typed.rows.r0.assignment_text,'사회');
  assert.equal((await get('phonePreparationDays/'+today)),undefined);
+ const publisher=createRegisteredDayPublisher(common);await assertFails(sdk.setDoc(ref('attendanceProjectedBatches/'+candidate.batch.sha256),{...candidate.batch,preparedDay:today}));
+ const saved=await publisher.publish(candidate,{confirmed:true});assert.equal(saved.state,'PENDING_INDEPENDENT_REVIEW');assert.equal(saved.meetingOpened,false);assert.equal((await get('phonePreparationDays/'+today)).preparedBy,uid);assert.equal(await get('attendanceMeetingDays/'+today),undefined);assert.equal(await get('attendanceProjectedDays/'+today),undefined);
  await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await sdk.updateDoc(sdk.doc(d,'phonePreparationState/bootstrap'),{ready:false});});
  await assert.rejects(buildPhoneDayCandidate({db,sdk,day:today,uid,registeredSource:true}),/PHONE_REGISTERED_SOURCE_NOT_READY_OR_MIXED/);
  }finally{await env.cleanup();}

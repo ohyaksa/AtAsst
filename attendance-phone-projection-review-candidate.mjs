@@ -37,7 +37,7 @@ async function reproduce({db,sdk,day,uid,stillCurrent=()=>true,requirePublished,
  const p={schema:'atasst-projected-meeting-lab-v1',day,meetingId:'meeting-'+day,revisionId:'rev-1',projectionSha:plan.raw.sha256,manifestSha:manifest.manifestSha,receiptId,legacySourceSha:legacy.sha256,legacySourceRevision:legacy.revision,fullSourceSha:snapshot.sourceState.sha256,fullSourceRevision:snapshot.sourceState.revision,membershipEpoch:epoch.version,activityVersion:gate.version,preparedOnly:true,meetingType,dayStart,independentAppointmentsRequired:true};
  const expectedAnchor={schema:'spark-approved-day-lab-v1',date:day,day_start:dayStart,source_revision:p.fullSourceRevision,manifest_sha256:p.manifestSha,manifest:manifest.manifest};
  const [batch,anchor,existingTyped]=await Promise.all([read('attendanceProjectedBatches',p.projectionSha),read('sparkManifestVersions',p.manifestSha),read('typedAppointmentDaysLab',p.fullSourceSha+'_'+day)]);
- if(requirePublished)check(same(batch,plan.raw)&&same(anchor,expectedAnchor)&&same(envelope?.binding,p)&&existingTyped,'PHONE_PROJECTION_MISMATCH');
+ if(requirePublished)check(same(batch,registeredSource?{...plan.raw,preparedDay:day}:plan.raw)&&same(anchor,expectedAnchor)&&same(envelope?.binding,p)&&existingTyped,'PHONE_PROJECTION_MISMATCH');
  const baseRows=snapshot.source.appointments.filter(a=>a.date===day),rows={},claims={},editableIds=[];
  check(baseRows.length<=100,'PHONE_PROJECTION_APPOINTMENT');
  for(const [i,row] of baseRows.entries()){
@@ -47,7 +47,8 @@ async function reproduce({db,sdk,day,uid,stillCurrent=()=>true,requirePublished,
  }
  const typed=existingTyped??{schema:'atasst-typed-appointment-day-lab-v1',day,meetingType,sourceSha:p.fullSourceSha,sourceRevision:p.fullSourceRevision,membershipEpoch:p.membershipEpoch,rosterIds:manifest.manifest.roster_ids,editableIds,rows,claims,revision:0,lastOperationId:null,appliedRevision:0};
  check(typed.membershipEpoch===p.membershipEpoch&&(!requirePublished||typed.revision===envelope.appointmentRevision&&typed.lastOperationId===envelope.appointmentOperation),'PHONE_PROJECTION_APPOINTMENT');
- const candidateEnvelope={binding:p,appointmentRevision:typed.revision,appointmentOperation:typed.lastOperationId};
+ const candidateEnvelope={binding:p,appointmentRevision:typed.revision,appointmentOperation:typed.lastOperationId,...(registeredSource?{sourceMode:'MASTER_REGISTERED',preparedBy:envelope?.preparedBy??uid,talkSha:snapshot.talkSha,talkRevision:snapshot.talkRevision}:{})};
+ if(registeredSource&&requirePublished)check(same(envelope,candidateEnvelope),'PHONE_REGISTERED_REVIEW_BINDING');
  const roster=snapshot.source.people,byGroup=new Map(groups.map(g=>[g.id,g.data])),byPerson=new Map(roster.map(p=>[p.person_id,new Map()]));
  for(const h of history){const rows=byPerson.get(h.data?.person_id);if(rows){check(h.id===h.data.membership_id&&!rows.has(h.id),'PHONE_PROJECTION_HISTORY');rows.set(h.id,h.data);}}
  let total=0;
