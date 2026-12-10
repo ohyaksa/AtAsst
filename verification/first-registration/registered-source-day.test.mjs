@@ -77,11 +77,13 @@ test('direct registered source day candidate without physical reference store',a
  const store=createObservationStore({db,sdk,getUid:()=>uid,sessionValid:u=>u===uid,directSeatSwap:true});
  const input=await store.connect(opened.meetingId,opened.revisionId,binding);
  await store.save(input,1,{expectedRevision:0,operationId:'registered-m1',counts:[0,1,0,0,0,0]});
- await store.save(input,2,{personId:'p1',expectedRevision:0,operationId:'registered-m2-item',value:{status:'IN_PERSON',position_id:null}});
+ await store.save(input,2,{personId:'p1',expectedRevision:0,operationId:'registered-m2-item',value:'IN_PERSON'});
  await store.save(input,2,{expectedRevision:0,operationId:'registered-m2-counts',counts:[0,0],guestCounts:Array(12).fill(0)});
- await store.save(input,3,{personId:'p1',expectedRevision:0,operationId:'registered-m3-item',value:{status:'IN_PERSON',position_id:'s0'}});
+ await store.save(input,3,{personId:'p1',expectedRevision:0,operationId:'registered-m3-item',value:'s0'});
  await store.save(input,3,{expectedRevision:0,operationId:'registered-m3-counts',counts:[0,0],guestCounts:Array(12).fill(0)});
+ console.log('REGISTERED_DAY_ALL_THREE_MODES_SAVED');
  const latest=await opener.inspect(today);const locked=await opener.lock(latest,{confirmed:true});assert.equal(locked.state,'LOCKED_REVIEW');
+ console.log('REGISTERED_DAY_LOCKED');
  const evidence=await opener.review(locked);assert.equal(evidence.evidence.observationReady,true);assert.equal(evidence.evidence.totals.total,1);
  let progress=evidence.progress;for(let i=0;i<12&&!progress.observationProofComplete;i++)progress=await opener.advanceProof(locked,{steps:12});
  assert.equal(progress.observationProofComplete,true);
