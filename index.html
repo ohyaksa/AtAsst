@@ -185,7 +185,7 @@ function render(){
  renderedKey=page==="attendance"?"attendance-"+mode:page==="settings"?"settings-"+(settingsMenu?.section()??"home"):page;const scroll=viewPositions.get(renderedKey)??0;
  document.body.classList.toggle("at-verified",verified);document.body.dataset.attendanceMode=String(mode);
  try{
- if(adminView&&adminReadMenu){state.textContent='ADMIN · 서버 확인 · 읽기 전용';nav.replaceChildren();panel.replaceChildren();adminReadMenu.render(panel);return;}
+ if(adminView&&adminReadMenu){state.textContent='ADMIN · 서버 확인 · 당일 참석 집계';nav.replaceChildren();panel.replaceChildren();adminReadMenu.render(panel);return;}
  state.textContent=verified?"MASTER_ADMIN · 본인 서버 조회 확인":"비로그인 · 로컬 집계";
  nav.replaceChildren();
  for(const [key,label] of [["attendance","참석관리"],["appointments","임명관리"],["vehicles","차량관리"],["statistics","통계"],["settings","설정"]]){
@@ -333,9 +333,11 @@ try {
  let approvedUid=null,adminClient=null,adminStop=null;
  function clearAdmin(){adminStop?.();adminStop=null;adminReadMenu?.clear();adminClient?.clear();adminView=null;}
  if(adminReadLab){
-  const [{createAdminAttendanceReadCandidate},{createAdminReadMenu}]=await Promise.all([import('./atasst-admin-attendance-read-candidate.mjs'),import('./atasst-admin-read-menu-candidate.mjs')]);
+  const [{createAdminAttendanceReadCandidate},{createAdminReadMenu},{createAdminMode1Candidate},{createAdminMode1Menu}]=await Promise.all([import('./atasst-admin-attendance-read-candidate.mjs'),import('./atasst-admin-read-menu-candidate.mjs'),import('./atasst-admin-mode1-candidate.mjs'),import('./atasst-admin-mode1-menu-candidate.mjs')]);
   adminClient=createAdminAttendanceReadCandidate({db,sdk:dbSdk,auth,authSdk,enabled:true});
-  adminReadMenu=createAdminReadMenu({client:adminClient,session:()=>{const a=adminView;return {same:()=>!!a&&a===adminView&&auth.currentUser?.uid===a.uid};},make,button:trialButton,refresh:render});
+  const adminSession=()=>{const a=adminView;return {same:()=>!!a&&a===adminView&&auth.currentUser?.uid===a.uid};};
+  const mode1=createAdminMode1Menu({client:createAdminMode1Candidate({db,sdk:dbSdk,account:adminClient,today:kstDate,enabled:true}),session:adminSession,make,button:trialButton,refresh:render});
+  adminReadMenu=createAdminReadMenu({client:adminClient,session:adminSession,make,button:trialButton,refresh:render,mode1});
   adminDetails.hidden=false;adminDetails.querySelector('summary').textContent='ADMIN 성명 로그인';adminDetails.querySelector('p.hint').textContent='등록된 일반 운영자 계정으로 로그인합니다. 현재 격리 조회판입니다.';adminName.value='';adminLogin.textContent='ADMIN 로그인';document.getElementById('password-test').hidden=true;
   const hide=()=>{if(adminView)adminReadMenu.invalidate('서버 명단을 다시 조회하세요.');};
   window.addEventListener('offline',hide);document.addEventListener('visibilitychange',()=>{if(document.hidden)hide();});
@@ -634,7 +636,7 @@ try {
   finally{old="";next="";approvedUid=null;setVerified(false);busy=false;controls();}
  });
  logout.addEventListener("click",async()=>{
-  if(busy||registeredDayMenu?.current().busy||maintenanceClient?.isBusy()||draftBridge?.current().busy||lifecycleMenu?.current().busy)return;if(unsavedInput()){warnVibration();if(!confirm("저장하지 않은 참석 입력이 있습니다. 로그아웃할까요?"))return;}busy=true;approvedUid=null;clearAdmin();setVerified(false);controls();
+  if(busy||adminReadMenu?.current().busy||registeredDayMenu?.current().busy||maintenanceClient?.isBusy()||draftBridge?.current().busy||lifecycleMenu?.current().busy)return;if(unsavedInput()||adminReadMenu?.current().dirty){warnVibration();if(!confirm("저장하지 않은 참석 입력이 있습니다. 로그아웃할까요?"))return;}busy=true;approvedUid=null;clearAdmin();setVerified(false);controls();
   try{await authSdk.signOut(auth);show("로그아웃: PASS\nGoogle 로그인 대기");}
   catch(e){show("로그아웃 실패: "+errorCode(e)+"\n페이지를 닫으세요.");}
   finally{busy=false;controls();}
