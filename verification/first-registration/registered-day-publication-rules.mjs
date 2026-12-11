@@ -12,11 +12,11 @@ export function registeredDayPublicationRules(){
  const linkGrant="allow create,update: if mfNormalWrite() && (ppMaster() && ppDay(day));";
  if(s.split(linkGrant).length!==2)throw Error('REGISTERED_LINK_ANCHOR');
  s=s.replace(linkGrant,"allow create,update: if mfNormalWrite() && ppMaster() && (get(rdEnvelope(day)).data.get('sourceMode','')=='MASTER_REGISTERED' ? rdLink(day,request.resource.data) : ppDay(day));");
- // Physical current-source validation belongs to the mandatory new day
- // pointer. Registered source validation remains in rdOpenRevision.
+ // Both routes validate current source on the mandatory new day pointer.
+ // The registered route also requires a fresh appointment pin there.
  const sourceCurrent='p.preparedOnly==true && preparedSourceCurrent(p) && preparedNewRevision(day,m,p)';
  if(s.split(sourceCurrent).length!==2)throw Error('REGISTERED_OPEN_COMPANION_ANCHOR');
- s=s.replace(sourceCurrent,'p.preparedOnly==true && (rdDirect(p) || preparedSourceCurrent(p)) && preparedNewRevision(day,m,p)');
+ s=s.replace(sourceCurrent,'p.preparedOnly==true && (rdDirect(p) ? rdOpenDay(p) : preparedSourceCurrent(p)) && preparedNewRevision(day,m,p)');
  // The registered route has a
  // separate, narrower revision predicate and appointment-pin predicate.
  const oldRev="master() && preparedProjectionReady(day,p,a) && !exists(mt(m)) && existsAfter(mt(m)) && independentAppointmentPinReady(day,p) &&";
@@ -62,14 +62,19 @@ export function registeredDayPublicationRules(){
     idle(g) && g.version==p.activityVersion;
   }
   function rdDirect(p){return p.independentAppointmentsRequired==true && p.fullSourceSha==p.legacySourceSha && p.fullSourceRevision==p.legacySourceRevision && !exists(stagedReferencePath());}
-  function rdOpenRevision(day,p,a,m){
+  function rdOpenDay(p){
    let s=get(statePath()).data;let e=get(ppEpoch()).data;
+   return s.sha256==p.fullSourceSha && s.revision==p.fullSourceRevision && e.schema=='spark-membership-epoch-v1' && e.version==p.membershipEpoch &&
+    !exists(appointmentPinPath(p.day)) && existsAfter(appointmentPinPath(p.day));
+  }
+  // The fresh revision requires a new meeting, whose create rule requires
+  // the fresh day pointer. The day pointer validates source/epoch/pin.
+  function rdOpenRevision(day,p,a,m){
    return p.schema=='atasst-projected-meeting-lab-v1' && p.preparedOnly==true && p.day==day && p.meetingId==m && p.revisionId=='rev-1' &&
     request.time>=p.dayStart && request.time<p.dayStart+duration.value(1,'d') &&
     a.schema=='spark-approved-day-lab-v1' && a.date==day && a.day_start==p.dayStart && a.manifest_sha256==p.manifestSha &&
     a.manifest.source_sha256==p.projectionSha && a.manifest.meeting_date==day && a.manifest.meeting_type==p.meetingType &&
-    s.sha256==p.fullSourceSha && s.revision==p.fullSourceRevision && e.schema=='spark-membership-epoch-v1' && e.version==p.membershipEpoch &&
-    !exists(mt(m)) && existsAfter(mt(m)) && !exists(appointmentPinPath(day)) && existsAfter(appointmentPinPath(day));
+    !exists(mt(m)) && existsAfter(mt(m));
   }
   function rdOpenPin(day,pin){
    let p=get(projectedDayPath(day)).data;let a=get(rdEnvelope(day)).data;let approval=get(ppDayReviewPath(day,a)).data;
