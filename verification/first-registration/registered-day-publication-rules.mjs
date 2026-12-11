@@ -12,7 +12,12 @@ export function registeredDayPublicationRules(){
  const linkGrant="allow create,update: if mfNormalWrite() && (ppMaster() && ppDay(day));";
  if(s.split(linkGrant).length!==2)throw Error('REGISTERED_LINK_ANCHOR');
  s=s.replace(linkGrant,"allow create,update: if mfNormalWrite() && ppMaster() && (get(rdEnvelope(day)).data.get('sourceMode','')=='MASTER_REGISTERED' ? rdLink(day,request.resource.data) : ppDay(day));");
- // Keep physical-route opening unchanged. The registered route has a
+ // Physical current-source validation belongs to the mandatory new day
+ // pointer. Registered source validation remains in rdOpenRevision.
+ const sourceCurrent='p.preparedOnly==true && preparedSourceCurrent(p) && preparedNewRevision(day,m,p)';
+ if(s.split(sourceCurrent).length!==2)throw Error('REGISTERED_OPEN_COMPANION_ANCHOR');
+ s=s.replace(sourceCurrent,'p.preparedOnly==true && (rdDirect(p) || preparedSourceCurrent(p)) && preparedNewRevision(day,m,p)');
+ // The registered route has a
  // separate, narrower revision predicate and appointment-pin predicate.
  const oldRev="master() && preparedProjectionReady(day,p,a) && !exists(mt(m)) && existsAfter(mt(m)) && independentAppointmentPinReady(day,p) &&";
  if(s.split(oldRev).length!==2)throw Error('REGISTERED_OPEN_REV_ANCHOR');

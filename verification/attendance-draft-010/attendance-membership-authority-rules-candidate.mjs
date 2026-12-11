@@ -74,20 +74,25 @@ export function attendanceMembershipAuthorityRulesCandidate(){
  attendance=once(attendance,"allow list: if lockReviewReadable(m,r,n) && n=='mode3'; allow update: if false;","allow list: if lockReviewReadable(m,r,n) && n=='mode3'; allow update: if n=='mode3' && swapLock(m,r,s,resource.data,request.resource.data);");
  const prepared=`  function projectedDayPath(day){return /databases/$(database)/documents/attendanceProjectedDays/$(day);}
   function preparedProjectionReady(day,p,a){
-   let legacy=get(statePath()).data;let work=get(stagedReferencePath()).data;let epoch=get(membershipEpochPath()).data;
    return p.schema=='atasst-projected-meeting-lab-v1' && p.preparedOnly==true && p.day==day &&
     p.meetingId=='meeting-'+day && p.revisionId=='rev-1' && sha(p.receiptId) && sha(p.projectionSha) && sha(p.manifestSha) &&
     p.dayStart==a.day_start && p.dayStart is timestamp && p.dayStart.hours()==15 && p.dayStart.minutes()==0 && p.dayStart.seconds()==0 && p.dayStart.nanos()==0 &&
     request.time>=p.dayStart && request.time<p.dayStart+duration.value(1,'d') &&
     a.schema=='spark-approved-day-lab-v1' && a.date==day && a.manifest_sha256==p.manifestSha &&
-    a.manifest.schema=='atasst-spark-historical-manifest-v1' && a.manifest.meeting_date==day && a.manifest.meeting_type==p.meetingType && a.manifest.source_sha256==p.projectionSha &&
-    legacy.sha256==p.legacySourceSha && legacy.revision==p.legacySourceRevision &&
+    a.manifest.schema=='atasst-spark-historical-manifest-v1' && a.manifest.meeting_date==day && a.manifest.meeting_type==p.meetingType && a.manifest.source_sha256==p.projectionSha;
+  }
+  // A fresh projected revision requires a fresh meeting and day pointer.
+  // The day pointer's own create rule checks current source authority in
+  // the same atomic commit; this distributes the per-write access budget.
+  function preparedSourceCurrent(p){
+   let legacy=get(statePath()).data;let work=get(stagedReferencePath()).data;let epoch=get(membershipEpochPath()).data;
+   return legacy.sha256==p.legacySourceSha && legacy.revision==p.legacySourceRevision &&
     work.sourceSha==p.fullSourceSha && work.sourceRevision==p.fullSourceRevision &&
     epoch.schema=='spark-membership-epoch-v1' && epoch.version==p.membershipEpoch;
   }
-  // The revision is the single authority check. A fresh meeting must be
-  // created with it; meeting creation independently requires fresh day and
-  // acquired activity. That acquisition prevents same-commit source/epoch edits.
+  // The revision checks identity, actor, manifest and pin. Meeting creation
+  // requires a fresh day pointer and acquired activity, preventing same-commit
+  // source/epoch edits. The day pointer checks current source authority.
   function preparedRevision(day,m,r,x){
    let p=get(projectedDayPath(day)).data;let a=get(manifestVersionPath(p.manifestSha)).data;let h=a.manifest;let modes=x.selected_modes;
    return master() && preparedProjectionReady(day,p,a) && !exists(mt(m)) && existsAfter(mt(m)) && independentAppointmentPinReady(day,p) &&
@@ -111,12 +116,12 @@ export function attendanceMembershipAuthorityRulesCandidate(){
   function preparedMeeting(day,m,x){
    let p=get(projectedDayPath(day)).data;
    return request.auth!=null && p.preparedOnly==true && preparedNewRevision(day,m,p) && !exists(dayPath(day)) &&
-    preparedDayShape(day,m,p,getAfter(dayPath(day)).data) &&
+    existsAfter(dayPath(day)) &&
     x=={'meeting_id':m,'meeting_date':day,'meeting_type':p.meetingType,'active_revision_id':'rev-1','pending_revision_id':null,'latest_finalized_revision_id':null};
   }
   function preparedDay(day,x){
    let p=get(projectedDayPath(day)).data;let m='meeting-'+day;
-   return request.auth!=null && p.preparedOnly==true && preparedNewRevision(day,m,p) && preparedDayShape(day,m,p,x);
+   return request.auth!=null && p.preparedOnly==true && preparedSourceCurrent(p) && preparedNewRevision(day,m,p) && preparedDayShape(day,m,p,x);
   }
 `;
  attendance=once(attendance,'  function approvedDay(day){',prepared+'  function approvedDay(day){');
