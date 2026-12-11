@@ -3,9 +3,17 @@ import {createRequire} from 'node:module';
 const require=createRequire(new URL('../attendance-draft-010/package.json',import.meta.url));
 const {initializeTestEnvironment,assertFails}=require('@firebase/rules-unit-testing'),sdk=require('firebase/firestore');
 import {managedBackupFenceRules} from './managed-backup-fence-rules.mjs';
+import {adminMode3Rules} from './admin-mode3-rules.mjs';
 import {createManagedBackupFenceCandidate} from '../../atasst-managed-backup-fence-candidate.mjs';
 import {sealMaintenanceIntent,createMaintenanceFenceCandidate} from '../../atasst-maintenance-fence-candidate.mjs';
 const project='demo-atasst-draft-010';
+test('all original non-deny write grants are preserved with backup guard; only fence transitions are added',()=>{
+ const grants=x=>[...x.matchAll(/\ballow\s+([a-z,\s]+):\s*if\s+([^;]+);/g)].filter(m=>m[2].trim()!=='false'&&m[1].split(',').some(v=>['write','create','update','delete'].includes(v.trim()))).map(m=>[m[1].split(',').map(v=>v.trim()).join(','),m[2]]);
+ const base=grants(adminMode3Rules()),next=grants(managedBackupFenceRules());
+ const expected=base.map(([v,c])=>[v,/^mfNormalWrite\(\)\s*&&/.test(c.trim())?c:'bfNoBackupWrite() && ('+c+')']);
+ const old=next.filter(([,c])=>!c.startsWith('bfAcquire(request.resource.data)')&&!c.startsWith('(bfNeutral(resource.data)'));
+ assert.equal(next.length,base.length+2);assert.deepEqual(old,expected);
+});
 test('backup reservation conflicts with maintenance and active meetings; owner reload and release',async()=>{
  if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');
  const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:managedBackupFenceRules()}});

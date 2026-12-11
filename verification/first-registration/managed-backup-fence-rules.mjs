@@ -2,6 +2,8 @@
 import {adminMode3Rules} from './admin-mode3-rules.mjs';
 export function managedBackupFenceRules(){
  let s=adminMode3Rules(),wrapped=0,normal=0,scopes=0;
+ const writeGrants=x=>[...x.matchAll(/\ballow\s+([a-z,\s]+):\s*if\s+([^;]+);/g)].filter(m=>m[2].trim()!=='false'&&m[1].split(',').some(v=>['write','create','update','delete'].includes(v.trim())));
+ const original=writeGrants(s);
  s=s.replace(/\ballow\s+([a-z,\s]+):\s*if\s+([^;]+);/g,(all,verbs,cond)=>{
   const v=verbs.split(',').map(x=>x.trim());
   if(!v.some(x=>['write','create','update','delete'].includes(x))||cond.trim()==='false')return all;
@@ -9,7 +11,13 @@ export function managedBackupFenceRules(){
   if(/^mfNormalWrite\(\)\s*&&/.test(cond.trim())){normal++;return all;}
   wrapped++;return 'allow '+verbs+': if bfNoBackupWrite() && ('+cond+');';
  });
- if(normal<70||wrapped<1)throw Error('BACKUP_FENCE_GRANT_COVERAGE');
+ // Compare actual write grants, not a threshold inherited from the
+ // original maintenance wrapper (which counts reads as well).
+ const guarded=writeGrants(s);
+ if(!normal||!wrapped||original.length!==normal+wrapped||guarded.length!==original.length||
+  guarded.some((m,i)=>m[1]!==original[i][1]||
+   m[2]!==(/^mfNormalWrite\(\)\s*&&/.test(original[i][2].trim())?original[i][2]:'bfNoBackupWrite() && ('+original[i][2]+')')))throw Error('BACKUP_FENCE_GRANT_COVERAGE');
+ console.log('BACKUP_FENCE_WRITE_GRANTS '+JSON.stringify({total:original.length,existing:normal,additional:wrapped}));
  s=s.replace(/match \/databases\/\{(database|db)\}\/documents\s*\{/g,(m,v)=>{
   scopes++;return m+
   '\n function bfPath(){return /databases/$('+v+')/documents/maintenanceFence/current;}\n'+
