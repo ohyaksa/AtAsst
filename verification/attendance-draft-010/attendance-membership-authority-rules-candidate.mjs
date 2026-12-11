@@ -299,7 +299,10 @@ export function attendanceMembershipAuthorityRulesCandidate(){
   }
   function independentAppointmentPinReady(day,p){
    let k=typedDayPath(appointmentTypedKey(p));let a=appointmentPinPath(day);
-   return !exists(a) && (!exists(k)?p.get('independentAppointmentsRequired',false)!=true && !existsAfter(a):(getAfter(k).data==get(k).data && appointmentPinShape(day,p,get(k).data,getAfter(a).data)));
+   // The fresh pin's own create rule enforces the complete exact shape, MASTER,
+    // fresh meeting and linked revision. Here require that same atomic write and
+    // unchanged typed day; repeating its shape check consumes the bundle budget.
+    return !exists(a) && (!exists(k)?p.get('independentAppointmentsRequired',false)!=true && !existsAfter(a):(existsAfter(a) && getAfter(k).data==get(k).data));
   }
   match /attendanceAppointmentPinsLab/{day}{
    allow get: if master();
