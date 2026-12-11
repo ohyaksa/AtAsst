@@ -3,7 +3,8 @@ on:
   push:
     paths:
       - 'atasst-managed-backup-registry-candidate.mjs'
-      - 'verification/first-registration/registered-day-publication-rules.mjs'
+      - 'verification/first-registration/*-rules.mjs'
+      - 'verification/attendance-draft-010/*rules*'
       - 'verification/first-registration/managed-backup-registry.test.mjs'
       - '.github/workflows/atasst-managed-backup-registry.yml'
 permissions:
