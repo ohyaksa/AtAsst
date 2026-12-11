@@ -3,6 +3,8 @@ on:
   push:
     paths:
       - 'atasst-managed-backup-registry-candidate.mjs'
+      - 'atasst-managed-backup-scan-candidate.mjs'
+      - 'verification/first-registration/managed-backup-scan.test.mjs'
       - 'verification/first-registration/*-rules.mjs'
       - 'verification/attendance-draft-010/*rules*'
       - 'verification/first-registration/managed-backup-registry.test.mjs'
@@ -18,4 +20,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test verification/first-registration/managed-backup-registry.test.mjs
+      - run: node --test verification/first-registration/managed-backup-registry.test.mjs verification/first-registration/managed-backup-scan.test.mjs
