@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'atasst-managed-recovery-ticket-candidate.mjs'
+      - 'atasst-managed-recovery-rest-candidate.mjs'
       - 'verification/first-registration/managed-recovery-ticket.test.mjs'
       - '.github/workflows/atasst-managed-recovery-ticket.yml'
 permissions:

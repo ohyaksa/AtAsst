@@ -2,6 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import {cre
 import {managedBackupReadPlan} from './managed-backup-read-rules.mjs';
 import {recoveryAuthorityLabRules} from './recovery-authority-lab-rules.mjs';
 import {prepareRecoveryTicketPacketLab,buildRecoveryRestCommitLab} from '../../atasst-managed-recovery-ticket-candidate.mjs';
+import {advanceRecoveryRestLab} from '../../atasst-managed-recovery-rest-candidate.mjs';
 const require=createRequire(new URL('../attendance-draft-010/package.json',import.meta.url)),{initializeTestEnvironment}=require('@firebase/rules-unit-testing'),{createMockUserToken}=require('@firebase/util');
 const project='demo-atasst-recovery-authority',root='projects/'+project+'/databases/(default)/documents',api='http://127.0.0.1:8080/v1/';
 const hash=s=>createHash('sha256').update(s).digest('hex'),schema='atasst-firestore-archive-lab-v1';
@@ -30,14 +31,21 @@ test('verified typed archive to exact sealed REST tickets and commits in isolate
  assert.equal(seed.status,200,JSON.stringify(seed.data));
  // owner bearer above is emulator-only privileged fixture; user token below
  // is evaluated by the actual recovery rules.
- let n=0;
- for(;n<packet.total;n++){
-  const request=buildRecoveryRestCommitLab(packet,n),r=await call(commit,token,request);assert.equal(r.status,200,JSON.stringify(r.data));
-  if(n===0){const replay=await call(commit,token,request);assert.ok(replay.status!==200);}
- }
+ const args={ticketOptions:options,getToken:()=>token,confirmed:true,maxSteps:3};
+ let lost=false,commits=0;
+ const interrupted=async(url,init)=>{const response=await fetch(url,init);if(url.endsWith(':commit')&&response.status===200){commits++;if(!lost){lost=true;throw Error('TEST_ACK_LOST_AFTER_COMMIT');}}return response;};
+ await assert.rejects(advanceRecoveryRestLab({...args,fetcher:interrupted}),/TEST_ACK_LOST_AFTER_COMMIT/);assert.equal(commits,1);
+ const afterLoss=await call(root+'/recoveryCheckpointLab/current',token);assert.equal(afterLoss.data.fields.next.integerValue,'1');
+ const replay=await call(commit,token,buildRecoveryRestCommitLab(packet,0));assert.notEqual(replay.status,200);
+ await assert.rejects(advanceRecoveryRestLab({...args,ticketOptions:{...options,ownerUid:'other'}}),/AUTHORITY_BINDING/);
+ await assert.rejects(advanceRecoveryRestLab({...args,stillCurrent:()=>false}),/SESSION_CHANGED/);
+ let progress=await advanceRecoveryRestLab(args);assert.equal(progress.startedAt,1);assert.equal(progress.next,4);
+ while(!progress.dataWritesAcknowledged)progress=await advanceRecoveryRestLab(args);
+ const done=await advanceRecoveryRestLab(args);assert.equal(done.advanced,0);assert.equal(done.next,packet.total);assert.equal(done.activationAllowed,false);
+ const n=done.next;
  const cp=await call(root+'/recoveryCheckpointLab/current',token);assert.equal(cp.status,200);assert.equal(cp.data.fields.next.integerValue,String(packet.total));
  const p=await call(root+'/people/p1','owner');assert.equal(p.status,200);assert.equal(p.data.fields.big.integerValue,'9223372036854775807');assert.equal(Date.parse(p.data.fields.stamp.timestampValue),Date.parse('2023-11-14T22:13:20.123456Z'));assert.ok(/\.123456(?:000)?Z$/.test(p.data.fields.stamp.timestampValue));assert.equal(p.data.fields.bytes.bytesValue,'AAEC');assert.equal(p.data.fields.ref.referenceValue,root+'/people/p1');
  assert.equal((await call(root+'/userAccounts/u1','owner')).status,404);
- console.log('RECOVERY_TYPED_REST_PASS '+JSON.stringify({documents:n,authorityDeferred:packet.authorityDeferred,operationalActivation:false}));
+ console.log('RECOVERY_REST_RESUME_PASS '+JSON.stringify({documents:n,authorityDeferred:packet.authorityDeferred,operationalActivation:false}));
  }finally{await env.cleanup();}
 });
