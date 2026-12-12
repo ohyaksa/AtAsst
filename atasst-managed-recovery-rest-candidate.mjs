@@ -75,7 +75,7 @@ export async function advanceRecoveryRestLab({ticketOptions,getToken,stillCurren
 // Compare typed REST payloads without losing int64 or timestamp precision.
 // Equivalent protobuf JSON empty containers and UTC fraction padding normalize.
 // This compares the compiled ticket, not unknowable legacy number provenance.
-function canonicalFields(fields){
+export function canonicalFields(fields){
  check(fields&&typeof fields==='object'&&!Array.isArray(fields),'RECOVERY_REST_READBACK_FIELDS');
  return JSON.stringify(Object.keys(fields).sort().map(k=>[k,normalize(fields[k],0)]));
 }

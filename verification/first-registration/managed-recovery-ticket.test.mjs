@@ -3,7 +3,9 @@ import {managedBackupReadPlan} from './managed-backup-read-rules.mjs';
 import {recoveryAuthorityLabRules} from './recovery-authority-lab-rules.mjs';
 import {prepareRecoveryTicketPacketLab,buildRecoveryRestCommitLab} from '../../atasst-managed-recovery-ticket-candidate.mjs';
 import {advanceRecoveryRestLab} from '../../atasst-managed-recovery-rest-candidate.mjs';
+import {auditRecoveryTargetInventoryLab} from '../../server/recovery-target-inventory-candidate.mjs';
 const require=createRequire(new URL('../attendance-draft-010/package.json',import.meta.url)),{initializeTestEnvironment}=require('@firebase/rules-unit-testing'),{createMockUserToken}=require('@firebase/util');
+const {initializeApp,deleteApp}=require('firebase-admin/app'),{getFirestore}=require('firebase-admin/firestore');
 const project='demo-atasst-recovery-authority',root='projects/'+project+'/databases/(default)/documents',api='http://127.0.0.1:8080/v1/';
 const hash=s=>createHash('sha256').update(s).digest('hex'),schema='atasst-firestore-archive-lab-v1';
 const typed=x=>Array.isArray(x)?x:x===null?['null']:typeof x==='number'?['int64',String(x)]:typeof x==='boolean'?['bool',x]:['string',x],row=(path,v)=>({path,value:['map',Object.keys(v).sort().map(k=>[k,typed(v[k])])]});
@@ -23,8 +25,16 @@ const call=async(path,token,body)=>{const res=await fetch(api+path,{method:body?
 test('isolated REST resume and final expected-document typed readback with corruption rejection',async()=>{
  if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');
  const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:recoveryAuthorityLabRules()}});
+ const app=initializeApp({projectId:project},'recovery-inventory-lab'),db=getFirestore(app);
+ const audit=phase=>auditRecoveryTargetInventoryLab({db,ticketOptions:options,phase,confirmed:true,quiescent:true});
  try{
  await env.clearFirestore();const packet=await prepareRecoveryTicketPacketLab(options);
+ const empty=await audit('EMPTY');assert.equal(empty.targetEmptyVerified,true);assert.equal(empty.observedDocuments,0);
+ // An orphaned subcollection must be found even when the parent is absent.
+ const extraPath=root+'/unexpectedRoot/absent/nested/extra';
+ const injected=await call(root+':commit','owner',{writes:[{update:{name:extraPath,fields:{synthetic:{booleanValue:true}}},currentDocument:{exists:false}}]});assert.equal(injected.status,200);
+ const occupied=await audit('EMPTY');assert.equal(occupied.targetEmptyVerified,false);assert.equal(occupied.extra,1);assert.ok(occupied.missingParentReferences>=1);
+ assert.equal((await call(root+':commit','owner',{writes:[{delete:extraPath}]})).status,200);
  assert.equal(packet.total,10);assert.equal(packet.authorityDeferred,1);assert.equal(packet.operationalRestoreAllowed,false);
  const commit=root+':commit',token=createMockUserToken({sub:'owner',user_id:'owner',auth_time:now,firebase:{sign_in_provider:'google.com'}},project);
  const seed=await call(commit,'owner',{writes:[packet.authority,packet.checkpoint,...packet.tickets].map(update=>({update,currentDocument:{exists:false}}))});
@@ -45,6 +55,7 @@ test('isolated REST resume and final expected-document typed readback with corru
  while(!progress.dataWritesAcknowledged)progress=await advanceRecoveryRestLab(args);
  const done=await advanceRecoveryRestLab(args);assert.equal(done.advanced,0);assert.equal(done.next,packet.total);assert.equal(done.activationAllowed,false);
  const n=done.next;
+ const complete=await audit('RESTORED');assert.equal(complete.targetInventoryVerified,true,JSON.stringify(complete));assert.equal(complete.expectedDocuments,22);assert.equal(complete.observedDocuments,22);assert.equal(complete.activationAllowed,false);
  const window1=await advanceRecoveryRestLab({...args,verifyReadback:true,maxReadback:4});
  assert.equal(window1.advanced,0);assert.equal(window1.verifiedCount,4);assert.equal(window1.verifiedWindow.start,0);assert.equal(window1.verifiedWindow.endExclusive,4);assert.equal(window1.exactTypedReadbackVerified,false);
  const window2=await advanceRecoveryRestLab({...args,verifyReadback:true,readbackStart:4,maxReadback:6});
@@ -65,11 +76,18 @@ test('isolated REST resume and final expected-document typed readback with corru
  const mutate=await call(commit,'owner',{writes:[{update:{name:root+'/people/p1',fields:{...fields,big:{integerValue:'9223372036854775806'}}},currentDocument:{exists:true}}]});
  assert.equal(mutate.status,200);
  await assert.rejects(advanceRecoveryRestLab({...args,verifyReadback:true}),/READBACK_MISMATCH/);
+ const changed=await audit('RESTORED');assert.equal(changed.targetInventoryVerified,false);assert.equal(changed.changed,1);
  const restore=await call(commit,'owner',{writes:[{update:{name:root+'/people/p1',fields},currentDocument:{exists:true}}]});assert.equal(restore.status,200);
+ // Unexpected authority metadata plus missing business document.
+ const personPath=root+'/people/p1',accountPath=root+'/userAccounts/u1';
+ const damage=await call(commit,'owner',{writes:[{delete:personPath},{update:{name:accountPath,fields:{role:{stringValue:'MASTER_ADMIN'}}},currentDocument:{exists:false}}]});assert.equal(damage.status,200);
+ const broken=await audit('RESTORED');assert.equal(broken.targetInventoryVerified,false);assert.equal(broken.missing,1);assert.equal(broken.extra,1);
+ assert.equal((await call(commit,'owner',{writes:[{delete:accountPath},{update:{name:personPath,fields},currentDocument:{exists:false}}]})).status,200);
+ console.log('RECOVERY_TARGET_INVENTORY_PASS '+JSON.stringify({expected:complete.expectedDocuments,observed:complete.observedDocuments,orphanDetected:occupied.extra===1,corruptionDetected:changed.changed===1,missingDetected:broken.missing===1,extraAuthorityDetected:broken.extra===1,activation:false}));
  console.log('RECOVERY_EXPECTED_TYPED_READBACK_PASS '+JSON.stringify({verified:verified.verifiedCount,inventoryVerified:verified.targetInventoryVerified}));
  const cp=await call(root+'/recoveryCheckpointLab/current',token);assert.equal(cp.status,200);assert.equal(cp.data.fields.next.integerValue,String(packet.total));
  const p=await call(root+'/people/p1','owner');assert.equal(p.status,200);assert.equal(p.data.fields.big.integerValue,'9223372036854775807');assert.equal(Date.parse(p.data.fields.stamp.timestampValue),Date.parse('2023-11-14T22:13:20.123456Z'));assert.ok(/\.123456(?:000)?Z$/.test(p.data.fields.stamp.timestampValue));assert.equal(p.data.fields.bytes.bytesValue,'AAEC');assert.equal(p.data.fields.ref.referenceValue,root+'/people/p1');
  assert.equal((await call(root+'/userAccounts/u1','owner')).status,404);
  console.log('RECOVERY_REST_RESUME_PASS '+JSON.stringify({documents:n,authorityDeferred:packet.authorityDeferred,operationalActivation:false}));
- }finally{await env.cleanup();}
+ }finally{await db.terminate();await deleteApp(app);await env.cleanup();}
 });
