@@ -52,6 +52,20 @@ export function inventoryRuleCollections(source){
  const collectionGroups=[...new Set(entries.filter(x=>x.collectionGroupRequired).map(x=>x.collectionId))].sort(cmp);
  return {schema:'atasst-managed-rules-inventory-audit-v1',roots,collectionGroups,entries,unresolvedPatterns:[...unknown].sort(cmp),rulesScopeCount:scopes,liveCompletenessVerified:false,backupAllowed:false,restoreAllowed:false};
 }
+// Rule dependencies can be referenced by get/exists without any matching
+// client-visible grant. Report these separately; a match inventory alone
+// is not a complete backup registry. This conservative lexical pass detects
+// static root names only, not the entire runtime database or dynamic paths.
+export function auditManagedRuleDependencies(source,audit=inventoryRuleCollections(source)){
+ const roots=new Set(audit.roots),refs=new Set();
+ const clean=source.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g,'');
+ for(const m of clean.matchAll(/\/databases\/\$\((?:database|db)\)\/documents\/([A-Za-z0-9_-]+)(?=\/|\s|[);])/g))refs.add(m[1]);
+ const referencedRoots=[...refs].sort(cmp);
+ const dependencyOnlyRoots=referencedRoots.filter(x=>!roots.has(x));
+ return {schema:'atasst-managed-rule-dependency-audit-v1',referencedRoots,dependencyOnlyRoots,
+  matchedRootCount:roots.size,unresolvedPatterns:[...audit.unresolvedPatterns],
+  completeRegistryVerified:false,backupAllowed:false,restoreAllowed:false};
+}
 export function classifyManagedPath(path,audit){
  check(typeof path==='string'&&Array.isArray(audit?.entries),'REGISTRY_PATH_INPUT');
  const parts=path.split('/');
