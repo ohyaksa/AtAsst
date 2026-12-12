@@ -22,7 +22,7 @@ export async function inspectArchiveRecoveryReadiness(parsed,{stillCurrent=()=>t
  const pointer=async(d,root,schema)=>{
   if(!d)return 'ABSENT';
   const h=val(d,'sha256'),raw=by.get(root+'/'+h),payload=val(raw,'payload_json'),r=val(d,'revision');
-  if(!sha(h)||field(d,'revision')?.[0]!=='number'||!/^([1-9]\d*)$/.test(r??'')||val(raw,'schema')!==schema||val(raw,'sha256')!==h||typeof payload!=='string'||await hash(payload)!==h)return 'BLOCKED';
+  if(!sha(h)||!['number','int64'].includes(field(d,'revision')?.[0])||!/^([1-9]\d*)$/.test(r??'')||val(raw,'schema')!==schema||val(raw,'sha256')!==h||typeof payload!=='string'||await hash(payload)!==h)return 'BLOCKED';
   try{if(JSON.parse(payload).schema!==schema)return 'BLOCKED';}catch{return 'BLOCKED';}
   return 'VERIFIED';
  };
