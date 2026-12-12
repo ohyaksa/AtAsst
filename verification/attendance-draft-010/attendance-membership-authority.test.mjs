@@ -65,6 +65,17 @@ test('protected manifest epoch must match; old anchor remains immutable and hist
  await assert.rejects(createSparkProvisionCandidate(args).provision(request));
  await assertFails(updateDoc(doc(d,path),{membership_epoch:1}));await assertFails(deleteDoc(doc(d,vpath)));
  await seed(path,{...pointer,membership_epoch:1});
+ // Capture the actual valid client's atomic writes. Reject a missing day
+ // companion before running the unchanged positive control.
+ let attempted=false;
+ const intercept={...sdk,runTransaction:(db,fn,...rest)=>sdk.runTransaction(db,tx=>fn(new Proxy(tx,{get(target,key){
+  if(key==='set')return (ref,...args)=>{if(ref.path==='attendanceMeetingDays/'+today){attempted=true;return tx;}return tx.set(ref,...args);};
+  const v=Reflect.get(target,key,target);return typeof v==='function'?v.bind(target):v;
+ }})),...rest)};
+ await assert.rejects(createSparkProvisionCandidate({...args,sdk:intercept,requireMembershipEpoch:true}).provision(request));
+ assert.equal(attempted,true,'missing-day test actually intercepted the mandatory write');
+ assert.equal((await getDoc(doc(d,'attendanceMeetings/meeting-'+today))).exists(),false);
+ assert.equal((await getDoc(doc(d,gatePath))).data().active_meeting_id,null);
  const result=await createSparkProvisionCandidate({...args,requireMembershipEpoch:true}).provision(request);assert.equal(result.state,'CREATED');
  assert.equal((await getDoc(doc(d,vpath))).data().manifest_sha256,h.manifestSha);
  assert.equal((await getDoc(doc(d,'attendanceMeetings/'+result.meetingId+'/attendanceRevisions/'+result.revisionId))).data().approved_manifest_sha256,h.manifestSha);

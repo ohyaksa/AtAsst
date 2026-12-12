@@ -23,7 +23,10 @@ export function attendanceMembershipAuthorityRulesCandidate(){
   match /sparkMembershipEpoch/current {allow get: if master();}
 `;
  attendance=once(attendance,'  function approvedDay(day){',a+'  function approvedDay(day){');
- attendance=once(attendance,'currentAnchorBinding(day,a) &&','currentAnchorBinding(day,a) && currentMembershipEpoch(day) && currentReferenceSource(a) &&');
+ // The legacy day document is a mandatory fresh companion of rev-1.
+ // Its create rule below owns epoch/current Work checks; the revision owns
+ // the full anchor/roster/actor validation. No predicate is removed.
+
  const projectedHelper=`  // Protected projected first revision created by trusted isolated provisioner only.
   function projectedInitial(meet,v){
    let p=get(/databases/$(database)/documents/attendanceProjectedDays/$(meet.meeting_date)).data;
@@ -150,7 +153,8 @@ export function attendanceMembershipAuthorityRulesCandidate(){
    let v=getAfter(rv(m,'rev-1')).data;
    return request.auth!=null && !exists(rv(m,'rev-1')) &&
     v.meeting_id==m && v.revision_id=='rev-1' && v.state=='OPEN' && v.approved_manifest_day==day && v.approved_manifest_sha256==a.manifest_sha256 && v.source_sha256==a.manifest.source_sha256 &&
-    (part=='meeting' ? initialMeeting(day,m,a.manifest,request.resource.data) : initialDay(day,m,a.manifest,request.resource.data));
+    (part=='meeting' ? initialMeeting(day,m,a.manifest,request.resource.data) :
+     (currentMembershipEpoch(day) && currentReferenceSource(a) && initialDay(day,m,a.manifest,request.resource.data)));
   }
 `+attendance.slice(legacyEnd);
  attendance=once(attendance," : provisionBundle(request.resource.data.meeting_date,'meeting'))"," : legacyCompanion(request.resource.data.meeting_date,'meeting'))");
