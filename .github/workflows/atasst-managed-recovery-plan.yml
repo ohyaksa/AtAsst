@@ -3,6 +3,8 @@ on:
   push:
     paths:
       - 'atasst-managed-recovery-plan-candidate.mjs'
+      - 'atasst-managed-recovery-checkpoint-candidate.mjs'
+      - 'verification/first-registration/managed-recovery-checkpoint.test.mjs'
       - 'atasst-archive-recovery-readiness-candidate.mjs'
       - 'verification/first-registration/managed-recovery-plan.test.mjs'
       - '.github/workflows/atasst-managed-recovery-plan.yml'
@@ -17,4 +19,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test verification/first-registration/managed-recovery-plan.test.mjs
+      - run: node --test verification/first-registration/managed-recovery-plan.test.mjs verification/first-registration/managed-recovery-checkpoint.test.mjs

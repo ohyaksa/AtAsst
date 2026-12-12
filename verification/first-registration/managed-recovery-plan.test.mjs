@@ -36,3 +36,13 @@ test('reject unsafe target, corrupt file, unknown path, missing authority anchor
  const locked=await plan(parsed(fixture.map(x=>x.path==='maintenanceFence/current'?doc(x.path,{schema:'atasst-maintenance-fence-v1',phase:'APPLYING',version:3,jobId:'maintenance1',actorUid:'u1',updatedAt:time}):x)));assert.ok(locked.blockers.includes('FENCE_UNSAFE'));
  await assert.rejects(plan(parsed(),{stillCurrent:()=>false}),/SESSION_CHANGED/);
 });
+
+test('idle activity requires both typed nulls and exact schema; active or missing fields remain blocked',async()=>{
+ const file=parsed(),activity=JSON.parse(file.archive.payload_json).documents.find(d=>d.path==='sparkSourceActivity/current');
+ assert.deepEqual(activity.value,['map',[['active_meeting_id',['null']],['active_revision_id',['null']],['schema',['string','spark-source-activity-v1']],['version',int(0)]]]);
+ const out=await plan(file);assert.equal(out.readiness.checks.find(c=>c.key==='activity').status,'VERIFIED');
+ for(const data of [{schema:'spark-source-activity-v1',active_meeting_id:'m1',active_revision_id:'r1',version:1},{schema:'spark-source-activity-v1',active_meeting_id:null,version:1},{schema:'wrong',active_meeting_id:null,active_revision_id:null,version:0}]){
+  const x=await plan(parsed(fixture.map(d=>d.path===activity.path?doc(d.path,data):d)));
+  assert.ok(x.blockers.includes('activity'));assert.equal(x.batches.length,0);
+ }
+});
