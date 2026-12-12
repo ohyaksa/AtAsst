@@ -6,8 +6,8 @@ const row=(path,fields=[])=>({path,value:['map',fields]});
 const authority=row('phonePreparationAuthority/current',[['job',['string','job1']]]);
 const day=row('phonePreparationDays/2026-12-12');
 const step=row('phonePreparationPlans/job1/steps/0'),review=row('phonePreparationDayReviews/2026-12-12/versions/r1');
-test('both intentional documentless parent paths have exact immutable authority routes',()=>{
- assert.deepEqual(plan.unresolvedParentPatterns,[]);assert.equal(plan.anchorSpecs.length,2);
+test('intentional documentless and optional mode parent paths have existing authority routes',()=>{
+ assert.deepEqual(plan.unresolvedParentPatterns,[]);assert.equal(plan.anchorSpecs.length,3);assert.equal(plan.physicalParentPatterns.length,4);
  assert.equal(plan.requiredParentPatterns.length,7);assert.equal(plan.structuralRouteAvailable,true);
  assert.equal(plan.allWriterClosureVerified,false);assert.equal(plan.backupAllowed,false);
  const steps=plan.steps.find(x=>x.pattern==='phonePreparationPlans/*/steps/*');
@@ -26,4 +26,17 @@ test('known anchors close supplied inventory without inventing parent records; m
  const orphan=auditAnchoredBackupBaseline(plan,[authority,day,step,review,row('attendanceParticipants/p1/groupMemberships/m1')]);
  assert.equal(orphan.missingPhysicalParentCount,1);assert.equal(orphan.inputClosurePass,false);
  assert.throws(()=>auditAnchoredBackupBaseline(plan,[row('phonePreparationAuthority/current',[['job',['string','../bad']]])]),/JOB_INVALID/);
+});
+
+test('optional mode aggregate is not invented; child records are reachable from revision even before aggregate save',()=>{
+ const meeting=row('attendanceMeetings/m1'),revision=row('attendanceMeetings/m1/attendanceRevisions/r1'),item=row(revision.path+'/modeObservations/mode2/items/p1'),lock=row(revision.path+'/modeObservations/mode3/seatLocks/s1');
+ const rows=[meeting,revision,item,lock],out=auditAnchoredBackupBaseline(plan,rows);
+ assert.equal(out.inputClosurePass,true);assert.equal(out.managedCount,4);assert.equal(out.missingPhysicalParentCount,0);
+ const child=plan.steps.find(x=>x.pattern==='attendanceMeetings/*/attendanceRevisions/*/modeObservations/*/items/*');
+ assert.deepEqual(expandAnchoredBackupStep(plan,child,[meeting,revision]),['mode1','mode2','mode3'].map(n=>({kind:'list',target:revision.path+'/modeObservations/'+n+'/items'})));
+ assert.equal(auditAnchoredBackupBaseline(plan,[meeting,item]).inputClosurePass,false);
+ const bad=row(revision.path+'/modeObservations/mode99/items/p1');
+ assert.equal(auditAnchoredBackupBaseline(plan,[meeting,revision,bad]).inputClosurePass,false);
+ assert.equal(out.backupAllowed,false);assert.equal(out.liveCompletenessVerified,false);
+ console.log('BACKUP_PHYSICAL_PARENT_FAMILIES '+JSON.stringify(plan.physicalParentPatterns));
 });
