@@ -7,12 +7,13 @@ const check=(v,c)=>{if(!v)throw Error(c)};
 const keys=(o)=>Object.keys(o??{}).sort().join('|');
 const text=(o,k)=>o?.[k]?.stringValue,integer=(o,k)=>o?.[k]?.integerValue;
 const date=(x)=>typeof x==='string'&&Number.isFinite(Date.parse(x))?Date.parse(x):NaN;
-export async function advanceRecoveryRestLab({ticketOptions,getToken,stillCurrent=()=>true,fetcher=globalThis.fetch,confirmed=false,maxSteps=5,verifyReadback=false}={}){
+export async function advanceRecoveryRestLab({ticketOptions,getToken,stillCurrent=()=>true,fetcher=globalThis.fetch,confirmed=false,maxSteps=5,verifyReadback=false,readbackStart=0,maxReadback=100}={}){
  check(confirmed===true&&ticketOptions?.planOptions?.targetProject===project&&typeof getToken==='function'&&typeof fetcher==='function','RECOVERY_REST_DEMO_ONLY');
- check(typeof verifyReadback==='boolean','RECOVERY_REST_VERIFY_FLAG');
+ check(typeof verifyReadback==='boolean'&&Number.isSafeInteger(readbackStart)&&readbackStart>=0&&Number.isSafeInteger(maxReadback)&&maxReadback>=1&&maxReadback<=100,'RECOVERY_REST_VERIFY_FLAG');
  check(Number.isSafeInteger(maxSteps)&&maxSteps>=1&&maxSteps<=10,'RECOVERY_REST_STEP_LIMIT');
  const guard=()=>check(stillCurrent(),'RECOVERY_REST_SESSION_CHANGED');guard();
  const packet=await prepareRecoveryTicketPacketLab({...ticketOptions,confirmed:true,stillCurrent});guard();
+ check(!verifyReadback||readbackStart<packet.total,'RECOVERY_REST_READBACK_RANGE');
  let requests=0;
  async function request(path,body){
   guard();const token=await getToken();guard();check(typeof token==='string'&&token.length>0&&token!=='owner','RECOVERY_REST_TOKEN');
@@ -38,7 +39,9 @@ export async function advanceRecoveryRestLab({ticketOptions,getToken,stillCurren
   return {next:n,updateTime:d.updateTime};
  }
  await authority();let c=await cursor(),advanced=0;const startedAt=c.next;
- while(c.next<packet.total&&advanced<maxSteps){
+ // Verification is a read-only invocation: never advance replay implicitly.
+ if(verifyReadback)check(c.next===packet.total,'RECOVERY_REST_READBACK_NOT_READY');
+ while(!verifyReadback&&c.next<packet.total&&advanced<maxSteps){
   const before=c,body=buildRecoveryRestCommitLab(packet,before.next);
   // Compare-and-set the exact read cursor version, in addition to the
   // server rule binding the immutable ticket and the create-only target.
@@ -48,11 +51,12 @@ export async function advanceRecoveryRestLab({ticketOptions,getToken,stillCurren
   c=await cursor();check(c.next===before.next+1,'RECOVERY_REST_CURSOR_MOVED');advanced++;
  }
  await authority();guard();
- let verifiedCount=0;
+ let verifiedCount=0,verifiedWindow=null;
  if(verifyReadback){
   check(c.next===packet.total,'RECOVERY_REST_READBACK_NOT_READY');
   const before=c;
-  for(const t of packet.tickets){
+  const end=Math.min(readbackStart+maxReadback,packet.total);
+  for(const t of packet.tickets.slice(readbackStart,end)){
    const name=t.fields.target.referenceValue;
    check(name.startsWith(root+'/'),'RECOVERY_REST_READBACK_PATH');
    const path=name.slice(root.length+1).split('/').map(encodeURIComponent).join('/');
@@ -62,9 +66,10 @@ export async function advanceRecoveryRestLab({ticketOptions,getToken,stillCurren
   }
   await authority();const after=await cursor();
   check(after.next===before.next&&after.updateTime===before.updateTime,'RECOVERY_REST_READBACK_CURSOR_CHANGED');
+  verifiedWindow={archiveSha:packet.archiveSha,planSha:packet.planSha,targetProject:project,checkpointUpdateTime:before.updateTime,start:readbackStart,endExclusive:end,total:packet.total,verifiedCount,localEvidenceOnly:true};
  }
  return {schema:'atasst-recovery-rest-progress-lab-v1',planSha:packet.planSha,startedAt,next:c.next,total:packet.total,advanced,requests,
-  dataWritesAcknowledged:c.next===packet.total,authorityDeferred:packet.authorityDeferred,exactTypedReadbackVerified:verifyReadback&&verifiedCount===packet.total,verifiedCount,readbackScope:'EXPECTED_ORDINARY_DOCUMENTS_ONLY',targetInventoryVerified:false,originalNumericTypeCompletenessVerified:false,targetEmptyVerified:false,liveCompletenessVerified:false,operationalRestoreAllowed:false,activationAllowed:false};
+  dataWritesAcknowledged:c.next===packet.total,authorityDeferred:packet.authorityDeferred,exactTypedReadbackVerified:verifyReadback&&readbackStart===0&&verifiedCount===packet.total,verifiedCount,verifiedWindow,readbackScope:'EXPECTED_ORDINARY_DOCUMENTS_ONLY',targetInventoryVerified:false,originalNumericTypeCompletenessVerified:false,targetEmptyVerified:false,liveCompletenessVerified:false,operationalRestoreAllowed:false,activationAllowed:false};
 }
 
 // Compare typed REST payloads without losing int64 or timestamp precision.

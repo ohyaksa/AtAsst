@@ -35,6 +35,7 @@ test('isolated REST resume and final expected-document typed readback with corru
  let lost=false,commits=0;
  const interrupted=async(url,init)=>{const response=await fetch(url,init);if(url.endsWith(':commit')&&response.status===200){commits++;if(!lost){lost=true;throw Error('TEST_ACK_LOST_AFTER_COMMIT');}}return response;};
  await assert.rejects(advanceRecoveryRestLab({...args,fetcher:interrupted}),/TEST_ACK_LOST_AFTER_COMMIT/);assert.equal(commits,1);
+ await assert.rejects(advanceRecoveryRestLab({...args,verifyReadback:true}),/READBACK_NOT_READY/);
  const early=await call(root+'/people/p1',token);assert.notEqual(early.status,200,'no early readback');
  const afterLoss=await call(root+'/recoveryCheckpointLab/current',token);assert.equal(afterLoss.data.fields.next.integerValue,'1');
  const replay=await call(commit,token,buildRecoveryRestCommitLab(packet,0));assert.notEqual(replay.status,200);
@@ -44,6 +45,13 @@ test('isolated REST resume and final expected-document typed readback with corru
  while(!progress.dataWritesAcknowledged)progress=await advanceRecoveryRestLab(args);
  const done=await advanceRecoveryRestLab(args);assert.equal(done.advanced,0);assert.equal(done.next,packet.total);assert.equal(done.activationAllowed,false);
  const n=done.next;
+ const window1=await advanceRecoveryRestLab({...args,verifyReadback:true,maxReadback:4});
+ assert.equal(window1.advanced,0);assert.equal(window1.verifiedCount,4);assert.equal(window1.verifiedWindow.start,0);assert.equal(window1.verifiedWindow.endExclusive,4);assert.equal(window1.exactTypedReadbackVerified,false);
+ const window2=await advanceRecoveryRestLab({...args,verifyReadback:true,readbackStart:4,maxReadback:6});
+ assert.equal(window2.verifiedCount,6);assert.equal(window2.verifiedWindow.endExclusive,packet.total);assert.equal(window2.verifiedWindow.checkpointUpdateTime,window1.verifiedWindow.checkpointUpdateTime);assert.equal(window2.exactTypedReadbackVerified,false);assert.equal(window2.activationAllowed,false);
+ await assert.rejects(advanceRecoveryRestLab({...args,verifyReadback:true,readbackStart:packet.total}),/READBACK_RANGE/);
+ await assert.rejects(advanceRecoveryRestLab({...args,verifyReadback:true,maxReadback:101}),/VERIFY_FLAG/);
+ console.log('RECOVERY_BOUNDED_READBACK_PASS '+JSON.stringify({windows:[window1.verifiedCount,window2.verifiedCount],total:packet.total,activation:false}));
  const verified=await advanceRecoveryRestLab({...args,verifyReadback:true});
  assert.equal(verified.exactTypedReadbackVerified,true);assert.equal(verified.verifiedCount,packet.total);
  assert.equal(verified.targetInventoryVerified,false);assert.equal(verified.activationAllowed,false);
