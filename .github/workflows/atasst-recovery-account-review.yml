@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'server/recovery-account-review-candidate.mjs'
+      - 'server/first-master-recovery-review-candidate.mjs'
       - 'verification/first-registration/recovery-account-review.test.mjs'
       - '.github/workflows/atasst-recovery-account-review.yml'
 permissions:

@@ -2,6 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import {cre
 import {managedBackupReadPlan} from './managed-backup-read-rules.mjs';
 import {prepareRecoveryTicketPacketLab} from '../../atasst-managed-recovery-ticket-candidate.mjs';
 import {reviewRecoveryAccountsLab} from '../../server/recovery-account-review-candidate.mjs';
+import {classifyFirstMasterMapping,prepareFirstMasterRecoveryReviewLab} from '../../server/first-master-recovery-review-candidate.mjs';
 const require=createRequire(new URL('../attendance-draft-010/package.json',import.meta.url));
 const {initializeApp,deleteApp}=require('firebase-admin/app'),{getAuth}=require('firebase-admin/auth'),{getFirestore}=require('firebase-admin/firestore');
 const project='demo-atasst-recovery-authority',root='projects/'+project+'/databases/(default)/documents',api='http://127.0.0.1:8080/v1/';
@@ -28,7 +29,7 @@ test('actual isolated Auth inventory: UID present is not proof, missing/disabled
  try{
  const email='synthetic-master@example.invalid';
  const res=await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=demo-only-key',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestUri:'http://localhost',postBody:new URLSearchParams({providerId:'google.com',id_token:JSON.stringify({sub:email,email,email_verified:true,name:'Synthetic'})}).toString(),returnSecureToken:true})});
- assert.equal(res.status,200);const master=(await res.json()).localId;
+ assert.equal(res.status,200);const login=await res.json(),master=login.localId;
  const admin=await auth.createUser({uid:'synthetic-admin',email:'synthetic-admin@example.invalid',password:'test-only-123',disabled:true});
  await auth.createUser({uid:'extra-uid',email:'extra@example.invalid',password:'test-only-123'});
  const now=Math.floor(Date.now()/1000),ticketOptions={planOptions:{parsed:parsed(master,admin.uid),readPlan:managedBackupReadPlan(),targetProject:project},ownerUid:master,minAuthTime:now-60,expiresAt:new Date(Date.now()+240000).toISOString(),confirmed:true};
@@ -42,6 +43,19 @@ test('actual isolated Auth inventory: UID present is not proof, missing/disabled
  assert.deepEqual(review.counts,{sameUidProviderPresent:1,missingUid:1,providerMismatch:0,disabled:1,archivedSuspended:1,extraAuth:1,activeMasterMetadata:1});
  assert.equal(review.accountRecoveryVerified,false);assert.equal(review.uidMatchIsIdentityProof,false);assert.equal(review.activationAllowed,false);assert.equal(review.writes,0);
  assert.ok(!JSON.stringify(review).includes(email));assert.ok(!JSON.stringify(review).includes(master));
+ const mappingArgs={...args,idToken:login.idToken,archivedUid:master};
+ const first=await prepareFirstMasterRecoveryReviewLab(mappingArgs);
+ assert.equal(first.mappingKind,'RETAIN_UID');assert.equal(first.targetGoogleLoginVerified,true);
+ assert.equal(first.archivedIdentityVerified,false);assert.equal(first.activationAllowed,false);assert.equal(first.writes,0);
+ assert.ok(!JSON.stringify(first).includes(master));assert.ok(!JSON.stringify(first).includes(login.idToken));
+ await assert.rejects(prepareFirstMasterRecoveryReviewLab({...mappingArgs,archivedUid:admin.uid}),/ARCHIVED_LINK/);
+ await assert.rejects(prepareFirstMasterRecoveryReviewLab({...mappingArgs,idToken:'invalid-token'}));
+ await assert.rejects(prepareFirstMasterRecoveryReviewLab({...mappingArgs,ticketOptions:{...ticketOptions,minAuthTime:now+60}}),/FRESH_OWNER_LOGIN/);
+ const archived=JSON.parse(ticketOptions.planOptions.parsed.archive.payload_json).documents;
+ const newMapping=classifyFirstMasterMapping({documents:archived,archivedUid:master,targetUid:'new-master-uid'});
+ assert.equal(newMapping.mappingKind,'NEW_UID_REVIEW_REQUIRED');assert.equal(newMapping.currentPersonLinkChangeRequired,true);assert.equal(newMapping.historicalUidRewriteAllowed,false);assert.equal(newMapping.activationAllowed,false);
+ assert.throws(()=>classifyFirstMasterMapping({documents:archived,archivedUid:master,targetUid:admin.uid}),/UID_COLLISION/);
+ console.log('RECOVERY_FIRST_MASTER_REVIEW_PASS '+JSON.stringify({retained:first.mappingKind,newUid:newMapping.mappingKind,targetLogin:first.targetGoogleLoginVerified,archivedIdentity:first.archivedIdentityVerified,activation:false}));
  // Replace the target's synthetic Google account with a same-UID password
  // account. A matching UID alone must not authorize the MASTER.
  await auth.deleteUser(master);await auth.createUser({uid:master,email:'wrong-provider@example.invalid',password:'test-only-456'});
