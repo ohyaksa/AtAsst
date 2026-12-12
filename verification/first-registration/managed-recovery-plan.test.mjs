@@ -9,7 +9,7 @@ const fixture=[
  doc('sourceImportState/current',{sha256:sh,revision:2}),doc('sourceImportBatches/'+sh,{schema:'atasst-private-source-v1',sha256:sh,payload_json:source}),
  doc('publicTalkState/current',{sha256:th,revision:3,source_sha256:sh,source_revision:2,catalog_sha256:cat}),doc('publicTalkVersionBatches/'+th,{schema:'atasst-public-talk-v1',sha256:th,payload_json:talk,catalog_sha256:cat}),doc('publicTalkCatalogAnchor/current',{schema:'atasst-public-talk-catalog-anchor-v1',sha256:cat}),
  doc('people/p1',{person_id:'p1',user_account_uid:'u1',is_active:true}),doc('userAccounts/u1',{person_id:'p1',role:'MASTER_ADMIN',account_status:'ACTIVE'}),
- doc('sparkSourceActivity/current',{schema:'atasst-spark-source-activity-v1',active_meeting_id:null,active_revision_id:null,version:0}),
+ doc('sparkSourceActivity/current',{schema:'spark-source-activity-v1',active_meeting_id:null,active_revision_id:null,version:0}),
  doc('phonePreparationAuthority/current',{job:'job1',count:1}),doc('phonePreparationState/bootstrap',{job:'job1',next:1,ready:true}),doc('phonePreparationPlans/job1/steps/0',{synthetic:true}),
  doc('maintenanceFence/current',{schema:'atasst-maintenance-fence-v1',phase:'BACKUP',version:3,jobId:'backup1',actorUid:'u1',updatedAt:time}),
  doc('attendanceMeetings/m1',{synthetic:true}),doc('attendanceMeetings/m1/attendanceRevisions/r1',{state:'CLOSED'}),doc('attendanceMeetings/m1/attendanceRevisions/r1/modeObservations/mode2/items/p1',{count:1}),
