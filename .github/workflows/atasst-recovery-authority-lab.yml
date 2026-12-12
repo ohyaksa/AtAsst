@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'verification/first-registration/recovery-authority-lab*.mjs'
+      - 'verification/first-registration/recovery-authority-paths.test.mjs'
       - '.github/workflows/atasst-recovery-authority-lab.yml'
 permissions:
   contents: read
@@ -29,4 +30,4 @@ jobs:
       - run: |
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           npm ci --no-audit --no-fund
-      - run: ./node_modules/.bin/firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-recovery-authority "node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit ../first-registration/recovery-authority-lab.test.mjs"
+      - run: ./node_modules/.bin/firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-recovery-authority "node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit ../first-registration/recovery-authority-paths.test.mjs"

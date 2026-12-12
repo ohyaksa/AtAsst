@@ -1,5 +1,20 @@
 // Standalone recovery-only target, NOT composed with operational rules.
 // Trusted bootstrap is a synthetic privileged fixture, not a browser ability.
+import {managedBackupReadPlan} from './managed-backup-read-rules.mjs';
+import {classifyManagedRecoveryPath} from '../../atasst-managed-recovery-plan-candidate.mjs';
+export function recoveryAuthorityPaths(){
+ const all=managedBackupReadPlan().map(x=>x.path),paths=all.filter(p=>['DATA_CREATE_ONLY','POINTER_CREATE_ONLY'].includes(classifyManagedRecoveryPath(p)));
+ if(new Set(paths).size!==paths.length||paths.some(p=>p.split('/').length%2!==0||p.split('/').some((x,i)=>!(/^[A-Za-z0-9_-]+$/.test(x)||i%2===1&&x==='*'))))throw Error('RECOVERY_PATH_SCOPE');
+ return paths;
+}
+function exactGrants(){
+ return recoveryAuthorityPaths().map(p=>{
+  const segments=p.split('/');
+  const match=segments.map((x,i)=>x==='*'?'{r'+i+'}':x).join('/');
+  const target=segments.map((x,i)=>x==='*'?'$(r'+i+')':x).join('/');
+  return '  match /'+match+' {allow create: if createExact(/databases/$(database)/documents/'+target+');}';
+ }).join('\n');
+}
 export function recoveryAuthorityLabRules(){return `rules_version = '2';
 service cloud.firestore {
  match /databases/{database}/documents {
@@ -35,9 +50,8 @@ service cloud.firestore {
   match /recoveryAuthorityLab/current {allow get: if authorized(resource.data);}
   match /recoveryCheckpointLab/current {allow get: if authorized(authority());allow update: if advance(resource.data,request.resource.data);}
   match /recoveryTicketsLab/{i} {allow get: if authorized(authority()) && i==string(checkpoint().next) && checkpoint().next<authority().total;}
-  // Two representative business paths only. No recursive write grant.
-  match /people/{id} {allow create: if createExact(/databases/$(database)/documents/people/$(id));}
-  match /sourceImportBatches/{id} {allow create: if createExact(/databases/$(database)/documents/sourceImportBatches/$(id));}
+  // Derived exact business create paths only. No recursive write grant.
+ ${exactGrants()}
   match /{document=**} {allow read,write: if false;}
  }
 }`;}

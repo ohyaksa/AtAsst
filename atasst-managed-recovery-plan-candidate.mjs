@@ -9,6 +9,14 @@ const field=(d,k)=>d?.value?.[0]==='map'?d.value[1].find(x=>x[0]===k)?.[1]:undef
 const projectOK=p=>typeof p==='string'&&/^demo-atasst-[a-z0-9-]+$/.test(p),safeId=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(s);
 const authorityRoots=new Set(['userAccounts','phonePreparationReviewers','demoAdminGroupPolicies','demoAdminPersonalPolicies']);
 const pointerRoots=new Set(['sourceImportState','publicTalkState','sparkSourceActivity','sparkMembershipEpoch','phonePreparationState','phonePreparationAuthority','publicTalkCatalogAnchor']);
+// Shared classification of archive rows and rule patterns; deny the entire
+// maintenanceFence root to ordinary replay, even if registry evolves.
+export function classifyManagedRecoveryPath(path){
+ const root=path.split('/')[0];
+ if(root==='maintenanceFence')return 'FENCE_EVIDENCE_ONLY';
+ if(authorityRoots.has(root))return 'AUTHORITY_REVIEW_ONLY';
+ return pointerRoots.has(root)?'POINTER_CREATE_ONLY':'DATA_CREATE_ONLY';
+}
 export async function prepareManagedRecoveryPlanLab({parsed,readPlan,targetProject,confirmed=false,stillCurrent=()=>true,batchSize=20,maxBatchBytes=4*1024*1024}={}){
  check(confirmed===true&&projectOK(targetProject),'RECOVERY_DEMO_CONFIRMATION');
  check(Number.isSafeInteger(batchSize)&&batchSize>=1&&batchSize<=20&&Number.isSafeInteger(maxBatchBytes)&&maxBatchBytes>=1024&&maxBatchBytes<=4*1024*1024,'RECOVERY_BATCH_LIMIT');
@@ -32,9 +40,10 @@ export async function prepareManagedRecoveryPlanLab({parsed,readPlan,targetProje
  if(!masters.length)blockers.push('NO_ACTIVE_MASTER_METADATA');
  const batches=[],deferred=[],ordinary=[],pointers=[];
  for(const d of rows){
-  if(d.path==='maintenanceFence/current')continue;
-  const root=d.path.split('/')[0];if(authorityRoots.has(root))deferred.push(d);
-  else if(pointerRoots.has(root))pointers.push(d);else ordinary.push(d);
+  const stage=classifyManagedRecoveryPath(d.path);
+  if(stage==='FENCE_EVIDENCE_ONLY'){check(d.path==='maintenanceFence/current','RECOVERY_UNEXPECTED_FENCE_PATH');continue;}
+  if(stage==='AUTHORITY_REVIEW_ONLY')deferred.push(d);
+  else if(stage==='POINTER_CREATE_ONLY')pointers.push(d);else ordinary.push(d);
  }
  const sortRows=(a,b)=>a.path.split('/').length-b.path.split('/').length||cmp(a.path,b.path);
  // Data first, then pointers, then authority review; nothing is executed.
