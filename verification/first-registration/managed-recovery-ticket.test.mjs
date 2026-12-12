@@ -20,7 +20,7 @@ const counts={};for(const d of docs){const k=d.path.split('/')[0];counts[k]=(cou
 const manifest={schema,source_project:'demo-atasst-draft-010',document_count:docs.length,collection_counts:counts,scope:'firestore-documents-only',auth_credentials_included:false},payload_json=JSON.stringify({manifest,documents:docs}),parsed={verified:true,specVersion:'3.2',operationalRestoreAllowed:false,manifest,archive:{schema,sha256:hash(payload_json),payload_json}};
 const now=Math.floor(Date.now()/1000),options={planOptions:{parsed,readPlan:managedBackupReadPlan(),targetProject:project},ownerUid:'owner',minAuthTime:now-60,expiresAt:new Date(Date.now()+240000).toISOString(),confirmed:true};
 const call=async(path,token,body)=>{const res=await fetch(api+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});return {status:res.status,data:await res.json()};};
-test('verified typed archive to exact sealed REST tickets and commits in isolated recovery target',async()=>{
+test('isolated REST resume and final expected-document typed readback with corruption rejection',async()=>{
  if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');
  const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:recoveryAuthorityLabRules()}});
  try{
@@ -35,6 +35,7 @@ test('verified typed archive to exact sealed REST tickets and commits in isolate
  let lost=false,commits=0;
  const interrupted=async(url,init)=>{const response=await fetch(url,init);if(url.endsWith(':commit')&&response.status===200){commits++;if(!lost){lost=true;throw Error('TEST_ACK_LOST_AFTER_COMMIT');}}return response;};
  await assert.rejects(advanceRecoveryRestLab({...args,fetcher:interrupted}),/TEST_ACK_LOST_AFTER_COMMIT/);assert.equal(commits,1);
+ const early=await call(root+'/people/p1',token);assert.notEqual(early.status,200,'no early readback');
  const afterLoss=await call(root+'/recoveryCheckpointLab/current',token);assert.equal(afterLoss.data.fields.next.integerValue,'1');
  const replay=await call(commit,token,buildRecoveryRestCommitLab(packet,0));assert.notEqual(replay.status,200);
  await assert.rejects(advanceRecoveryRestLab({...args,ticketOptions:{...options,ownerUid:'other'}}),/AUTHORITY_BINDING/);
@@ -43,6 +44,21 @@ test('verified typed archive to exact sealed REST tickets and commits in isolate
  while(!progress.dataWritesAcknowledged)progress=await advanceRecoveryRestLab(args);
  const done=await advanceRecoveryRestLab(args);assert.equal(done.advanced,0);assert.equal(done.next,packet.total);assert.equal(done.activationAllowed,false);
  const n=done.next;
+ const verified=await advanceRecoveryRestLab({...args,verifyReadback:true});
+ assert.equal(verified.exactTypedReadbackVerified,true);assert.equal(verified.verifiedCount,packet.total);
+ assert.equal(verified.targetInventoryVerified,false);assert.equal(verified.activationAllowed,false);
+ assert.notEqual((await call(root+'/people',token)).status,200,'no list grant');
+ assert.notEqual((await call(root+'/userAccounts/u1',token)).status,200);
+ const foreign=createMockUserToken({sub:'other',user_id:'other',auth_time:now,firebase:{sign_in_provider:'google.com'}},project);
+ assert.notEqual((await call(root+'/people/p1',foreign)).status,200);
+ // Privileged synthetic corruption: a real restored document changes.
+ const personTicket=packet.tickets.find(t=>t.fields.target.referenceValue===root+'/people/p1');
+ const fields=personTicket.fields.payload.mapValue.fields;
+ const mutate=await call(commit,'owner',{writes:[{update:{name:root+'/people/p1',fields:{...fields,big:{integerValue:'9223372036854775806'}}},currentDocument:{exists:true}}]});
+ assert.equal(mutate.status,200);
+ await assert.rejects(advanceRecoveryRestLab({...args,verifyReadback:true}),/READBACK_MISMATCH/);
+ const restore=await call(commit,'owner',{writes:[{update:{name:root+'/people/p1',fields},currentDocument:{exists:true}}]});assert.equal(restore.status,200);
+ console.log('RECOVERY_EXPECTED_TYPED_READBACK_PASS '+JSON.stringify({verified:verified.verifiedCount,inventoryVerified:verified.targetInventoryVerified}));
  const cp=await call(root+'/recoveryCheckpointLab/current',token);assert.equal(cp.status,200);assert.equal(cp.data.fields.next.integerValue,String(packet.total));
  const p=await call(root+'/people/p1','owner');assert.equal(p.status,200);assert.equal(p.data.fields.big.integerValue,'9223372036854775807');assert.equal(Date.parse(p.data.fields.stamp.timestampValue),Date.parse('2023-11-14T22:13:20.123456Z'));assert.ok(/\.123456(?:000)?Z$/.test(p.data.fields.stamp.timestampValue));assert.equal(p.data.fields.bytes.bytesValue,'AAEC');assert.equal(p.data.fields.ref.referenceValue,root+'/people/p1');
  assert.equal((await call(root+'/userAccounts/u1','owner')).status,404);

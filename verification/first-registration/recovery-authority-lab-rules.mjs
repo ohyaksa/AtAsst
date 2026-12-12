@@ -12,7 +12,7 @@ function exactGrants(){
   const segments=p.split('/');
   const match=segments.map((x,i)=>x==='*'?'{r'+i+'}':x).join('/');
   const target=segments.map((x,i)=>x==='*'?'$(r'+i+')':x).join('/');
-  return '  match /'+match+' {allow create: if createExact(/databases/$(database)/documents/'+target+');}';
+  return '  match /'+match+' {allow create: if createExact(/databases/$(database)/documents/'+target+');allow get: if readbackReady();}';
  }).join('\n');
 }
 export function recoveryAuthorityLabRules(){return `rules_version = '2';
@@ -34,6 +34,10 @@ service cloud.firestore {
   function bound(c,a){return c.schema=='atasst-recovery-authority-cursor-lab-v1' &&
     c.archiveSha==a.archiveSha && c.planSha==a.planSha && c.next is int && c.next>=0 && c.next<=a.total &&
     c.phase==(c.next==a.total?'DATA_VERIFIED_AUTHORITY_PENDING':'RESTORING');}
+  function readbackReady(){
+   let a=authority();let c=checkpoint();
+   return authorized(a) && bound(c,a) && c.next==a.total;
+  }
   function ticketOK(t,c,a){return t.schema=='atasst-recovery-ticket-lab-v1' && t.index==c.next &&
     t.archiveSha==a.archiveSha && t.planSha==a.planSha && t.payload is map && t.target is path;}
   function nextCursor(c,a,n){return bound(c,a) && c.next<a.total && bound(n,a) &&

@@ -1,4 +1,4 @@
-// Loopback-only recovery client. No trusted bootstrap or ordinary read grant.
+// Loopback-only recovery client. No trusted bootstrap or operational authority.
 // A new invocation reconstructs the packet from the same verified archive
 // and uses the server checkpoint, never a local progress counter.
 import {prepareRecoveryTicketPacketLab,buildRecoveryRestCommitLab} from './atasst-managed-recovery-ticket-candidate.mjs';
@@ -7,8 +7,9 @@ const check=(v,c)=>{if(!v)throw Error(c)};
 const keys=(o)=>Object.keys(o??{}).sort().join('|');
 const text=(o,k)=>o?.[k]?.stringValue,integer=(o,k)=>o?.[k]?.integerValue;
 const date=(x)=>typeof x==='string'&&Number.isFinite(Date.parse(x))?Date.parse(x):NaN;
-export async function advanceRecoveryRestLab({ticketOptions,getToken,stillCurrent=()=>true,fetcher=globalThis.fetch,confirmed=false,maxSteps=5}={}){
+export async function advanceRecoveryRestLab({ticketOptions,getToken,stillCurrent=()=>true,fetcher=globalThis.fetch,confirmed=false,maxSteps=5,verifyReadback=false}={}){
  check(confirmed===true&&ticketOptions?.planOptions?.targetProject===project&&typeof getToken==='function'&&typeof fetcher==='function','RECOVERY_REST_DEMO_ONLY');
+ check(typeof verifyReadback==='boolean','RECOVERY_REST_VERIFY_FLAG');
  check(Number.isSafeInteger(maxSteps)&&maxSteps>=1&&maxSteps<=10,'RECOVERY_REST_STEP_LIMIT');
  const guard=()=>check(stillCurrent(),'RECOVERY_REST_SESSION_CHANGED');guard();
  const packet=await prepareRecoveryTicketPacketLab({...ticketOptions,confirmed:true,stillCurrent});guard();
@@ -47,6 +48,46 @@ export async function advanceRecoveryRestLab({ticketOptions,getToken,stillCurren
   c=await cursor();check(c.next===before.next+1,'RECOVERY_REST_CURSOR_MOVED');advanced++;
  }
  await authority();guard();
+ let verifiedCount=0;
+ if(verifyReadback){
+  check(c.next===packet.total,'RECOVERY_REST_READBACK_NOT_READY');
+  const before=c;
+  for(const t of packet.tickets){
+   const name=t.fields.target.referenceValue;
+   check(name.startsWith(root+'/'),'RECOVERY_REST_READBACK_PATH');
+   const path=name.slice(root.length+1).split('/').map(encodeURIComponent).join('/');
+   const d=await request('/'+path);
+   check(d.name===name&&canonicalFields(d.fields??{})===canonicalFields(t.fields.payload.mapValue.fields),'RECOVERY_REST_READBACK_MISMATCH');
+   verifiedCount++;
+  }
+  await authority();const after=await cursor();
+  check(after.next===before.next&&after.updateTime===before.updateTime,'RECOVERY_REST_READBACK_CURSOR_CHANGED');
+ }
  return {schema:'atasst-recovery-rest-progress-lab-v1',planSha:packet.planSha,startedAt,next:c.next,total:packet.total,advanced,requests,
-  dataWritesAcknowledged:c.next===packet.total,authorityDeferred:packet.authorityDeferred,exactTypedReadbackVerified:false,targetEmptyVerified:false,liveCompletenessVerified:false,operationalRestoreAllowed:false,activationAllowed:false};
+  dataWritesAcknowledged:c.next===packet.total,authorityDeferred:packet.authorityDeferred,exactTypedReadbackVerified:verifyReadback&&verifiedCount===packet.total,verifiedCount,readbackScope:'EXPECTED_ORDINARY_DOCUMENTS_ONLY',targetInventoryVerified:false,originalNumericTypeCompletenessVerified:false,targetEmptyVerified:false,liveCompletenessVerified:false,operationalRestoreAllowed:false,activationAllowed:false};
+}
+
+// Compare typed REST payloads without losing int64 or timestamp precision.
+// Equivalent protobuf JSON empty containers and UTC fraction padding normalize.
+// This compares the compiled ticket, not unknowable legacy number provenance.
+function canonicalFields(fields){
+ check(fields&&typeof fields==='object'&&!Array.isArray(fields),'RECOVERY_REST_READBACK_FIELDS');
+ return JSON.stringify(Object.keys(fields).sort().map(k=>[k,normalize(fields[k],0)]));
+}
+function normalize(v,depth){
+ check(depth<=40&&v&&typeof v==='object'&&Object.keys(v).length===1,'RECOVERY_REST_READBACK_TYPE');
+ const [k,x]=Object.entries(v)[0];
+ const map=f=>{check(f&&typeof f==='object'&&!Array.isArray(f),'RECOVERY_REST_READBACK_MAP');return Object.keys(f).sort().map(n=>[n,normalize(f[n],depth+1)]);};
+ switch(k){
+ case 'nullValue':check(x===null||x==='NULL_VALUE','RECOVERY_REST_READBACK_NULL');return [k];
+ case 'booleanValue':check(typeof x==='boolean','RECOVERY_REST_READBACK_BOOL');return [k,x];
+ case 'stringValue':case 'bytesValue':case 'referenceValue':check(typeof x==='string','RECOVERY_REST_READBACK_STRING');return [k,x];
+ case 'integerValue':check(typeof x==='string'&&/^-?(0|[1-9]\d*)$/.test(x),'RECOVERY_REST_READBACK_INT');return [k,x];
+ case 'doubleValue':check(typeof x==='number'||['NaN','Infinity','-Infinity'].includes(x),'RECOVERY_REST_READBACK_DOUBLE');return [k,Object.is(x,-0)?'-0':String(x)];
+ case 'timestampValue':{const m=typeof x==='string'&&/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z$/.exec(x);check(m&&Number.isFinite(Date.parse(m[1]+'Z')),'RECOVERY_REST_READBACK_TIME');return [k,m[1],(m[2]??'').padEnd(9,'0')];}
+ case 'geoPointValue':check(x&&typeof x==='object'&&Number.isFinite(x.latitude??0)&&Number.isFinite(x.longitude??0),'RECOVERY_REST_READBACK_GEO');return [k,x.latitude??0,x.longitude??0];
+ case 'arrayValue':check(x&&Array.isArray(x.values??[]),'RECOVERY_REST_READBACK_ARRAY');return [k,(x.values??[]).map(y=>normalize(y,depth+1))];
+ case 'mapValue':check(x&&typeof x==='object','RECOVERY_REST_READBACK_MAP');return [k,map(x.fields??{})];
+ default:throw Error('RECOVERY_REST_READBACK_UNSUPPORTED');
+ }
 }
