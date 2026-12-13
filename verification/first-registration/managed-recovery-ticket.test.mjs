@@ -5,6 +5,7 @@ import {prepareRecoveryTicketPacketLab,buildRecoveryRestCommitLab} from '../../a
 import {advanceRecoveryRestLab} from '../../atasst-managed-recovery-rest-candidate.mjs';
 import {auditRecoveryTargetInventoryLab} from '../../server/recovery-target-inventory-candidate.mjs';
 import {revokeRecoveryAuthorityLab} from '../../server/recovery-authority-revocation-candidate.mjs';
+import {emergencyStopRecoveryLab} from '../../server/recovery-emergency-stop-candidate.mjs';
 const require=createRequire(new URL('../attendance-draft-010/package.json',import.meta.url)),{initializeTestEnvironment}=require('@firebase/rules-unit-testing'),{createMockUserToken}=require('@firebase/util');
 const {initializeApp,deleteApp}=require('firebase-admin/app'),{getFirestore}=require('firebase-admin/firestore');
 const project='demo-atasst-recovery-authority',root='projects/'+project+'/databases/(default)/documents',api='http://127.0.0.1:8080/v1/';
@@ -103,5 +104,24 @@ test('isolated REST resume and final expected-document typed readback with corru
  const finalAudit=await audit('REVOKED');assert.equal(finalAudit.targetInventoryVerified,true);assert.equal(finalAudit.observedDocuments,22);
  console.log('RECOVERY_AUTHORITY_REVOCATION_PASS '+JSON.stringify({verified:revoked.inventoryVerified,oldSessionDenied:true,idempotent:resumed.replayed,activation:false}));
  console.log('RECOVERY_REST_RESUME_PASS '+JSON.stringify({documents:n,authorityDeferred:packet.authorityDeferred,operationalActivation:false}));
+ // Independent partial recovery emergency test. No full restore repeated.
+ await env.clearFirestore();
+ assert.equal((await call(commit,'owner',{writes:[packet.authority,packet.checkpoint,...packet.tickets].map(update=>({update,currentDocument:{exists:false}}))})).status,200);
+ assert.equal((await call(commit,token,buildRecoveryRestCommitLab(packet,0))).status,200);
+ const stopArgs={db,archiveSha:packet.archiveSha,planSha:packet.planSha,reason:'DATA_MISMATCH',confirmed:true};
+ await assert.rejects(emergencyStopRecoveryLab({...stopArgs,planSha:'b'.repeat(64)}),/STOP_BINDING/);
+ assert.equal((await call(root+'/recoveryCheckpointLab/current',token)).data.fields.next.integerValue,'1');
+ // Stop does not require the archive, complete inventory or valid cursor.
+ const stopped=await emergencyStopRecoveryLab(stopArgs);assert.equal(stopped.stopped,true);assert.equal(stopped.writes,2);assert.equal(stopped.activationAllowed,false);
+ assert.equal((await call(commit,token,buildRecoveryRestCommitLab(packet,1))).status,403);
+ assert.equal((await call(root+'/recoveryCheckpointLab/current',token)).status,403);
+ const firstDoc=packet.tickets[0].fields.target.referenceValue;
+ assert.equal((await call(firstDoc,'owner')).status,200);
+ assert.equal((await call(root+'/recoveryCheckpointLab/current','owner')).data.fields.next.integerValue,'1');
+ assert.equal((await call(root+'/recoveryEmergencyStopLab/current','owner')).status,200);
+ assert.equal((await emergencyStopRecoveryLab(stopArgs)).writes,0);
+ await assert.rejects(emergencyStopRecoveryLab({...stopArgs,reason:'OPERATOR_STOP'}),/MARKER_CONFLICT/);
+ await assert.rejects(revokeRecoveryAuthorityLab(revokeArgs),/INVENTORY_BLOCKED/);
+ console.log('RECOVERY_EMERGENCY_STOP_PASS '+JSON.stringify({partialCursor:1,oldSessionDenied:true,dataPreserved:true,idempotent:true,activation:false}));
  }finally{await db.terminate();await deleteApp(app);await env.cleanup();}
 });
