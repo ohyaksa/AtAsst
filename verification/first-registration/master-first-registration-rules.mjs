@@ -2,8 +2,8 @@
 // Keep the original two-person day-review constraints unchanged.
 import {phonePreparationRules} from '../attendance-draft-010/phone-preparation-rules.mjs';
 const once=(s,a,b)=>{if(s.split(a).length!==2)throw Error('MASTER_FIRST_RULES_ANCHOR '+a);return s.replace(a,()=>b);};
-export function masterFirstRegistrationRules(){
- let s=phonePreparationRules();
+export function masterFirstRegistrationRules({registrationBaseline=null}={}){
+ let s=phonePreparationRules({registrationBaseline});
  const anchor='  match /sourceImportState/current {';
  const helpers=`
   function mfAuthority(){return getAfter(ppRoot()).data;}
@@ -42,6 +42,6 @@ export function masterFirstRegistrationRules(){
   match /membershipBootstrapLab/current {allow get: if ppMaster();}
 `;
  s=once(s,anchor,helpers+anchor);
- s=once(s,'allow create: if ppApproval(request.resource.data);','allow create: if mfApproval(request.resource.data) || ppApproval(request.resource.data);');
+ s=once(s,'allow create: if ppApproval(request.resource.data);',registrationBaseline===null?'allow create: if mfApproval(request.resource.data) || ppApproval(request.resource.data);':'allow create: if mfApproval(request.resource.data);');
  return s;
 }

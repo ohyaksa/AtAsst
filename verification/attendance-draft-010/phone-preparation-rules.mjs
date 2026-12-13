@@ -3,13 +3,13 @@
 import {phoneRowFields,phoneEnd} from '../../attendance-phone-plan-format.mjs';
 import {attendanceMembershipAuthorityRulesCandidate} from './attendance-membership-authority-rules-candidate.mjs';
 
-export function phonePreparationRules(){
- let baseline=attendanceMembershipAuthorityRulesCandidate();
+export function phonePreparationRules({registrationBaseline=null}={}){
+ let baseline=registrationBaseline??attendanceMembershipAuthorityRulesCandidate();
  // Pin creation is a mandatory companion write of projected OPEN.
  // Bind it to the independent review, not just the latest mutable typed day.
  const pin='appointmentPinShape(day,get(projectedDayPath(day)).data,get(typedDayPath(appointmentTypedKey(get(projectedDayPath(day)).data))).data,request.resource.data);';
  const legacy='return master() && approvedDay(day) &&';
- for(const [before,after] of [[pin,pin.slice(0,-1)+' && (!exists(ppRoot()) || ppOpeningPin(day,request.resource.data));'],[legacy,'return master() && !exists(ppRoot()) && approvedDay(day) &&']]){
+ if(registrationBaseline===null)for(const [before,after] of [[pin,pin.slice(0,-1)+' && (!exists(ppRoot()) || ppOpeningPin(day,request.resource.data));'],[legacy,'return master() && !exists(ppRoot()) && approvedDay(day) &&']]){
   if(baseline.split(before).length!==2)throw Error('PHONE_OPEN_RULES_ANCHOR');
   baseline=baseline.replace(before,after);
  }
@@ -31,7 +31,7 @@ export function phonePreparationRules(){
   digests.push('function ppAtoms'+kind+'(r){return '+atoms.join('+')+';}');
  }
  const choose=(prefix,fallback)=>Object.keys(phoneRowFields).reduceRight((rest,k)=>"d.kind=='"+k+"' ? pp"+prefix+k+"(d.row) : "+rest,fallback);
- const extra=`
+ let extra=`
  function ppRoot(){return /databases/$(database)/documents/phonePreparationAuthority/current;}
  function ppCursor(){return /databases/$(database)/documents/phonePreparationState/bootstrap;}
  function ppEpoch(){return /databases/$(database)/documents/sparkMembershipEpoch/current;}
@@ -182,5 +182,15 @@ export function phonePreparationRules(){
  }
  match /attendanceProjectedDays/{day}{allow create,update: if ppMaster() && ppDay(day);}
  `;
+ if(registrationBaseline!==null){
+  const start=extra.indexOf(' // Independently designated reviewer'),end=extra.indexOf(' match /phonePreparationAuthority/current',start);
+  const reviewers=extra.indexOf(' match /phonePreparationReviewers/',end),hash=extra.indexOf(' function ppHash(',reviewers);
+  const days=extra.indexOf(' match /phonePreparationDays/{day}');
+  if(!(start>=0&&start<end&&end<reviewers&&reviewers<hash&&hash<days))throw Error('INITIAL_ONLY_FRAGMENT_CHANGED');
+  extra=extra.slice(0,start)+extra.slice(end,reviewers)+extra.slice(hash,days);
+  const projection="allow create: if ppRow('projection',m,p);";
+  if(extra.split(projection).length!==2)throw Error('INITIAL_ONLY_PROJECTION_CHANGED');
+  extra=extra.replace(projection,"allow create: if ppRow('projection',m,p) && existsAfter(/databases/$(database)/documents/attendanceParticipants/$(p));");
+ }
  return baseline.slice(0,open)+extra+baseline.slice(open);
 }

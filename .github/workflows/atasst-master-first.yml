@@ -4,6 +4,8 @@ on:
     paths:
       - 'atasst-master-first-registration-candidate.mjs'
       - 'verification/first-registration/master-first-registration-rules.mjs'
+      - 'verification/first-registration/initial-registration-only-rules.mjs'
+      - 'verification/attendance-draft-010/phone-preparation-rules.mjs'
       - 'verification/first-registration/master-first-registration.test.mjs'
       - '.github/workflows/atasst-master-first.yml'
 permissions:
@@ -17,6 +19,7 @@ jobs:
         working-directory: verification/attendance-draft-010
     env:
       CI: 'true'
+      ATASST_INITIAL_ONLY: '1'
       ATASST_DRAFT_CONFIRM: demo-atasst-draft-010
       FIREBASE_CLI_DISABLE_USAGE_REPORTING: 'true'
     steps:

@@ -5,13 +5,15 @@ const require=createRequire(new URL('../attendance-draft-010/package.json',impor
 const {initializeTestEnvironment,assertFails}=require('@firebase/rules-unit-testing');
 const sdk=require('firebase/firestore');
 import {masterFirstRegistrationRules} from './master-first-registration-rules.mjs';
+import {initialRegistrationOnlyRules} from './initial-registration-only-rules.mjs';
+const initialOnly=process.env.ATASST_INITIAL_ONLY==='1';
 import {previewFirstRegistration} from '../../atasst-first-registration-candidate.mjs';
 import {createFirstRegistrationPhoneReader} from '../../atasst-first-registration-phone-candidate.mjs';
 import {prepareMasterFirstRegistration,createMasterFirstRegistrationCandidate} from '../../atasst-master-first-registration-candidate.mjs';
 const project='demo-atasst-draft-010';
 test('single MASTER eight-input initialization, protected receipt, exact recovery and materialization',async()=>{
  if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');
- const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:masterFirstRegistrationRules()}});
+ const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:initialOnly?initialRegistrationOnlyRules():masterFirstRegistrationRules()}});
  try{
   await env.clearFirestore();
   const a=globalThis.AtSourceIntake105,day='2027-01-10',person={person_id:'p1',display_name:'합성 성원',gender:'남자',group_id:'g1',group_name:'시험 집단',source_group_history:{},source_attendee_type:''};
@@ -35,6 +37,14 @@ test('single MASTER eight-input initialization, protected receipt, exact recover
   await assertFails(sdk.setDoc(ref('publicTalkCatalogAnchor','current'),{schema:'atasst-public-talk-catalog-anchor-v1',sha256:plan.authority.catalogSha}));
   await assert.rejects(c.approve(plan),/MASTER_FIRST_REVIEW_REQUIRED/);
   const bad=structuredClone(plan);bad.authority.membershipJson+=' ';await assert.rejects(c.approve(bad,{confirmed:true}),/MASTER_FIRST_RECEIPT/);
+  if(initialOnly){
+   const guest=env.unauthenticatedContext().firestore();
+   await assertFails(sdk.getDocFromServer(sdk.doc(guest,'sourceImportState','current')));
+   await assertFails(sdk.setDoc(ref('phonePreparationReviewers','u1'),{enabled:true,personId:'p1'}));
+   await assertFails(sdk.setDoc(ref('attendanceMeetings','fake'),{meeting_id:'fake'}));
+   await assertFails(sdk.setDoc(ref('attendanceProjectedDays',day),{day}));
+   await assertFails(sdk.updateDoc(ref('userAccounts','u1'),{role:'ADMIN'}));
+  }
   const saved=await c.approve(plan,{confirmed:true});assert.equal(saved.authority.actorUid,saved.authority.reviewerUid);assert.equal(saved.authority.reviewMode,'MASTER_SELF');assert.equal(saved.packet.rootHash,plan.packet.rootHash);
   assert.equal((await readSource()).revision,3);assert.equal((await get('sourceImportBatches',raw.sha256)).payload_json,raw.payload_json);
   await assertFails(sdk.updateDoc(ref('phonePreparationAuthority','current'),{rootHash:'b'.repeat(64)}));
@@ -45,5 +55,13 @@ test('single MASTER eight-input initialization, protected receipt, exact recover
   assert.equal((await recreated.load()).progress.ready,true);
   await env.withSecurityRulesDisabled(async c=>{const d=c.firestore(),read=async(...p)=>(await sdk.getDocFromServer(sdk.doc(d,...p))).data();assert.deepEqual(await read('people','p1'),linked);assert.deepEqual(await read('userAccounts','u1'),account);assert.equal((await read('personGroupMemberships','h1')).change_reason,'initial master reviewed inventory');assert.equal((await read('sparkSourceActivity','current')).active_meeting_id,null);assert.equal((await read('sparkMembershipEpoch','current')).version,0);});
   assert.equal((await recreated.approve(plan,{confirmed:true})).progress.ready,true);
+  if(initialOnly){
+   const later=await a.envelope({...await AtRealSource103.decode(plan.sourceRaw),source_note:'post-registration attempted edit'});
+   const batch=sdk.writeBatch(db);batch.set(ref('sourceImportBatches',later.sha256),{...later,created_by:'u1',created_at:sdk.serverTimestamp()});batch.update(ref('sourceImportState','current'),{sha256:later.sha256,revision:4,updated_by:'u1',updated_at:sdk.serverTimestamp()});
+   await assertFails(batch.commit());
+   await assertFails(sdk.updateDoc(ref('publicTalkState','current'),{revision:2}));
+   await assertFails(sdk.setDoc(ref('attendanceMeetings','fake'),{meeting_id:'fake'}));
+   console.log('INITIAL_ONLY_REGISTRATION_PRESERVED_ACCOUNT_AND_BLOCKED_UNRELATED_WRITES');
+  }
  }finally{await env.cleanup();}
 });
