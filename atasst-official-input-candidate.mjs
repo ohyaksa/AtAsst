@@ -86,12 +86,24 @@ export async function planOfficialSourcePart(base,candidate,id,{intake=globalThi
 // Local-only standard input desk, usable without a registration writer or
 // new Firestore permissions. Structural validation is NOT registration
 // readiness. Never retain parsed personal data, upload or invoke a save.
-export function renderOfficialInputDesk(parent,{make,button,authorized,stillCurrent=()=>true,intake=globalThis.AtSourceIntake105}={}){
+export function renderOfficialInputDesk(parent,{make,button,authorized,stillCurrent=()=>true,intake=globalThis.AtSourceIntake105,readState=null,checkRole=null,today=()=>new Date(Date.now()+9*3600000).toISOString().slice(0,10)}={}){
  const box=make('section'),status=make('p','파일별 형식 검사 · 서버 저장 없음','hint');
  box.dataset.officialInputDesk='true';
+ const registry=officialInputRegistry(intake),inputs=new Map();let version=0,busy=false;
+ const summary=make('p','8종 파일을 선택하면 연계 검사를 진행할 수 있습니다.','hint');
+ summary.dataset.officialLinkage='true';
+ const parse=async(p,selected)=>{
+  check(selected&&/\.xlsx$/i.test(selected.name)&&selected.size>0&&selected.size<=8*1024*1024,'OFFICIAL_FILE_SIZE');
+  const bytes=await selected.arrayBuffer();
+  const data=p.id==='talk'?await intake.readXlsx(bytes,'talk',{officialTalk:true}):p.id==='membership'?await intake.readXlsx(bytes,null,{membershipEvidence:true}):await intake.readXlsx(bytes,p.id,{officialSourcePart:true});
+  check(p.id==='talk'?data.schema===TALK_INPUT_SCHEMA:p.id==='membership'?data.schema==='atasst-membership-input-xlsx-v2':data.import_schema===p.schema&&data.part===p.id,'OFFICIAL_FILE_VERSION');
+  return data;
+ };
+ let linkage=null;
+ const update=()=>{if(linkage)linkage.disabled=busy||inputs.size!==registry.length||[...inputs.values()].some(x=>!['FORMAT_OK','EMPTY_TEMPLATE'].includes(x.result.dataset.state));};
  const active=()=>box.isConnected&&authorized()&&stillCurrent();
  box.append(make('h4','표준 Excel 8종 · 양식 및 파일 검사'),make('p','현재 표준 입력양식 다운로드. 각 파일의 구조를 기기에서만 확인합니다. 8종 연계 검증, 기존 자료 대조 및 실제 등록은 별도 절차입니다.','hint'));
- for(const p of officialInputRegistry(intake)){
+ for(const p of registry){
   const row=make('div'),label=make('label',p.filename),file=make('input'),result=make('p','선택 전','hint');let generation=0;
   row.dataset.officialInputScope=p.id;result.dataset.officialInputResult=p.id;
   file.type='file';file.accept='.xlsx';file.setAttribute('aria-label','표준 파일 검사 '+p.id);
@@ -102,26 +114,45 @@ export function renderOfficialInputDesk(parent,{make,button,authorized,stillCurr
     status.textContent='양식 다운로드 요청 완료 · 기기 저장 여부 확인';
    }catch{if(active())status.textContent='양식 생성 실패';}
   });
+  inputs.set(p.id,{file,result});
   file.onchange=async()=>{
+   version++;summary.textContent='선택 변경 · 8종 연계 검사 필요';delete summary.dataset.state;
    const n=++generation,selected=file.files?.[0],current=()=>active()&&generation===n&&file.files?.[0]===selected;
    if(!active())return;
    result.textContent='선택 전';delete result.dataset.state;
-   if(!selected)return;
+   update();if(!selected)return;
    result.textContent='파일 검사 중';
    try{
-    check(/\.xlsx$/i.test(selected.name)&&selected.size>0&&selected.size<=8*1024*1024,'OFFICIAL_FILE_SIZE');
-    const bytes=await selected.arrayBuffer();if(!current())return;
-    const data=p.id==='talk'?await intake.readXlsx(bytes,'talk',{officialTalk:true}):p.id==='membership'?await intake.readXlsx(bytes,null,{membershipEvidence:true}):await intake.readXlsx(bytes,p.id,{officialSourcePart:true});
-    if(!current())return;
-    check(p.id==='talk'?data.schema===TALK_INPUT_SCHEMA:p.id==='membership'?data.schema==='atasst-membership-input-xlsx-v2':data.import_schema===p.schema&&data.part===p.id,'OFFICIAL_FILE_VERSION');
+    const data=await parse(p,selected);if(!current())return;
     const groups=p.id==='talk'?[data.topics,data.speakers,data.assignments]:p.id==='membership'?Object.values(data.evidence):intake.PARTS.find(x=>x.id===p.id).keys.map(k=>data[k]);
     check(groups.every(Array.isArray),'OFFICIAL_FILE_ROWS');
     const count=groups.reduce((sum,rows)=>sum+rows.length,0);
     result.dataset.state=count?'FORMAT_OK':'EMPTY_TEMPLATE';
     result.textContent=count?'파일 형식 확인 · 입력 행 '+count+'개 · 등록 전 연계 검증 필요':'빈 표준양식 확인 · 등록할 자료 없음';
-   }catch{if(current()){result.dataset.state='BLOCKED';result.textContent='파일 형식 또는 버전 불일치 · 현재 표준양식을 확인하세요.';}}
+   }catch{if(current()){result.dataset.state='BLOCKED';result.textContent='파일 형식 또는 버전 불일치 · 현재 표준양식을 확인하세요.';}}finally{if(current())update();}
   };
   row.append(label,download,file,result);box.append(row);
+ }
+ if(typeof readState==='function'&&typeof checkRole==='function'){
+  linkage=button('8종 자료 연계 검사',async()=>{
+   if(!active()||busy||linkage.disabled)return;
+   const n=version,current=()=>active()&&version===n;
+   busy=true;update();summary.textContent='서버 원본 및 파일 간 연결 검사 중';delete summary.dataset.state;
+   try{
+    await checkRole();if(!current())return;
+    const before=await readState();if(!current())return;
+    check(before?.data&&before.raw&&before.revision>=1,'FIRST_INPUT_SOURCE_REQUIRED');
+    const rows={};for(const p of registry){rows[p.id]=await parse(p,inputs.get(p.id).file.files?.[0]);if(!current())return;}
+    const {previewFirstInputLinkage}=await import('./atasst-first-registration-candidate.mjs');if(!current())return;
+    const {talk,membership,...parts}=rows;
+    const report=await previewFirstInputLinkage({sourceState:before,parts,talk,membership,referenceDay:today(),operationId:crypto.randomUUID(),confirmed:true,intake});if(!current())return;
+    const after=await readState();if(!current())return;await checkRole();if(!current())return;
+    check(after.sha256===before.sha256&&after.revision===before.revision,'FIRST_INPUT_SOURCE_CHANGED');
+    summary.dataset.state='LINKAGE_OK';
+    const c=report.counts;summary.textContent='자료 연계 확인 · 성원 '+c.people+'명 · 차량 '+c.vehicles+'건 · 집회일 '+c.meetings+'건 · 임명 '+c.appointments+'건 · 좌석 '+c.seats+'개 · 강연 '+c.talks+'건 · 소속이력 '+c.memberships+'건 · 실제 계정·등록 권한 미검증 · 서버 저장 없음';
+   }catch{if(current()){summary.dataset.state='BLOCKAGE';summary.textContent='연계 확인 실패 · 기존 원본, 성원 ID, 집회일, 강연 및 소속이력 자료를 확인하세요. 서버 저장 없음';}}
+   finally{busy=false;if(active())update();}
+  });box.append(linkage,summary);update();
  }
  box.append(status);parent.append(box);return box;
 }

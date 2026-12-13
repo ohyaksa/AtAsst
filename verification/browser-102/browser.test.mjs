@@ -349,7 +349,7 @@ try{
 
   const firstPhone=await page.evaluate(async()=>{
    const a=AtSourceIntake105,{createFirstRegistrationPhonePreview}=await import('./atasst-first-registration-phone-candidate.mjs');
-   const {officialInputRegistry}=await import('./atasst-official-input-candidate.mjs');
+   const {officialInputRegistry,renderOfficialInputDesk}=await import('./atasst-official-input-candidate.mjs');
    const day='2027-01-10',person={person_id:'p1',display_name:'합성 성원',gender:'남자',group_id:'g1',group_name:'시험 집단',source_group_history:{},source_attendee_type:''};
    const raw=await a.envelope({...a.blankInitialSource(),people:[person],seats:['left','center','right'].map((kind,i)=>({seat_id:'s'+i,kind,label:'S'+i,source_row:1,source_col:i+1,source_col_span:1})),meeting_dates:[{date:day,meeting_type:'주말 집회',weekday:'일요일',source_row:1}]});
    let live=true,reads=0,saves=0,continues=0,savedPlan=null,serverProgress=null;
@@ -357,16 +357,20 @@ try{
    const readInventory=async()=>{reads++;return {scope:'OBSERVED_ROOTS_AND_LIVE_GUARDS_ONLY',sourceState:{data:JSON.parse(raw.payload_json),raw,sha256:raw.sha256,revision:2},existingPeople:[{person_id:'p1',display_name:person.display_name,is_active:true,user_account_uid:'u1'}],existingAccounts:[{uid:'u1',data:{person_id:'p1',role:'MASTER_ADMIN',account_status:'ACTIVE'}}],rootCollections:['people','sourceImportBatches','sourceImportState','userAccounts'],actorUid:'u1'};};
    const writer={approve:async(plan,{confirmed})=>{if(!confirmed||plan.authority.actorUid!==plan.authority.reviewerUid||plan.authority.reviewMode!=='MASTER_SELF')throw Error('TEST_REVIEW');saves++;savedPlan=plan;serverProgress={job:plan.packet.job,next:0,total:plan.packet.steps.length,ready:false};return {progress:serverProgress};},load:async()=>serverProgress?{progress:serverProgress}:null,continueRegistration:async({confirmed,onProgress})=>{if(!confirmed||!savedPlan)throw Error('TEST_NO_PLAN');continues++;serverProgress={...serverProgress,next:serverProgress.total,ready:true};onProgress(serverProgress);return serverProgress;}};
    const ui=createFirstRegistrationPhonePreview({session:()=>({uid:'u1',same:()=>live}),readInventory,today:()=>day,make,button,operationId:()=> 'phone1',writer,enabled:true});
-   const host=make('div');document.body.append(host);const prevConfirm=window.confirm;window.confirm=()=>true;
+   const host=make('div'),deskHost=make('div');document.body.append(host,deskHost);const prevConfirm=window.confirm;window.confirm=()=>true;
    try{
+    let deskReads=0,deskRoles=0;renderOfficialInputDesk(deskHost,{make,button,authorized:()=>live,today:()=>day,readState:async()=>{deskReads++;return {data:JSON.parse(raw.payload_json),raw,sha256:raw.sha256,revision:2};},checkRole:async()=>{deskRoles++;return true;}});
     ui.render(host);for(let i=0;i<20&&!ui.current().registrationChecked;i++)await new Promise(r=>setTimeout(r,0));const emptyBlocked=[...host.querySelectorAll('button')].find(x=>x.textContent==='8종 통합 사전검증').disabled;
     for(const p of officialInputRegistry(a)){
      let sheets;
      if(p.id==='talk')sheets=[['안내',[['schema','atasst-public-talk-input-xlsx-v1'],['spec_version','1.0'],['part','talk']]],['공개 강연 제목',[['number','title','active'],...Array.from({length:194},(_,i)=>[String(i+1),i<162?'합성 강연 '+(i+1):'(사용하지 않음)',i<162?'TRUE':'FALSE'])]],['외부 연사',[['speaker_id','name','congregation']]],['공개 강연 일정',[['date','topic_number','speaker_kind','speaker_id','speaker_name','congregation','status'],[day,'1','LOCAL','p1',person.display_name,'합성회중','SCHEDULED']]]];
      else if(p.id==='membership')sheets=[['안내',[['schema','atasst-membership-input-xlsx-v2'],['spec_version','2.0']]],['성원 확인',[['person_id','display_name','is_active'],['p1',person.display_name,'TRUE']]],['집단 확인',[['group_id','group_name','active_state'],['g1',person.group_name,'ACTIVE']]],['소속 이력',[['membership_id','person_id','group_id','valid_from','valid_to'],['h1','p1','g1','2025-01-01','']]]];
      else {const part=a.PARTS.find(q=>q.id===p.id);sheets=[['안내',[['schema','atasst-initial-part-xlsx-v2'],['spec_version','2.0'],['part',p.id]]],...a.PURE_INPUT_SPECS.filter(([,key])=>part.keys.includes(key)).map(([name,key,cols])=>[name,[cols,...(key==='vehicles'?[['p1','0123','흰색','SUV','현대','모델']]:[])]])];}
-     const input=host.querySelector('[data-first-input="'+p.id+'"] input'),dt=new DataTransfer();dt.items.add(new File([a.workbook(sheets)],'renamed.xlsx'));input.files=dt.files;await input.onchange();
+     const input=host.querySelector('[data-first-input="'+p.id+'"] input'),dt=new DataTransfer();dt.items.add(new File([a.workbook(sheets)],'renamed.xlsx'));input.files=dt.files;await input.onchange();const file=deskHost.querySelector('[data-official-input-scope="'+p.id+'"] input');file.files=dt.files;await file.onchange();
     }
+    const deskButton=[...deskHost.querySelectorAll('button')].find(b=>b.textContent==='8종 자료 연계 검사');if(deskButton.disabled)throw Error('ORDINARY_LINKAGE_DISABLED');
+    await deskButton.onclick();const linked=deskHost.querySelector('[data-official-linkage]');
+    if(linked.dataset.state!=='LINKAGE_OK'||!linked.textContent.includes('차량 1건')||!linked.textContent.includes('실제 계정·등록 권한 미검증')||deskReads!==2||deskRoles!==2||saves!==0)throw Error('ORDINARY_LINKAGE_REVIEW');
     const btn=label=>[...host.querySelectorAll('button')].find(b=>b.textContent===label);
     const noRead=reads===0;await btn('8종 통합 사전검증').onclick();const result=ui.current();
     const displayed=host.innerText.includes('8종 사전검증 완료')&&host.innerText.includes('기존 계정 보존: 1')&&host.innerText.includes('서버 쓰기 0회');
@@ -376,7 +380,7 @@ try{
     await btn('등록 계속').onclick();const completed=continues===1&&ui.current().progress?.ready===true&&host.innerText.includes('최초 등록 완료');
     ui.clear();host.replaceChildren();ui.render(host);for(let i=0;i<20&&!ui.current().registrationChecked;i++)await new Promise(r=>setTimeout(r,0));const autoRecovered=ui.current().progress?.ready===true&&host.querySelectorAll('input[type=file]').length===0&&host.innerText.includes('Excel 재선택이 필요하지 않습니다.');if(!autoRecovered)throw Error('FIRST_REGISTRATION_AUTO_RECOVERY_UI');
     live=false;const logout=ui.current()===null;return {emptyBlocked,noRead,selected:result.selected,reads,counts:result.report?.counts?.vehicles===1&&result.report?.counts?.topics===194&&result.report?.counts?.memberships===1,displayed,saveBlocked,reviewed,applied,completed,logout};
-   }finally{window.confirm=prevConfirm;ui.clear();host.remove();}
+   }finally{window.confirm=prevConfirm;ui.clear();host.remove();deskHost.remove();}
   });assert.deepEqual(firstPhone,{emptyBlocked:true,noRead:true,selected:8,reads:1,counts:true,displayed:true,saveBlocked:true,reviewed:true,applied:true,completed:true,logout:true});pass('phone-only actual eight-XLSX UI through review, mocked save and progress, no external JSON');
   const rosterLifecycleUI=await page.evaluate(async()=>{
    const {renderRosterLifecycleCandidate}=await import('./atasst-roster-lifecycle-ui-candidate.mjs');
