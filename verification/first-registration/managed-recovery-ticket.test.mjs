@@ -4,6 +4,7 @@ import {recoveryAuthorityLabRules} from './recovery-authority-lab-rules.mjs';
 import {prepareRecoveryTicketPacketLab,buildRecoveryRestCommitLab} from '../../atasst-managed-recovery-ticket-candidate.mjs';
 import {advanceRecoveryRestLab} from '../../atasst-managed-recovery-rest-candidate.mjs';
 import {auditRecoveryTargetInventoryLab} from '../../server/recovery-target-inventory-candidate.mjs';
+import {revokeRecoveryAuthorityLab} from '../../server/recovery-authority-revocation-candidate.mjs';
 const require=createRequire(new URL('../attendance-draft-010/package.json',import.meta.url)),{initializeTestEnvironment}=require('@firebase/rules-unit-testing'),{createMockUserToken}=require('@firebase/util');
 const {initializeApp,deleteApp}=require('firebase-admin/app'),{getFirestore}=require('firebase-admin/firestore');
 const project='demo-atasst-recovery-authority',root='projects/'+project+'/databases/(default)/documents',api='http://127.0.0.1:8080/v1/';
@@ -42,6 +43,9 @@ test('isolated REST resume and final expected-document typed readback with corru
  // owner bearer above is emulator-only privileged fixture; user token below
  // is evaluated by the actual recovery rules.
  const args={ticketOptions:options,getToken:()=>token,confirmed:true,maxSteps:3};
+ const revokeArgs={db,ticketOptions:options,confirmed:true,quiescent:true};
+ await assert.rejects(revokeRecoveryAuthorityLab(revokeArgs),/INVENTORY_BLOCKED/);
+ assert.equal((await call(root+'/recoveryAuthorityLab/current',token)).data.fields.enabled.booleanValue,true);
  let lost=false,commits=0;
  const interrupted=async(url,init)=>{const response=await fetch(url,init);if(url.endsWith(':commit')&&response.status===200){commits++;if(!lost){lost=true;throw Error('TEST_ACK_LOST_AFTER_COMMIT');}}return response;};
  await assert.rejects(advanceRecoveryRestLab({...args,fetcher:interrupted}),/TEST_ACK_LOST_AFTER_COMMIT/);assert.equal(commits,1);
@@ -77,6 +81,7 @@ test('isolated REST resume and final expected-document typed readback with corru
  assert.equal(mutate.status,200);
  await assert.rejects(advanceRecoveryRestLab({...args,verifyReadback:true}),/READBACK_MISMATCH/);
  const changed=await audit('RESTORED');assert.equal(changed.targetInventoryVerified,false);assert.equal(changed.changed,1);
+ await assert.rejects(revokeRecoveryAuthorityLab(revokeArgs),/INVENTORY_BLOCKED/);
  const restore=await call(commit,'owner',{writes:[{update:{name:root+'/people/p1',fields},currentDocument:{exists:true}}]});assert.equal(restore.status,200);
  // Unexpected authority metadata plus missing business document.
  const personPath=root+'/people/p1',accountPath=root+'/userAccounts/u1';
@@ -88,6 +93,15 @@ test('isolated REST resume and final expected-document typed readback with corru
  const cp=await call(root+'/recoveryCheckpointLab/current',token);assert.equal(cp.status,200);assert.equal(cp.data.fields.next.integerValue,String(packet.total));
  const p=await call(root+'/people/p1','owner');assert.equal(p.status,200);assert.equal(p.data.fields.big.integerValue,'9223372036854775807');assert.equal(Date.parse(p.data.fields.stamp.timestampValue),Date.parse('2023-11-14T22:13:20.123456Z'));assert.ok(/\.123456(?:000)?Z$/.test(p.data.fields.stamp.timestampValue));assert.equal(p.data.fields.bytes.bytesValue,'AAEC');assert.equal(p.data.fields.ref.referenceValue,root+'/people/p1');
  assert.equal((await call(root+'/userAccounts/u1','owner')).status,404);
+ // Positive control before revocation, then the SAME token is denied.
+ assert.equal((await call(root+'/people/p1',token)).status,200);
+ const clientRevoke=await call(commit,token,{writes:[{update:{name:packet.authority.name,fields:{enabled:{booleanValue:false}}},updateMask:{fieldPaths:['enabled']}}]});assert.notEqual(clientRevoke.status,200);
+ const revoked=await revokeRecoveryAuthorityLab(revokeArgs);assert.equal(revoked.recoveryAuthorityRevoked,true);assert.equal(revoked.writes,1);assert.equal(revoked.activationAllowed,false);
+ for(const path of ['people/p1','recoveryAuthorityLab/current','recoveryCheckpointLab/current','recoveryTicketsLab/0'])assert.equal((await call(root+'/'+path,token)).status,403,path);
+ const clientEnable=await call(commit,token,{writes:[{update:{name:packet.authority.name,fields:{enabled:{booleanValue:true}}},updateMask:{fieldPaths:['enabled']}}]});assert.equal(clientEnable.status,403);
+ const resumed=await revokeRecoveryAuthorityLab(revokeArgs);assert.equal(resumed.replayed,true);assert.equal(resumed.writes,0);
+ const finalAudit=await audit('REVOKED');assert.equal(finalAudit.targetInventoryVerified,true);assert.equal(finalAudit.observedDocuments,22);
+ console.log('RECOVERY_AUTHORITY_REVOCATION_PASS '+JSON.stringify({verified:revoked.inventoryVerified,oldSessionDenied:true,idempotent:resumed.replayed,activation:false}));
  console.log('RECOVERY_REST_RESUME_PASS '+JSON.stringify({documents:n,authorityDeferred:packet.authorityDeferred,operationalActivation:false}));
  }finally{await db.terminate();await deleteApp(app);await env.cleanup();}
 });

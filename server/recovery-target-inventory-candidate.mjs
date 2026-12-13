@@ -11,13 +11,13 @@ const check=(v,c)=>{if(!v)throw Error(c)},enc=new TextEncoder();
 const pathOK=p=>typeof p==='string'&&p.length<=6144&&p.split('/').length%2===0&&p.split('/').every(s=>s&&s!=='.'&&s!=='..'&&!/[\x00-\x1f\x7f]/.test(s));
 export async function auditRecoveryTargetInventoryLab({db,ticketOptions,phase,confirmed=false,quiescent=false,stillCurrent=()=>true}={}){
  check(process.env.FIRESTORE_EMULATOR_HOST==='127.0.0.1:8080'&&process.env.ATASST_DRAFT_CONFIRM===project&&db?.projectId===project&&ticketOptions?.planOptions?.targetProject===project&&confirmed===true&&quiescent===true,'RECOVERY_INVENTORY_DEMO_ONLY');
- check(['EMPTY','RESTORED'].includes(phase),'RECOVERY_INVENTORY_PHASE');
+ check(['EMPTY','RESTORED','REVOKED'].includes(phase),'RECOVERY_INVENTORY_PHASE');
  const guard=()=>check(stillCurrent(),'RECOVERY_INVENTORY_SESSION');guard();
  const packet=await prepareRecoveryTicketPacketLab({...ticketOptions,confirmed:true,stillCurrent});
  const expected=new Map();
  function add(d){check(d.name.startsWith(root)&&pathOK(d.name.slice(root.length))&&!expected.has(d.name),'RECOVERY_INVENTORY_EXPECTED');expected.set(d.name,canonicalFields(d.fields));}
- if(phase==='RESTORED'){
-  add(packet.authority);
+ if(phase!=='EMPTY'){
+  add(phase==='REVOKED'?{...packet.authority,fields:{...packet.authority.fields,enabled:{booleanValue:false}}}:packet.authority);
   add({...packet.checkpoint,fields:{...packet.checkpoint.fields,next:{integerValue:String(packet.total)},phase:{stringValue:'DATA_VERIFIED_AUTHORITY_PENDING'}}});
   for(const t of packet.tickets){add(t);add({name:t.fields.target.referenceValue,fields:t.fields.payload.mapValue.fields});}
  }
@@ -49,5 +49,5 @@ export async function auditRecoveryTargetInventoryLab({db,ticketOptions,phase,co
  const missing=[...expected.keys()].filter(name=>!found.has(name)).length;
  const inventoryMatches=missing===0&&changed===0&&extra===0;
  return {schema:'atasst-recovery-target-inventory-lab-v1',phase,archiveSha:packet.archiveSha,planSha:packet.planSha,expectedDocuments:expected.size,observedDocuments:found.size,missing,changed,extra,missingParentReferences:missingParents,
-  targetEmptyVerified:phase==='EMPTY'&&inventoryMatches,targetInventoryVerified:phase==='RESTORED'&&inventoryMatches,quiescenceOperatorConfirmed:true,snapshotIsolationProven:false,accountRecoveryVerified:false,operationalRestoreAllowed:false,activationAllowed:false,writes:0};
+  targetEmptyVerified:phase==='EMPTY'&&inventoryMatches,targetInventoryVerified:phase!=='EMPTY'&&inventoryMatches,recoveryAuthorityRevoked:phase==='REVOKED'&&inventoryMatches,quiescenceOperatorConfirmed:true,snapshotIsolationProven:false,accountRecoveryVerified:false,operationalRestoreAllowed:false,activationAllowed:false,writes:0};
 }
