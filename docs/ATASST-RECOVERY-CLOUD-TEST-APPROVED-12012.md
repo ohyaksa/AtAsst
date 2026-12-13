@@ -1,0 +1,15 @@
+# AT-DEC-RECOVERY-CLOUD-TEST-001 A — approval and execution gates
+2026-12-13 12:14 KST. User explicitly approved A: separate free Firebase test project, synthetic data only, verify smartphone-independent recovery. No billing/Blaze, no Cloudflare, no changes to operational atasst-auth-test-2026 or real data, no migration or production activation. User performs Google authentication/consent. Prior bdf3436c three CI workflows PASS (49047855648, 49047855516, 49047855645). Main remains 110f0ca14fa19237b63dcdd2916748f74414afc6.
+## Step 1: human-owned project creation (required now)
+Current chat has GitHub access but no authenticated Firebase/Google Cloud project creation action. Owner opens https://console.firebase.google.com/ in Galaxy Chrome and creates one new project named AtAsst Recovery Lab, suggested ID atasst-recovery-lab-2026 (availability unverified). Skip Analytics; do not attach billing or accept Blaze upgrade. Confirm project ID and Spark label (redact account email). Do not touch existing project or supply tokens/passwords. If project quota blocks creation, stop; do not delete existing projects. 
+## Subsequent gates
+C1 verify project ID differs from every operational project, Spark and ownership, no actual data. C2 create Firestore Standard default DB in locked/production mode, verify deny-all rules before any test data; choose Seoul region if offered (location irreversible). C3 configure isolated synthetic Google sign-in account, never import real people or password hashes, no public operational enrollment. C4 build and review a separate test-only client and dedicated origin. Do not put privileged OAuth client in normal AtAsst or same-origin public application paths; separate origin must be demonstrated. No broad consent against shared production owner credentials until IAM blast radius is reviewed. Prefer narrow project-scoped principal, short-lived access token memory-only; no token in chat, URLs, logs, storage, repo or service worker. Firebase user tokens subject to Rules; IAM OAuth bypasses Rules. Test manual console bootstrap with synthetic records as baseline, then prove practical browser-only scoped issuance, inventory, revoke and emergency stop without repeated console entry per business record. C5 verify negative and positive live synthetic controls, cleanup only approved synthetic artifacts, revoke consent and temporary role; report all findings before any production use. Exact production schema/rules remain separately gated. 
+## References
+https://firebase.google.com/docs/firestore/quickstart
+https://firebase.google.com/docs/projects/billing/firebase-pricing-plans
+https://firebase.google.com/docs/projects/learn-more
+https://developers.google.com/identity/oauth2/web/guides/use-token-model
+https://developers.google.com/identity/oauth2/web/guides/get-google-api-clientid
+https://developers.google.com/identity/protocols/oauth2/policies
+## State
+Approved, awaiting human project creation and ID/Spark confirmation. No cloud operation claimed. No repeat tests. No runtime changes. Rollback omit document commit.
