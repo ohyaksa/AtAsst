@@ -1,0 +1,9 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; connect-src https://firebaserules.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; style-src 'self' https://accounts.google.com/gsi/style; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>AtAsst 관리자 · Rules 조회</title><link rel="stylesheet" href="style.css"></head><body><main>
+<h1>Firebase 보안 Rules 조회</h1><p>기존 프로젝트: atasst-auth-test-2026</p><p>읽기 전용 · 일반 AtAsst 로그인과 별도 · 서버 자료 변경 없음</p>
+<p id="status" role="status">관리 인증 설정 미완료 · 조회 비활성</p>
+<button id="read" disabled>Google 관리 인증 및 Rules 조회</button>
+<button id="clear" disabled>조회 결과 지우기</button>
+<section id="result" hidden><h2>조회 결과</h2><pre id="summary"></pre><button id="download">Rules 원본 기기에 저장</button><h2>개발판과 비교</h2><label>비교할 로컬 .rules 파일<input id="local" type="file" accept=".rules,.txt"></label><pre id="comparison"></pre></section>
+<p>읽기 권한이 있는 계정만 조회 가능합니다. 원본은 개인정보 또는 접근 제어 정보를 포함할 수 있으므로 비공개 보관하세요. SHA 비교는 보안 안전성 판정이 아닙니다.</p></main><script type="module" src="app.mjs"></script></body></html>
