@@ -82,3 +82,46 @@ export async function planOfficialSourcePart(base,candidate,id,{intake=globalThi
  if(!initial){check(base,'OFFICIAL_SOURCE_BASE');const raw=await intake.envelope(next);return {data:JSON.parse(raw.payload_json),raw,writes:0};}
  return {data:next,writes:0};
 }
+
+// Local-only standard input desk, usable without a registration writer or
+// new Firestore permissions. Structural validation is NOT registration
+// readiness. Never retain parsed personal data, upload or invoke a save.
+export function renderOfficialInputDesk(parent,{make,button,authorized,stillCurrent=()=>true,intake=globalThis.AtSourceIntake105}={}){
+ const box=make('section'),status=make('p','파일별 형식 검사 · 서버 저장 없음','hint');
+ box.dataset.officialInputDesk='true';
+ const active=()=>box.isConnected&&authorized()&&stillCurrent();
+ box.append(make('h4','표준 Excel 8종 · 양식 및 파일 검사'),make('p','현재 표준 입력양식 다운로드. 각 파일의 구조를 기기에서만 확인합니다. 8종 연계 검증, 기존 자료 대조 및 실제 등록은 별도 절차입니다.','hint'));
+ for(const p of officialInputRegistry(intake)){
+  const row=make('div'),label=make('label',p.filename),file=make('input'),result=make('p','선택 전','hint');let generation=0;
+  row.dataset.officialInputScope=p.id;result.dataset.officialInputResult=p.id;
+  file.type='file';file.accept='.xlsx';file.setAttribute('aria-label','표준 파일 검사 '+p.id);
+  const download=button('표준 양식 다운로드',()=>{
+   if(!active())return;
+   try{const blob=exportOfficialInputTemplate(p.id,intake);if(!active())return;
+    const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=p.filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    status.textContent='양식 다운로드 요청 완료 · 기기 저장 여부 확인';
+   }catch{if(active())status.textContent='양식 생성 실패';}
+  });
+  file.onchange=async()=>{
+   const n=++generation,selected=file.files?.[0],current=()=>active()&&generation===n&&file.files?.[0]===selected;
+   if(!active())return;
+   result.textContent='선택 전';delete result.dataset.state;
+   if(!selected)return;
+   result.textContent='파일 검사 중';
+   try{
+    check(/\.xlsx$/i.test(selected.name)&&selected.size>0&&selected.size<=8*1024*1024,'OFFICIAL_FILE_SIZE');
+    const bytes=await selected.arrayBuffer();if(!current())return;
+    const data=p.id==='talk'?await intake.readXlsx(bytes,'talk',{officialTalk:true}):p.id==='membership'?await intake.readXlsx(bytes,null,{membershipEvidence:true}):await intake.readXlsx(bytes,p.id,{officialSourcePart:true});
+    if(!current())return;
+    check(p.id==='talk'?data.schema===TALK_INPUT_SCHEMA:p.id==='membership'?data.schema==='atasst-membership-input-xlsx-v2':data.import_schema===p.schema&&data.part===p.id,'OFFICIAL_FILE_VERSION');
+    const groups=p.id==='talk'?[data.topics,data.speakers,data.assignments]:p.id==='membership'?Object.values(data.evidence):intake.PARTS.find(x=>x.id===p.id).keys.map(k=>data[k]);
+    check(groups.every(Array.isArray),'OFFICIAL_FILE_ROWS');
+    const count=groups.reduce((sum,rows)=>sum+rows.length,0);
+    result.dataset.state=count?'FORMAT_OK':'EMPTY_TEMPLATE';
+    result.textContent=count?'파일 형식 확인 · 입력 행 '+count+'개 · 등록 전 연계 검증 필요':'빈 표준양식 확인 · 등록할 자료 없음';
+   }catch{if(current()){result.dataset.state='BLOCKED';result.textContent='파일 형식 또는 버전 불일치 · 현재 표준양식을 확인하세요.';}}
+  };
+  row.append(label,download,file,result);box.append(row);
+ }
+ box.append(status);parent.append(box);return box;
+}
