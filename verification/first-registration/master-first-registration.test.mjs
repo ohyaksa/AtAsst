@@ -5,6 +5,7 @@ const require=createRequire(new URL('../attendance-draft-010/package.json',impor
 const {initializeTestEnvironment,assertFails}=require('@firebase/rules-unit-testing');
 const sdk=require('firebase/firestore');
 import {masterFirstRegistrationRules} from './master-first-registration-rules.mjs';
+import {createMasterReferenceCandidate} from '../../atasst-master-reference-candidate.mjs';
 import {initialRegistrationOnlyRules} from './initial-registration-only-rules.mjs';
 const initialOnly=process.env.ATASST_INITIAL_ONLY==='1';
 import {previewFirstRegistration} from '../../atasst-first-registration-candidate.mjs';
@@ -61,6 +62,23 @@ test('single MASTER eight-input initialization, protected receipt, exact recover
    await assertFails(batch.commit());
    await assertFails(sdk.updateDoc(ref('publicTalkState','current'),{revision:2}));
    await assertFails(sdk.setDoc(ref('attendanceMeetings','fake'),{meeting_id:'fake'}));
+   // Exercise the existing ordinary reference writer against the *actual*
+   // completed initialization, not a pre-seeded reference-only fixture.
+   const reference=createMasterReferenceCandidate({db,sdk,session,readSource,today:()=>day,canWrite:()=>true,enabled:true});
+   const before=await reference.reader.load();
+   const changed=structuredClone(before.sourceState.data);
+   changed.vehicles.push({person_id:'p1',plate_last4:'9876',color:'검정',vehicle_type:'SUV',manufacturer:'현대',model:'합성',source_date:''});
+   const next=await a.envelope(changed);
+   const result=await reference.workflow.saveReference(next,{sha256:before.sourceState.sha256,revision:before.sourceRevision});
+   assert.equal(result.revision,4);
+   const after=await reference.reader.load();
+   assert.equal(after.sourceRevision,4);assert.equal(after.talkRevision,before.talkRevision+1);assert.equal(after.talkSha,before.talkSha);
+   assert.equal(after.sourceState.data.vehicles.some(v=>v.plate_last4==='9876'),true);
+   assert.equal((await get('publicTalkState','current')).source_sha256,next.sha256);
+   assert.equal((await get('publicTalkCommitEvents',String(after.talkRevision))).schema,'atasst-reference-rebind-v1');
+   assert.equal((await get('sourceImportBatches',plan.sourceRaw.sha256)).payload_json,plan.sourceRaw.payload_json);
+   await assert.rejects(reference.workflow.saveReference(next,{sha256:before.sourceState.sha256,revision:before.sourceRevision}),/STALE_REFERENCE_BASE/);
+   await env.withSecurityRulesDisabled(async c=>{const d=c.firestore(),read=async(...p)=>(await sdk.getDocFromServer(sdk.doc(d,...p))).data();assert.deepEqual(await read('people','p1'),linked);assert.deepEqual(await read('userAccounts','u1'),account);assert.equal((await read('personGroupMemberships','h1')).change_reason,'initial master reviewed inventory');});
    console.log('INITIAL_ONLY_REGISTRATION_PRESERVED_ACCOUNT_AND_BLOCKED_UNRELATED_WRITES');
   }
  }finally{await env.cleanup();}
