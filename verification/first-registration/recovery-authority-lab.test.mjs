@@ -1,0 +1,52 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createRequire} from 'node:module';
+import {recoveryAuthorityLabRules} from './recovery-authority-lab-rules.mjs';
+const require=createRequire(new URL('../attendance-draft-010/package.json',import.meta.url));
+const {initializeTestEnvironment,assertFails}=require('@firebase/rules-unit-testing'),sdk=require('firebase/firestore');
+const project='demo-atasst-recovery-authority';
+test('trusted target authority, exact one-step create and cursor, expiry, revocation and forbidden account paths',async()=>{
+ if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');
+ const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:recoveryAuthorityLabRules()}});
+ try{
+ const now=Math.floor(Date.now()/1000),auth=(provider='google.com',t=now)=>({firebase:{sign_in_provider:provider},auth_time:t});
+ const owner=env.authenticatedContext('owner',auth()).firestore(),other=env.authenticatedContext('other',auth()).firestore(),guest=env.unauthenticatedContext().firestore(),stale=env.authenticatedContext('owner',auth('google.com',now-600)).firestore(),password=env.authenticatedContext('owner',auth('password')).firestore();
+ const ref=(db,p)=>sdk.doc(db,p),aPath='recoveryAuthorityLab/current',cPath='recoveryCheckpointLab/current',h='a'.repeat(64),p='b'.repeat(64);
+ const authority={schema:'atasst-recovery-authority-lab-v1',ownerUid:'owner',sourceProject:'demo-atasst-source',targetProject:project,archiveSha:h,planSha:p,minAuthTime:now-60,enabled:true,total:2,expiresAt:sdk.Timestamp.fromMillis(Date.now()+120000)};
+ const cursor=n=>({schema:'atasst-recovery-authority-cursor-lab-v1',archiveSha:h,planSha:p,next:n,phase:n===2?'DATA_VERIFIED_AUTHORITY_PENDING':'RESTORING'});
+ const payload1={person_id:'p1',display_name:'synthetic'},payload2={sha256:h,payload_json:'synthetic'};
+ const seed=async fn=>env.withSecurityRulesDisabled(async c=>fn(c.firestore()));
+ const set=(db,path,value)=>sdk.setDoc(ref(db,path),value);
+ // No self-bootstrap, even if the requester claims to be owner.
+ await assertFails(set(owner,aPath,authority));
+ await seed(async d=>{const b=sdk.writeBatch(d);
+ b.set(ref(d,aPath),authority);b.set(ref(d,cPath),cursor(0));
+ for(const [i,path,payload] of [[0,'people/p1',payload1],[1,'sourceImportBatches/'+h,payload2]])b.set(ref(d,'recoveryTicketsLab/'+i),{schema:'atasst-recovery-ticket-lab-v1',index:i,archiveSha:h,planSha:p,target:ref(d,path),payload});await b.commit();});
+ const commit=(d,path,payload,n)=>{const b=sdk.writeBatch(d);b.set(ref(d,path),payload);b.update(ref(d,cPath),cursor(n));return b.commit();};
+ await assertFails(set(owner,'recoveryTicketsLab/0',{synthetic:true}));
+ await assertFails(set(owner,'userAccounts/owner',{role:'MASTER_ADMIN'}));
+ await assertFails(set(owner,'people/p1',payload1));
+ await assertFails(sdk.updateDoc(ref(owner,cPath),cursor(1)));
+ await assertFails(commit(owner,'people/p2',payload1,1));
+ await assertFails(commit(owner,'people/p1',{...payload1,display_name:'changed'},1));
+ await assertFails(commit(owner,'people/p1',payload1,2));
+ await assertFails(commit(other,'people/p1',payload1,1));
+ await assertFails(commit(guest,'people/p1',payload1,1));
+ await assertFails(commit(stale,'people/p1',payload1,1));
+ await assertFails(commit(password,'people/p1',payload1,1));
+ await seed(d=>set(d,aPath,{...authority,expiresAt:sdk.Timestamp.fromMillis(Date.now()-1000)}));
+ await assertFails(commit(owner,'people/p1',payload1,1));
+ await seed(d=>set(d,aPath,authority));
+ await commit(owner,'people/p1',payload1,1);
+ assert.equal((await sdk.getDocFromServer(ref(owner,cPath))).data().next,1);
+ await assertFails(commit(owner,'people/p1',payload1,2));
+ await assertFails(set(owner,aPath,{...authority,enabled:false}));
+ await seed(d=>set(d,aPath,{...authority,enabled:false}));
+ await assertFails(commit(owner,'sourceImportBatches/'+h,payload2,2));
+ await seed(d=>set(d,aPath,authority));
+ await commit(owner,'sourceImportBatches/'+h,payload2,2);
+ assert.equal((await sdk.getDocFromServer(ref(owner,cPath))).data().phase,'DATA_VERIFIED_AUTHORITY_PENDING');
+ await assertFails(set(owner,'people/p1',payload1));await assertFails(set(owner,'maintenanceFence/current',{phase:'IDLE'}));
+ await seed(async d=>{assert.deepEqual((await sdk.getDocFromServer(ref(d,'people/p1'))).data(),payload1);assert.deepEqual((await sdk.getDocFromServer(ref(d,'sourceImportBatches/'+h))).data(),payload2);assert.equal((await sdk.getDocFromServer(ref(d,'userAccounts/owner'))).exists(),false);await set(d,aPath,{...authority,enabled:false});});
+ await assertFails(sdk.getDocFromServer(ref(owner,cPath)));
+ console.log('RECOVERY_TRUSTED_AUTHORITY_LAB_PASS; NO_OPERATIONAL_ACTIVATION');
+ }finally{await env.cleanup();}
+});

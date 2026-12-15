@@ -77,6 +77,25 @@ test('direct registered source day candidate without physical reference store',a
  const openView=await opener.inspectProjectedApproval(today);assert.equal(openView.receiptId,saved.receiptId);
  const args={meetingDate:today,meetingType:openView.meetingType,selectedModes:[1,2,3],expectedReceiptId:openView.receiptId,expectedFullSourceSha:openView.fullSourceSha,expectedFullSourceRevision:openView.fullSourceRevision,expectedAppointmentPin:openView.appointmentPin};
  await assertFails(sdk.setDoc(ref('attendanceAppointmentPinsLab/'+today),openView.appointmentPin));
+ // Exercise Rules directly, not only the client guard: omitted or forged
+ // pin and stale membership epoch must not create any of the bundle.
+ const p=candidate.envelope.binding,h=candidate.anchor.manifest,meetingId=p.meetingId,revisionId=p.revisionId;
+ const rawOpen=async(pin)=>{
+  const tx=sdk.writeBatch(db);
+  tx.set(ref('attendanceMeetings/'+meetingId),{meeting_id:meetingId,meeting_date:today,meeting_type:p.meetingType,active_revision_id:revisionId,pending_revision_id:null,latest_finalized_revision_id:null});
+  tx.set(ref('attendanceMeetings/'+meetingId+'/attendanceRevisions/'+revisionId),{meeting_id:meetingId,revision_id:revisionId,revision_no:1,state:'OPEN',version:0,item_document_count:0,source_sha256:p.projectionSha,roster_ids:h.roster_ids,seat_ids:h.seat_ids,selected_modes:[1,2,3],lock_contract:'spark-lock-v1',approved_manifest_sha256:p.manifestSha,approved_manifest_day:today,projected_source_receipt_id:p.receiptId,projected_legacy_source_sha256:p.legacySourceSha,projected_legacy_source_revision:p.legacySourceRevision});
+  tx.set(ref('attendanceMeetingDays/'+today),{date:today,meeting_type:p.meetingType,source_sha256:p.projectionSha,meeting_id:meetingId,revision_id:revisionId});
+  tx.update(ref('sparkSourceActivity/current'),{active_meeting_id:meetingId,active_revision_id:revisionId,version:p.activityVersion+1});
+  if(pin)tx.set(ref('attendanceAppointmentPinsLab/'+today),pin);
+  await tx.commit();
+ };
+ await assertFails(rawOpen(null));
+ await assertFails(rawOpen({...openView.appointmentPin,revision:1}));
+ await env.withSecurityRulesDisabled(async c=>{await sdk.updateDoc(sdk.doc(c.firestore(),'sparkMembershipEpoch/current'),{version:1});});
+ await assertFails(rawOpen(openView.appointmentPin));
+ await env.withSecurityRulesDisabled(async c=>{await sdk.updateDoc(sdk.doc(c.firestore(),'sparkMembershipEpoch/current'),{version:0});});
+ assert.equal(await get('attendanceMeetingDays/'+today),undefined);assert.equal(await get('attendanceAppointmentPinsLab/'+today),undefined);
+ console.log('REGISTERED_DAY_OPEN_NEGATIVE_GUARDS_PASS');
  const opened=await opener.provision({...args,projectedApproval:true},{confirmed:true});assert.equal(opened.state,'OPEN');assert.equal((await get('attendanceMeetings/meeting-'+today+'/attendanceRevisions/rev-1')).state,'OPEN');assert.deepEqual((await get('attendanceAppointmentPinsLab/'+today)),openView.appointmentPin);assert.equal((await get('sparkSourceActivity/current')).active_meeting_id,opened.meetingId);
  // New integration coverage: the actual lifecycle workflow must connect
  // the immutable projected input, not the mutable full registration source.

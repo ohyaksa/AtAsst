@@ -22,7 +22,7 @@ export async function inspectArchiveRecoveryReadiness(parsed,{stillCurrent=()=>t
  const pointer=async(d,root,schema)=>{
   if(!d)return 'ABSENT';
   const h=val(d,'sha256'),raw=by.get(root+'/'+h),payload=val(raw,'payload_json'),r=val(d,'revision');
-  if(!sha(h)||field(d,'revision')?.[0]!=='number'||!/^([1-9]\d*)$/.test(r??'')||val(raw,'schema')!==schema||val(raw,'sha256')!==h||typeof payload!=='string'||await hash(payload)!==h)return 'BLOCKED';
+  if(!sha(h)||!['number','int64'].includes(field(d,'revision')?.[0])||!/^([1-9]\d*)$/.test(r??'')||val(raw,'schema')!==schema||val(raw,'sha256')!==h||typeof payload!=='string'||await hash(payload)!==h)return 'BLOCKED';
   try{if(JSON.parse(payload).schema!==schema)return 'BLOCKED';}catch{return 'BLOCKED';}
   return 'VERIFIED';
  };
@@ -34,7 +34,9 @@ export async function inspectArchiveRecoveryReadiness(parsed,{stillCurrent=()=>t
   if(sourceStatus!=='VERIFIED'||val(talk,'source_sha256')!==val(source,'sha256')||val(talk,'source_revision')!==val(source,'revision')||!sha(cat)||val(raw,'catalog_sha256')!==cat||val(catalog,'sha256')!==cat||val(catalog,'schema')!=='atasst-public-talk-catalog-anchor-v1')joined='BLOCKED';
  }
  add('talkBinding',joined,talk?1:0);
- const activity=by.get('sparkSourceActivity/current'),idle=activity&&val(activity,'schema')==='spark-source-activity-v1'&&field(activity,'active_meeting_id')?.[0]==='null'&&field(activity,'active_revision_id')?.[0]==='null';
+ const activity=by.get('sparkSourceActivity/current');
+ const idle=activity?.value?.[0]==='map'&&JSON.stringify(field(activity,'schema'))===JSON.stringify(['string','spark-source-activity-v1'])&&
+  JSON.stringify(field(activity,'active_meeting_id'))==='["null"]'&&JSON.stringify(field(activity,'active_revision_id'))==='["null"]';
  add('activity',activity?idle?'VERIFIED':'BLOCKED':'ABSENT',activity?1:0);
  const cursor=by.get('phonePreparationState/bootstrap'),authority=by.get('phonePreparationAuthority/current');
  add('initialRegistration',cursor||authority?(val(cursor,'ready')===true&&authority&&val(cursor,'job')===val(authority,'job')&&val(cursor,'next')===val(authority,'count')?'VERIFIED':'BLOCKED'):'ABSENT',cursor||authority?1:0);

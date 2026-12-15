@@ -1,0 +1,23 @@
+name: AtAsst backup workbook focused browser
+on:
+  push:
+    paths:
+      - 'atasst-managed-backup-workbook-candidate.mjs'
+      - 'verification/browser-102/managed-backup-workbook.test.mjs'
+      - '.github/workflows/atasst-managed-backup-workbook.yml'
+permissions:
+  contents: read
+jobs:
+  workbook:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned browser using runner libraries
+        run: |
+          npm install --prefix "$RUNNER_TEMP/atasst-backup-workbook" playwright@1.51.1 --no-audit --no-fund
+          "$RUNNER_TEMP/atasst-backup-workbook/node_modules/.bin/playwright" install chromium
+      - run: node verification/browser-102/managed-backup-workbook.test.mjs

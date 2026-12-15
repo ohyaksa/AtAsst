@@ -1,0 +1,45 @@
+# One-shot isolated diagnostic. No deployment, live credentials or production DB.
+name: AtAsst focused rule budget diagnostic 12012
+on:
+  push:
+    branches:
+      - chat/120-12-provision-budget-20261211
+    paths:
+      - '.github/workflows/atasst-rule-budget-diagnostic-12012.yml'
+permissions:
+  contents: read
+jobs:
+  rule-budget:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: verification/attendance-draft-010
+    env:
+      CI: 'true'
+      ATASST_DRAFT_CONFIRM: demo-atasst-draft-010
+      FIREBASE_CLI_DISABLE_USAGE_REPORTING: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+      - name: Capture evaluation coverage for one failing synthetic scenario
+        run: |
+          mkdir -p rules-diagnostic
+          ./node_modules/.bin/firebase emulators:exec --config firebase.json --only firestore,auth --project demo-atasst-draft-010 'node --test --test-name-pattern="prepublish approved source" --test-timeout=120000 --test-force-exit reference-attendance-link.test.mjs >rules-diagnostic/test.log 2>&1; status=$?; cat rules-diagnostic/test.log; echo "$status" >rules-diagnostic/test-exit.txt; curl --fail --silent --show-error --max-time 30 http://127.0.0.1:8080/emulator/v1/projects/demo-atasst-draft-010:ruleCoverage -o rules-diagnostic/coverage.json || exit 2; curl --fail --silent --show-error --max-time 30 http://127.0.0.1:8080/emulator/v1/projects/demo-atasst-draft-010:ruleCoverage.html -o rules-diagnostic/coverage.html || exit 2; exit "$status"'
+      - name: Upload synthetic diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atasst-rule-budget-12012
+          path: verification/attendance-draft-010/rules-diagnostic/
+          retention-days: 1
+          if-no-files-found: error
