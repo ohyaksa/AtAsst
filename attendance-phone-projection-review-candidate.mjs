@@ -22,10 +22,11 @@ async function reproduce({db,sdk,day,uid,stillCurrent=()=>true,requirePublished,
  const list=async(max,...path)=>{guard();const q=await sdk.getDocsFromServer(sdk.query(sdk.collection(db,...path),sdk.limit(max+1)));guard();check(!q.metadata.fromCache&&!q.metadata.hasPendingWrites&&q.size<=max,'PHONE_PROJECTION_INVENTORY_LIMIT');return q.docs.map(d=>({id:d.id,data:d.data()}));};
  const many=async(items,fn)=>{const out=[];for(let i=0;i<items.length;i+=12)out.push(...await Promise.all(items.slice(i,i+12).map(fn)));return out;};
  guard();check(/^\d{4}-\d{2}-\d{2}$/.test(day),'PHONE_PROJECTION_DATE');
- const designation=await read('phonePreparationReviewers',uid);check(designation?.enabled===true,'PHONE_PROJECTION_REVIEWER_REQUIRED');
  const readSource=async()=>{const p=await read('sourceImportState','current');check(p?.sha256&&Number.isSafeInteger(p.revision)&&p.revision>0,'PHONE_REGISTERED_SOURCE_POINTER');const raw=await read('sourceImportBatches',p.sha256);check(raw?.sha256===p.sha256,'PHONE_REGISTERED_SOURCE_BATCH');return {sha256:p.sha256,revision:p.revision,raw,data:await globalThis.AtRealSource103.decode(raw)};};
  const readRegistration=async()=>{const [c,a,physical]=await Promise.all([read('phonePreparationState','bootstrap'),read('phonePreparationAuthority','current'),read('excelReferenceLab','current')]);check(c?.ready===true&&c.job===a?.job&&a?.reviewMode==='MASTER_SELF'&&physical===undefined,'PHONE_REGISTERED_SOURCE_NOT_READY_OR_MIXED');return {cursor:c,authority:a};};
  const initial=registeredSource?await readRegistration():null;
+ const selfOwner=registeredSource&&initial.authority.actorUid===uid&&initial.authority.reviewerUid===uid;
+ if(!selfOwner){const designation=await read('phonePreparationReviewers',uid);check(designation?.enabled===true,'PHONE_PROJECTION_REVIEWER_REQUIRED');}
  const reader=registeredSource?createPublicTalkReaderCandidate({db,sdk,enabled:true,getUid:()=>uid,sessionValid:u=>u===uid&&stillCurrent(),readSource}):createDirectReferenceReaderCandidate({db,sdk,enabled:true,session:()=>({uid,same:stillCurrent})});
  const [snapshot,legacy,epoch,gate,envelope,groups,history]=await Promise.all([reader.load(),read('sourceImportState','current'),read('sparkMembershipEpoch','current'),read('sparkSourceActivity','current'),read('phonePreparationDays',day),list(150,'groups'),list(2000,'personGroupMemberships')]);
  const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),dates=snapshot.source.meeting_dates.filter(d=>d.date===day),meetingType=dates[0]?.meeting_type;

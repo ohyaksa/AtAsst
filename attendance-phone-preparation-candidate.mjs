@@ -10,7 +10,7 @@ async function verifyPrivatePlan(plan){
   }
   if(expected!==phoneEnd)throw Error('PHONE_PLAN_INCOMPLETE');
 }
-export function createPhonePreparationCandidate({db,sdk,enabled=false}){
+export function createPhonePreparationCandidate({db,sdk,enabled=false,registeredSelfReview=false}){
  if(!enabled||db.app.options.projectId!=='demo-atasst-draft-010')throw Error('PHONE_PREPARATION_DISABLED');
  const ref=(...parts)=>sdk.doc(db,...parts);
  const authority=ref('phonePreparationAuthority','current'),cursor=ref('phonePreparationState','bootstrap');
@@ -103,11 +103,13 @@ export function createPhonePreparationCandidate({db,sdk,enabled=false}){
   return verifyPhoneDayProposal({db,sdk,day,uid,stillCurrent,registeredSource});
  }
  async function approveDay({review,actorUid,reviewerUid,confirmed=false,stillCurrent=()=>true}){
-  if(confirmed!==true||!review||typeof actorUid!=='string'||typeof reviewerUid!=='string'||actorUid===reviewerUid||!stillCurrent())throw Error('PHONE_INDEPENDENT_REVIEW_REQUIRED');
+  if(confirmed!==true||!review||typeof actorUid!=='string'||typeof reviewerUid!=='string'||!stillCurrent())throw Error('PHONE_INDEPENDENT_REVIEW_REQUIRED');
   const {day,key,envelope}=review;
   if(key!==dayReviewKey(envelope)||envelope.binding.day!==day)throw Error('PHONE_DAY_ENVELOPE_INVALID');
   const registeredSource=envelope.sourceMode==='MASTER_REGISTERED';
+  if(actorUid===reviewerUid&&!(registeredSelfReview===true&&registeredSource))throw Error('PHONE_INDEPENDENT_REVIEW_REQUIRED');
   if(registeredSource&&envelope.preparedBy!==actorUid)throw Error('PHONE_REGISTERED_PREPARER_MISMATCH');
+  if(actorUid===reviewerUid){const root=await server(authority);if(root?.reviewMode!=='MASTER_SELF'||root.actorUid!==actorUid||root.reviewerUid!==reviewerUid||!stillCurrent())throw Error('PHONE_REGISTERED_SELF_OWNER_REQUIRED');}
   const checkedProposal=await verifyDayProposal({day,uid:reviewerUid,stillCurrent,registeredSource});
   if(checkedProposal.receiptId!==envelope.binding.receiptId||checkedProposal.projectionSha!==envelope.binding.projectionSha||checkedProposal.manifestSha!==envelope.binding.manifestSha||checkedProposal.appointmentRevision!==envelope.appointmentRevision||checkedProposal.appointmentOperation!==envelope.appointmentOperation)throw Error('PHONE_DAY_REVIEW_STALE');
   const dst=ref('phonePreparationDayReviews',day,'versions',key);

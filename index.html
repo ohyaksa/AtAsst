@@ -483,7 +483,7 @@ try {
   if(registeredLifecycleLab){
    const [{createRegisteredDayPublisher},{createPhonePreparationCandidate},{createRegisteredDayMenu}]=await Promise.all([import('./atasst-registered-day-publisher-candidate.mjs'),import('./attendance-phone-preparation-candidate.mjs'),import('./atasst-registered-day-menu-candidate.mjs')]);
    const canWrite=()=>verified&&auth.currentUser?.uid===approvedUid&&!unsavedInput()&&!draftBridge?.current().busy&&!draftBridge?.current().connected&&!intake?.isBusy()&&(!maintenanceClient||maintenanceView?.phase==='IDLE');
-   const publisher=createRegisteredDayPublisher({db,sdk:dbSdk,session:sessionGuard,canWrite,enabled:true}),preparation=createPhonePreparationCandidate({db,sdk:dbSdk,enabled:true});
+   const publisher=createRegisteredDayPublisher({db,sdk:dbSdk,session:sessionGuard,canWrite,enabled:true}),preparation=createPhonePreparationCandidate({db,sdk:dbSdk,enabled:true,registeredSelfReview:true});
    registeredDayMenu=createRegisteredDayMenu({publisher,preparation,session:sessionGuard,today:kstDate,canWrite,make,button:trialButton,refresh:render,setBusy:v=>{panel.inert=v;nav.inert=v;}});
    const original=phoneMenu;phoneMenu=parent=>{original(parent);registeredDayMenu.render(parent);};
   }

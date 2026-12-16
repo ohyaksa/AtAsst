@@ -1,5 +1,5 @@
-// Existing pending day objects only. A distinct existing designated reviewer
-// still must compare the exact source and envelope before any day is linked.
+// Existing pending day objects only. AT-DEC-12013-001 A permits the linked
+// initial MASTER to attest its own registered envelope. Legacy independent review remains.
 import {maintenanceRosterPublicationRules} from './maintenance-roster-publication-rules.mjs';
 export function registeredDayPublicationRules(){
  let s=maintenanceRosterPublicationRules(),anchor='  function mfAuthority(){';
@@ -33,7 +33,25 @@ export function registeredDayPublicationRules(){
   function rdBatch(h){return /databases/$(database)/documents/attendanceProjectedBatches/$(h);}
   function rdManifest(h){return /databases/$(database)/documents/sparkManifestVersions/$(h);}
   function rdTyped(k){return /databases/$(database)/documents/typedAppointmentDaysLab/$(k);}
-  function rdPublisher(){return ppDesignatedReviewer() && mfNormalWrite();}
+  function rdSelfMaster(){
+   let root=get(ppRoot()).data;
+   return ppMaster() && root.reviewMode=='MASTER_SELF' && root.actorUid==request.auth.uid && root.reviewerUid==request.auth.uid;
+  }
+  function rdPublisher(){return mfNormalWrite() && (rdSelfMaster() || ppDesignatedReviewer());}
+  // No reviewer designation document or new account is required for the
+  // already registered owner. Review is create-only and pinned to the exact
+  // envelope; link/open recheck activity, epoch and current versions.
+  function rdSelfReview(day,key,v){
+   let a=get(rdEnvelope(day)).data;
+   return rdSelfMaster() && v.keys().hasOnly(['envelope','actorUid','reviewerUid','approvedAt']) &&
+    v.actorUid==request.auth.uid && v.reviewerUid==request.auth.uid && a.sourceMode=='MASTER_REGISTERED' &&
+    a.preparedBy==request.auth.uid && v.envelope==a && key==ppDayReviewKey(a) && a.binding.day==day &&
+    a.binding.preparedOnly==true && a.binding.independentAppointmentsRequired==true &&
+    request.time<a.binding.dayStart+duration.value(1,'d') && !exists(dayPath(day)) &&
+    v.approvedAt==request.time && rdReviewCurrent(a);
+  }
+  match /phonePreparationDayReviews/{day}/versions/{key}{allow create: if mfNormalWrite() && rdSelfReview(day,key,request.resource.data);}
+  match /people/{p}{allow get: if mfNormalRead() && rdSelfMaster();}
   function rdReady(a,d){
    let p=a.binding;
    return a.keys().hasOnly(['binding','appointmentRevision','appointmentOperation','sourceMode','preparedBy','talkSha','talkRevision','schema']) &&
@@ -55,7 +73,7 @@ export function registeredDayPublicationRules(){
    let approval=get(ppDayReviewPath(day,a)).data;
    let e=get(ppEpoch()).data;
    let g=get(ppGate()).data;
-   return a.sourceMode=='MASTER_REGISTERED' && a.preparedBy==request.auth.uid && approval.actorUid==request.auth.uid && approval.reviewerUid!=request.auth.uid && approval.envelope==a &&
+   return a.sourceMode=='MASTER_REGISTERED' && a.preparedBy==request.auth.uid && approval.actorUid==request.auth.uid && safeId(approval.reviewerUid) && approval.envelope==a &&
     p==a.binding && p.day==day && p.preparedOnly==true && p.independentAppointmentsRequired==true &&
     request.time<p.dayStart+duration.value(1,'d') && !existsAfter(dayPath(day)) &&
     rdReviewCurrent(a) && e.schema=='spark-membership-epoch-v1' && e.version==p.membershipEpoch &&
@@ -83,7 +101,7 @@ export function registeredDayPublicationRules(){
    // object are immutable on this path. The typed update grant requires the
    // absent physical head. Exact link/review established their content.
    return request.auth!=null && a.sourceMode=='MASTER_REGISTERED' && p==a.binding && approval.envelope==a &&
-    approval.actorUid==a.preparedBy && approval.reviewerUid!=approval.actorUid && a.appointmentRevision==0 && a.appointmentOperation==null &&
+    approval.actorUid==a.preparedBy && safeId(approval.reviewerUid) && a.appointmentRevision==0 && a.appointmentOperation==null &&
     t.sha256==a.talkSha && t.revision==a.talkRevision && t.source_sha256==p.fullSourceSha && t.source_revision==p.fullSourceRevision &&
     idle(g) && g.version==p.activityVersion && !exists(rv(p.meetingId,p.revisionId)) && v.state=='OPEN' && v.projected_source_receipt_id==p.receiptId &&
     pin=={'schema':'atasst-meeting-appointment-pin-lab-v1','day':day,'meetingId':p.meetingId,'sourceSha':p.fullSourceSha,'sourceRevision':p.fullSourceRevision,'talkRevision':t.revision,'membershipEpoch':p.membershipEpoch,'revision':0,'lastOperationId':null};
