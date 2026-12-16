@@ -79,7 +79,26 @@ test('single MASTER eight-input initialization, protected receipt, exact recover
    assert.equal((await get('sourceImportBatches',plan.sourceRaw.sha256)).payload_json,plan.sourceRaw.payload_json);
    await assert.rejects(reference.workflow.saveReference(next,{sha256:before.sourceState.sha256,revision:before.sourceRevision}),/STALE_REFERENCE_BASE/);
    await env.withSecurityRulesDisabled(async c=>{const d=c.firestore(),read=async(...p)=>(await sdk.getDocFromServer(sdk.doc(d,...p))).data();assert.deepEqual(await read('people','p1'),linked);assert.deepEqual(await read('userAccounts','u1'),account);assert.equal((await read('personGroupMemberships','h1')).change_reason,'initial master reviewed inventory');});
-   console.log('INITIAL_ONLY_REGISTRATION_PRESERVED_ACCOUNT_AND_BLOCKED_UNRELATED_WRITES');
+   // New talk-only change against the same real initialization/rebind chain.
+   const newInput={...talk,topics:[],assignments:[{...talk.assignments[0],topic_number:2}]};
+   const rejected=await reference.workflow.previewOfficialTalk(newInput,{decide:()=>false});
+   assert.equal(rejected.talkChanged,false);
+   const reviewed=await reference.workflow.previewOfficialTalk(newInput,{decide:()=>true});
+   assert.equal(reviewed.talkChanged,true);
+   const savedTalk=await reference.workflow.commitWeekend(reviewed.token,{confirmed:true});
+   assert.equal(savedTalk.sourceRevision,4);assert.equal(savedTalk.talkRevision,after.talkRevision+1);
+   const talkAfter=await reference.reader.load();
+   assert.equal(talkAfter.sourceState.sha256,next.sha256);
+   assert.equal(talkAfter.talk.assignments[0].topic_number,2);
+   assert.equal(talkAfter.talk.history.length,2);
+   assert.equal(talkAfter.talk.history[0].topic_number,1);
+   assert.equal((await get('publicTalkVersionBatches',before.talkSha)).payload_json,plan.talkRaw.payload_json);
+   assert.equal((await get('publicTalkCommitEvents',String(savedTalk.talkRevision))).schema,'atasst-weekend-commit-v1');
+   await assertFails(sdk.updateDoc(ref('publicTalkVersionBatches',before.talkSha),{payload_json:'tampered'}));
+   await assertFails(sdk.updateDoc(ref('publicTalkState','current'),{revision:savedTalk.talkRevision+1}));
+   await assertFails(sdk.setDoc(ref('publicTalkVersionBatches','a'.repeat(64)),{schema:'atasst-public-talk-v1',sha256:'a'.repeat(64),catalog_sha256:plan.talkRaw.catalog_sha256,payload_json:'tampered',created_by:'u1',created_at:sdk.serverTimestamp()}));
+   assert.equal((await recreated.load()).progress.ready,true);
+   console.log('INITIAL_AND_TALK_REBIND_PRESERVED_HISTORY');
   }
  }finally{await env.cleanup();}
 });
