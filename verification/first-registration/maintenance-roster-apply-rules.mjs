@@ -1,8 +1,8 @@
 // Isolated A increment 3. Exactly one fixed typed destination per cursor
 // advancement; normal readers/writers remain fenced. No publication or release.
 import {maintenanceFenceRules} from './maintenance-fence-rules.mjs';
-export function maintenanceRosterApplyRules(){
- const s=maintenanceFenceRules(),anchor='  function mfAuthority(){';
+export function maintenanceRosterApplyRules(options={}){
+ const s=maintenanceFenceRules(options),anchor='  function mfAuthority(){';
  if(s.split(anchor).length!==2)throw Error('ROSTER_APPLY_RULES_ANCHOR');
  return s.replace(anchor,()=>`
   function raState(j){return /databases/$(database)/documents/maintenanceRosterState/$(j);}

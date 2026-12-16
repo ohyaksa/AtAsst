@@ -1,8 +1,9 @@
 // Approved A, increment 1. Wrap every existing non-deny allow clause, in
 // both database scopes. Do NOT combine the failed giant atomic roster rules.
 import {masterFirstRegistrationRules} from './master-first-registration-rules.mjs';
-export function maintenanceFenceRules(){
- let s=masterFirstRegistrationRules(),count=0;
+import {postRegistrationMembershipRules} from './post-registration-membership-rules.mjs';
+export function maintenanceFenceRules({narrow=false}={}){
+ let s=narrow?postRegistrationMembershipRules():masterFirstRegistrationRules(),count=0;
  // Rules clauses are semicolon-terminated; current generated base uses no
  // semicolons in allow expressions. Mixed read/write non-deny clauses fail closed.
  s=s.replace(/\ballow\s+([a-z,\s]+):\s*if\s+([^;]+);/g,(all,verbs,cond)=>{
@@ -11,7 +12,7 @@ export function maintenanceFenceRules(){
   if(!reads&&!writes)throw Error('MAINTENANCE_MIXED_ALLOW '+verbs);
   count++;return 'allow '+verbs+': if '+(reads?'mfNormalRead()':'mfNormalWrite()')+' && ('+cond+');';
  });
- if(count<70)throw Error('MAINTENANCE_RULE_COVERAGE');
+ if(count<(narrow?30:70))throw Error('MAINTENANCE_RULE_COVERAGE');
  let scopes=0;
  s=s.replace(/match \/databases\/\{(database|db)\}\/documents\s*\{/g,(m,v)=>{
   scopes++;
@@ -23,6 +24,12 @@ export function maintenanceFenceRules(){
  });
  if(scopes!==2)throw Error('MAINTENANCE_SCOPE_COUNT');
  const anchor='  function mfAuthority(){';
+ if(narrow){
+  if(s.includes('function idle(')||s.includes('function talkEventPath('))throw Error('NARROW_HELPER_CONFLICT');
+  s=s.replace(anchor,()=>`  function idle(g){return g.schema=='spark-source-activity-v1' && g.version is int && g.version>=0 && g.active_meeting_id==null && g.active_revision_id==null;}
+  function talkEventPath(v){return nrEvent(v);}
+`+anchor);
+ }
  if(s.split(anchor).length!==2)throw Error('MAINTENANCE_ANCHOR');
  return s.replace(anchor,()=>`
   function mfJobPath(j){return /databases/$(database)/documents/maintenanceJobs/$(j);}

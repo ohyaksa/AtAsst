@@ -1,8 +1,8 @@
 // A increment 4: dedicated publication/receipt grants behind common fence.
 // No ordinary Rules route is reopened until exact immutable receipt and epoch.
 import {maintenanceRosterApplyRules} from './maintenance-roster-apply-rules.mjs';
-export function maintenanceRosterPublicationRules(){
- const s=maintenanceRosterApplyRules(),anchor='  function mfAuthority(){';
+export function maintenanceRosterPublicationRules(options={}){
+ const s=maintenanceRosterApplyRules(options),anchor='  function mfAuthority(){';
  if(s.split(anchor).length!==2)throw Error('ROSTER_PUBLICATION_ANCHOR');
  return s.replace(anchor,()=>`
   function rpReceipt(j){return /databases/$(database)/documents/maintenanceRosterReceipts/$(j);}
