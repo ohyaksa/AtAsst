@@ -56,5 +56,24 @@ export function maintenanceRosterPublicationRules(options={}){
  if(!options.narrow)return combined;
  // Ordinary reads must not evaluate recovery-only document lookups in IDLE
  // or before the first fence exists. Preserve every recovery predicate.
- return combined.replace(/allow get: if (raTargetRead|rpRead|rpTyped)\(/g,'allow get: if !mfNormalRead() && $1(');
+ let out=combined.replace(/allow get: if (raTargetRead|rpRead|rpTyped)\(/g,'allow get: if !mfNormalRead() && $1(');
+ // Dispatch all dedicated write grants before evaluating recovery arguments.
+ // They are already restricted to non-IDLE phases by their own predicates.
+ const recovery= /allow (create|update|create,update): if (raTargetWrite|rpSource|rpTalk|rpBatch|rpPublishing|rpEpoch|rpIssue)\(/g;
+ let routed=0;
+ out=out.replace(recovery,(_,verbs,fn)=>{routed++;return 'allow '+verbs+': if !mfNormalRead() && '+fn+'(';});
+ if(routed!==11)throw Error('NARROW_RECOVERY_DISPATCH '+routed);
+ // Initialization is impossible once a bootstrap cursor exists. Test that
+ // before the expensive approval/path reads, retaining their original checks.
+ out=out.replace(/allow update: if mfNormalWrite\(\) && \(mfSourceTransition\(/g,'allow update: if mfNormalWrite() && (!exists(ppCursor()) && !exists(ppRoot()) && mfSourceTransition(');
+ out=out.replace(/allow create: if mfNormalWrite\(\) && \(mfBatch\(/g,'allow create: if mfNormalWrite() && (!exists(ppCursor()) && !exists(ppRoot()) && mfBatch(');
+ const oldLegacy='(master() && !existsAfter(ppRoot()) &&';
+ if(out.split(oldLegacy).length!==3)throw Error('NARROW_LEGACY_DISPATCH');
+ out=out.split(oldLegacy).join('(!exists(ppCursor()) && master() && !existsAfter(ppRoot()) &&');
+ // A completed bootstrap also requires hash validation if the authority
+ // document is absent in an isolated pre-seeded fixture or damaged DB.
+ const oldHash='(!existsAfter(ppRoot()) || ppHash(request.resource.data.payload_json)==digest)';
+ if(out.split(oldHash).length!==2)throw Error('NARROW_HASH_DISPATCH');
+ out=out.replace(oldHash,'((!exists(ppCursor()) && !existsAfter(ppRoot())) || ppHash(request.resource.data.payload_json)==digest)');
+ return out;
 }

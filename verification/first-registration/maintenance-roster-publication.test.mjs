@@ -74,11 +74,13 @@ test('A complete roster publication: materialized transfer and registration, sou
  assert.equal((await get('sourceImportBatches/'+add.next.sourceRaw.sha256)).created_by,'old-master');
  assert.equal((await get('publicTalkCommitEvents/3')).operation_id,add.operationId);
  // Verify normal source/talk rebind resumes after the maintenance receipt.
+ console.log('NARROW registration released; ordinary reference resume');
  const fresh=await reference.reader.load(),changed=structuredClone(fresh.source);
  changed.vehicles.push({person_id:'p2',plate_last4:'4321',color:'흰색',vehicle_type:'SUV',manufacturer:'현대',model:'합성',source_date:''});
  const updated=await a.envelope(changed);
  const resumed=await reference.workflow.saveReference(updated,{sha256:fresh.sourceState.sha256,revision:fresh.sourceRevision});
  assert.equal(resumed.revision,4);
+ console.log('NARROW ordinary reference resumed');
  assert.equal((await reference.reader.load()).talkSha,tr.sha256);
  assert.equal((await membership.inspect('p2')).person.display_name,'합성 신규');
  await env.withSecurityRulesDisabled(async c=>{const d=c.firestore(),read=async p=>(await sdk.getDocFromServer(sdk.doc(d,p))).data();assert.deepEqual(await read('people/p1'),linked);assert.deepEqual(await read('userAccounts/u1'),acct);assert.equal((await sdk.getDocsFromServer(sdk.collection(d,'userAccounts'))).size,1);assert.equal((await read('maintenanceRosterReceipts/'+move.operationId)).membershipEpoch,1);assert.equal((await read('maintenanceRosterReceipts/'+add.operationId)).membershipEpoch,2);});
