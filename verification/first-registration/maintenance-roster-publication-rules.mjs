@@ -4,7 +4,7 @@ import {maintenanceRosterApplyRules} from './maintenance-roster-apply-rules.mjs'
 export function maintenanceRosterPublicationRules(options={}){
  const s=maintenanceRosterApplyRules(options),anchor='  function mfAuthority(){';
  if(s.split(anchor).length!==2)throw Error('ROSTER_PUBLICATION_ANCHOR');
- return s.replace(anchor,()=>`
+ const combined=s.replace(anchor,()=>`
   function rpReceipt(j){return /databases/$(database)/documents/maintenanceRosterReceipts/$(j);}
   function rpJob(){return get(mfJobPath(raFence().jobId)).data;}
   function rpOwned(f,c){return request.auth!=null && f.actorUid==request.auth.uid && f.jobId==c.jobId && c.actorUid==request.auth.uid && c.next==5 && f.phase in ['APPLYING','VERIFYING'];}
@@ -53,4 +53,8 @@ export function maintenanceRosterPublicationRules(options={}){
   match /attendanceParticipants/{p}/groupMemberships/{m}{allow get: if rpTyped(raProj(p,m));}
   match /personMembershipControls/{p}{allow get: if rpTyped(raCtrl(p));}
  `+anchor);
+ if(!options.narrow)return combined;
+ // Ordinary reads must not evaluate recovery-only document lookups in IDLE
+ // or before the first fence exists. Preserve every recovery predicate.
+ return combined.replace(/allow get: if (raTargetRead|rpRead|rpTyped)\(/g,'allow get: if !mfNormalRead() && $1(');
 }

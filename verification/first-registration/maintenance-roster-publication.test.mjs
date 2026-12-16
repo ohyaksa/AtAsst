@@ -40,8 +40,11 @@ test('A complete roster publication: materialized transfer and registration, sou
  const reference=createMasterReferenceCandidate(common),membership=createMasterMembershipCandidate(common);let seq=0;
  const writer=createRosterLifecycleWriter({...common,referenceReader:reference.reader,membershipReader:membership,operationId:()=> 'life'+(++seq)});
  const fence=createMaintenanceFenceCandidate(common),apply=()=>createRosterApplyCandidate(common),pub=()=>createRosterPublicationCandidate(common);
+ console.log('NARROW ordinary preview start');
  const move=await writer.preview({kind:'TRANSFER_CURRENT_GROUP',personId:'p1',groupId:'g2',membershipId:'m2',effectiveDate:today,reason:'합성 이동'});
+ console.log('NARROW ordinary preview complete');
  await fence.acquire(move,{confirmed:true});
+ console.log('NARROW fence acquired');
  // Newly composed ordinary reference and membership paths must be fenced.
  await assertFails(sdk.getDocFromServer(ref('sourceImportState/current')));
  await assertFails(sdk.getDocFromServer(ref('publicTalkState/current')));
@@ -49,7 +52,7 @@ test('A complete roster publication: materialized transfer and registration, sou
  await assertFails(sdk.getDocsFromServer(sdk.query(sdk.collection(db,'groups'),sdk.limit(151))));
  await assertFails(sdk.updateDoc(ref('sourceImportState/current'),{revision:2}));
  await assertFails(sdk.updateDoc(ref('sparkMembershipEpoch/current'),{version:1,last_correction_id:'forged'}));
- await apply().start({confirmed:true});await apply().advance({maxSteps:2});
+ await apply().start({confirmed:true});console.log('NARROW applying');await apply().advance({maxSteps:2});
  await assert.rejects(pub().publish({confirmed:true}),/STEPS_INCOMPLETE/);
  await apply().advance({maxSteps:3});
  console.log('A transfer: five typed steps complete');const published=await pub().publish({confirmed:true});assert.equal(published.phase,'VERIFYING');
