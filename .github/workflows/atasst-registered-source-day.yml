@@ -6,6 +6,7 @@ on:
       - 'attendance-projected-day-provision-candidate.mjs'
       - 'attendance-lifecycle-workflow-candidate.mjs'
       - 'verification/first-registration/registered-day-publication-rules.mjs'
+      - 'verification/first-registration/registered-operation-rules.mjs'
       - 'attendance-phone-projection-review-candidate.mjs'
       - 'attendance-phone-preparation-candidate.mjs'
       - 'verification/first-registration/registered-source-day.test.mjs'

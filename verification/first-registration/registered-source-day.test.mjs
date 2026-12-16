@@ -10,7 +10,7 @@ const require=createRequire(new URL('../attendance-draft-010/package.json',impor
 const {initializeTestEnvironment,assertFails}=require('@firebase/rules-unit-testing');
 const sdk=require('firebase/firestore');
 import '../../real-source-103.js';import '../../source-intake-105.js';
-import {adminMode3Rules} from './admin-mode3-rules.mjs';
+import {registeredOperationRules} from './registered-operation-rules.mjs';
 import {createAdminAttendanceReadCandidate} from '../../atasst-admin-attendance-read-candidate.mjs';
 import {createAdminMode1Candidate} from '../../atasst-admin-mode1-candidate.mjs';
 import {createAdminMode2Candidate,createAdminMode3Candidate} from '../../atasst-admin-mode2-candidate.mjs';
@@ -25,7 +25,7 @@ import {emptyTalkState} from '../../public-talk-db-candidate.mjs';
 const project='demo-atasst-draft-010';
 test('direct registered source day candidate without physical reference store',async()=>{
  if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');
- const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:adminMode3Rules()}});
+ const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:registeredOperationRules()}});
  try{
  const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),uid='u1',a=AtSourceIntake105;
  const person={person_id:'p1',display_name:'합성 성원',gender:'남자',group_id:'g1',group_name:'시험1',source_group_history:{},source_attendee_type:''};
@@ -83,6 +83,10 @@ test('direct registered source day candidate without physical reference store',a
  await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await sdk.updateDoc(sdk.doc(d,'sparkMembershipEpoch/current'),{version:1});});
  await assertFails(prep.prepareDay(today));
  await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await sdk.updateDoc(sdk.doc(d,'sparkMembershipEpoch/current'),{version:0});});
+ const reference=createMasterReferenceCandidate(common);
+ const freshReference=await reference.reader.load(),vehicleUpdate=structuredClone(freshReference.source);
+ vehicleUpdate.vehicles.push({person_id:'p1',plate_last4:'4321',color:'흰색',vehicle_type:'SUV',manufacturer:'현대',model:'합성',source_date:''});
+ const updatedRaw=await a.envelope(vehicleUpdate);
  const opener=createAttendanceLifecycleWorkflow({db,sdk,session,canMutate:()=>true,enabled:true,registeredSource:true});
  const openView=await opener.inspectProjectedApproval(today);assert.equal(openView.receiptId,saved.receiptId);
  const args={meetingDate:today,meetingType:openView.meetingType,selectedModes:[1,2,3],expectedReceiptId:openView.receiptId,expectedFullSourceSha:openView.fullSourceSha,expectedFullSourceRevision:openView.fullSourceRevision,expectedAppointmentPin:openView.appointmentPin};
@@ -107,6 +111,8 @@ test('direct registered source day candidate without physical reference store',a
  assert.equal(await get('attendanceMeetingDays/'+today),undefined);assert.equal(await get('attendanceAppointmentPinsLab/'+today),undefined);
  console.log('REGISTERED_DAY_OPEN_NEGATIVE_GUARDS_PASS');
  const opened=await opener.provision({...args,projectedApproval:true},{confirmed:true});assert.equal(opened.state,'OPEN');assert.equal((await get('attendanceMeetings/meeting-'+today+'/attendanceRevisions/rev-1')).state,'OPEN');assert.deepEqual((await get('attendanceAppointmentPinsLab/'+today)),openView.appointmentPin);assert.equal((await get('sparkSourceActivity/current')).active_meeting_id,opened.meetingId);
+ await assert.rejects(reference.workflow.saveReference(updatedRaw,{sha256:freshReference.sourceState.sha256,revision:freshReference.sourceRevision}));
+ assert.equal((await readSource()).sha256,raw.sha256);
  // New integration coverage: the actual lifecycle workflow must connect
  // the immutable projected input, not the mutable full registration source.
  const pinned=await opener.pinnedInput(opened);assert.equal(pinned.sourceSha,candidate.batch.sha256);assert.equal(pinned.source.people[0].person_id,'p1');
@@ -160,5 +166,19 @@ test('direct registered source day candidate without physical reference store',a
  assert.equal(corrected.official,true);assert.equal(corrected.totals.total,0);
  assert.deepEqual(await get(oldPath),oldRecord);assert.equal((await resumed.readOfficial(today)).revisionId,'rev-2');
  console.log('REGISTERED_DAY_REOPEN_RECLOSE_PRESERVED_FIRST_OFFICIAL');
+ // Cross-domain boundary: ordinary source rebind only after final close.
+ const savedRef=await reference.workflow.saveReference(updatedRaw,{sha256:freshReference.sourceState.sha256,revision:freshReference.sourceRevision});
+ assert.equal(savedRef.revision,2);const current=await reference.reader.load();
+ assert.equal(current.sourceState.sha256,updatedRaw.sha256);assert.equal(current.talkSha,tr.sha256);
+ assert.equal(current.talkRevision,2);assert.deepEqual(await get(oldPath),oldRecord);
+ assert.equal((await resumed.readOfficial(today)).totals.total,0);
+ // A fully coupled historical restore is still not an ordinary edit.
+ const restore=sdk.writeBatch(db),oldSource=await get('sourceImportState/current'),oldTalk=await get('publicTalkState/current'),activity=await get('sparkSourceActivity/current');
+ restore.set(ref('sourceImportState/current'),{sha256:raw.sha256,revision:3,updated_by:uid,updated_at:sdk.serverTimestamp()});
+ restore.set(ref('publicTalkState/current'),{...oldTalk,revision:3,source_sha256:raw.sha256,source_revision:3,updated_at:sdk.serverTimestamp()});
+ restore.set(ref('sourceRestoreEvents/3'),{schema:'spark-source-restore-v1',previous_sha256:oldSource.sha256,sha256:raw.sha256,revision:3,actor:uid,at:sdk.serverTimestamp(),operation_id:'blocked-restore',reason:'test'});
+ restore.set(ref('publicTalkCommitEvents/3'),{schema:'atasst-reference-rebind-v1',previous_source_sha256:oldSource.sha256,previous_source_revision:2,source_sha256:raw.sha256,source_revision:3,previous_talk_sha256:oldTalk.sha256,previous_talk_revision:2,talk_sha256:oldTalk.sha256,talk_revision:3,activity_version:activity.version,operation_id:'blocked-restore',actor:uid,at:sdk.serverTimestamp()});
+ await assertFails(restore.commit());assert.equal((await readSource()).sha256,updatedRaw.sha256);
+ console.log('REGISTERED_OPERATION_CROSS_DOMAIN_PASS');
  }finally{await env.cleanup();}
 });
