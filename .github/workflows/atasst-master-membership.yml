@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'verification/first-registration/master-membership.test.mjs'
+      - 'verification/first-registration/post-registration-membership-rules.mjs'
       - '.github/workflows/atasst-master-membership.yml'
       - 'atasst-master-membership-candidate.mjs'
 permissions:

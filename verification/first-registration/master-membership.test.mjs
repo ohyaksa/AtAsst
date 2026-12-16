@@ -2,16 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 const require=createRequire(new URL('../attendance-draft-010/package.json',import.meta.url));
-const {initializeTestEnvironment}=require('@firebase/rules-unit-testing');
+const {initializeTestEnvironment,assertFails}=require('@firebase/rules-unit-testing');
 const sdk=require('firebase/firestore');
 import '../../real-source-103.js';
 import '../../source-intake-105.js';
-import {masterFirstRegistrationRules} from './master-first-registration-rules.mjs';
+import {postRegistrationMembershipRules} from './post-registration-membership-rules.mjs';
 import {createMasterMembershipCandidate} from '../../atasst-master-membership-candidate.mjs';
 const project='demo-atasst-draft-010';
 test('MASTER historical membership UI service: verified A/B correction, immutable attendance and stale plan rejection',async()=>{
  if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');
- const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:masterFirstRegistrationRules()}});
+ const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:postRegistrationMembershipRules()}});
  try{
  const today='2026-12-09',a=globalThis.AtSourceIntake105,uid='u1',person={person_id:'p1',display_name:'합성 성원',gender:'남자',group_id:'g2',group_name:'시험 집단2',source_group_history:{},source_attendee_type:''};
  const raw=await a.envelope({...a.blankInitialSource(),people:[person],seats:['left','center','right'].map((kind,i)=>({seat_id:'s'+i,kind,label:'S'+i,source_row:1,source_col:i+1,source_col_span:1})),meeting_dates:[]});
@@ -34,12 +34,20 @@ test('MASTER historical membership UI service: verified A/B correction, immutabl
  const db=env.authenticatedContext(uid,{firebase:{sign_in_provider:'google.com'},auth_time:Math.floor(Date.now()/1000)}).firestore();
  const get=async p=>(await sdk.getDocFromServer(sdk.doc(db,p))).data(),readSource=async()=>{const p=await get('sourceImportState/current'),r=await get('sourceImportBatches/'+p.sha256);return {sha256:p.sha256,revision:p.revision,raw:r,data:await AtRealSource103.decode(r)}};
  let seq=0;const client=createMasterMembershipCandidate({db,sdk,session:()=>({uid,same:()=>true}),readSource,today:()=>today,operationId:()=> 'corr'+(++seq),enabled:true});
+ const guest=env.unauthenticatedContext().firestore();
+ await assertFails(sdk.getDocFromServer(sdk.doc(guest,'personGroupMemberships','h1')));
+ await assertFails(sdk.updateDoc(sdk.doc(db,'sparkMembershipEpoch','current'),{version:1,last_correction_id:'forged'}));
+ await assertFails(sdk.updateDoc(sdk.doc(db,'userAccounts','u1'),{role:'ADMIN'}));
  assert.deepEqual((await client.people()).map(p=>p.person_id),['p1']);
  const view=await client.inspect('p1');assert.equal(view.rows.length,2);
  assert.throws(()=>client.preview(view,{kind:'GROUP_REASSIGNMENT',membershipId:'h2',groupId:'g3',reason:'not closed'}),/MEMBER_CLOSED_INTERVAL_REQUIRED/);
  const plan=client.preview(view,{kind:'GROUP_REASSIGNMENT',membershipId:'h1',groupId:'g3',reason:'historical correction'});assert.equal(plan.after[0].group_id,'g3');
  await assert.rejects(client.save(plan),/MEMBER_CONFIRMATION_REQUIRED/);
  const altered=structuredClone(plan);altered.after[0].group_id='g2';await assert.rejects(client.save(altered,{confirmed:true}),/MEMBER_STALE_OR_CHANGED_PLAN/);
+ // Active attendance blocks correction; no replay of a stale preview.
+ await env.withSecurityRulesDisabled(c=>sdk.updateDoc(sdk.doc(c.firestore(),'sparkSourceActivity','current'),{active_meeting_id:'busy',active_revision_id:'rev-1'}));
+ await assert.rejects(client.save(plan,{confirmed:true}),/MEMBER_STATE_NOT_READY/);
+ await env.withSecurityRulesDisabled(c=>sdk.updateDoc(sdk.doc(c.firestore(),'sparkSourceActivity','current'),{active_meeting_id:null,active_revision_id:null}));
  const result=await client.save(plan,{confirmed:true});assert.equal(result.view.membershipEpoch,1);assert.equal(result.view.rows[0].group_id,'g3');
  await assert.rejects(client.save(plan,{confirmed:true}),/MEMBER_STALE_OR_CHANGED_PLAN/);
  const boundary=client.preview(result.view,{kind:'PERIOD_BOUNDARY_ADJUSTMENT',membershipId:'h1',boundary:'2023-02-01',reason:'verified boundary'});
