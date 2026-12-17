@@ -6,7 +6,7 @@ const {initializeTestEnvironment,assertFails}=require('@firebase/rules-unit-test
 const sdk=require('firebase/firestore');
 import {masterFirstRegistrationRules} from './master-first-registration-rules.mjs';
 import {createMasterReferenceCandidate} from '../../atasst-master-reference-candidate.mjs';
-import {initialRegistrationOnlyRules} from './initial-registration-only-rules.mjs';
+import {registeredOperationRules} from './registered-operation-rules.mjs';
 const initialOnly=process.env.ATASST_INITIAL_ONLY==='1';
 import {previewFirstRegistration} from '../../atasst-first-registration-candidate.mjs';
 import {createFirstRegistrationPhoneReader} from '../../atasst-first-registration-phone-candidate.mjs';
@@ -14,7 +14,7 @@ import {prepareMasterFirstRegistration,createMasterFirstRegistrationCandidate} f
 const project='demo-atasst-draft-010';
 test('single MASTER eight-input initialization, protected receipt, exact recovery and materialization',async()=>{
  if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');
- const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:initialOnly?initialRegistrationOnlyRules():masterFirstRegistrationRules()}});
+ const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:initialOnly?registeredOperationRules():masterFirstRegistrationRules()}});
  try{
   await env.clearFirestore();
   const a=globalThis.AtSourceIntake105,day='2027-01-10',person={person_id:'p1',display_name:'합성 성원',gender:'남자',group_id:'g1',group_name:'시험 집단',source_group_history:{},source_attendee_type:''};
@@ -98,7 +98,7 @@ test('single MASTER eight-input initialization, protected receipt, exact recover
    await assertFails(sdk.updateDoc(ref('publicTalkState','current'),{revision:savedTalk.talkRevision+1}));
    await assertFails(sdk.setDoc(ref('publicTalkVersionBatches','a'.repeat(64)),{schema:'atasst-public-talk-v1',sha256:'a'.repeat(64),catalog_sha256:plan.talkRaw.catalog_sha256,payload_json:'tampered',created_by:'u1',created_at:sdk.serverTimestamp()}));
    assert.equal((await recreated.load()).progress.ready,true);
-   console.log('INITIAL_AND_TALK_REBIND_PRESERVED_HISTORY');
+   console.log('REGISTERED_OPERATION_ACTUAL_INITIAL_AND_TALK_REBIND_PRESERVED_HISTORY');
   }
  }finally{await env.cleanup();}
 });

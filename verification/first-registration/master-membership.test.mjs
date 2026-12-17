@@ -6,12 +6,12 @@ const {initializeTestEnvironment,assertFails}=require('@firebase/rules-unit-test
 const sdk=require('firebase/firestore');
 import '../../real-source-103.js';
 import '../../source-intake-105.js';
-import {postRegistrationMembershipRules} from './post-registration-membership-rules.mjs';
+import {registeredOperationRules} from './registered-operation-rules.mjs';
 import {createMasterMembershipCandidate} from '../../atasst-master-membership-candidate.mjs';
 const project='demo-atasst-draft-010';
 test('MASTER historical membership UI service: verified A/B correction, immutable attendance and stale plan rejection',async()=>{
  if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');
- const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:postRegistrationMembershipRules()}});
+ const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:registeredOperationRules()}});
  try{
  const today='2026-12-09',a=globalThis.AtSourceIntake105,uid='u1',person={person_id:'p1',display_name:'합성 성원',gender:'남자',group_id:'g2',group_name:'시험 집단2',source_group_history:{},source_attendee_type:''};
  const raw=await a.envelope({...a.blankInitialSource(),people:[person],seats:['left','center','right'].map((kind,i)=>({seat_id:'s'+i,kind,label:'S'+i,source_row:1,source_col:i+1,source_col_span:1})),meeting_dates:[]});
@@ -54,6 +54,7 @@ test('MASTER historical membership UI service: verified A/B correction, immutabl
  const second=await client.save(boundary,{confirmed:true});assert.equal(second.view.membershipEpoch,2);assert.equal(second.view.rows[0].valid_to,'2023-02-01');assert.equal(second.view.rows[1].valid_from,'2023-02-01');
  assert.equal((await get('membershipCorrectionAudits/'+boundary.operationId)).result_status,'APPLIED');
  assert.equal((await readSource()).sha256,raw.sha256);
- await env.withSecurityRulesDisabled(async c=>assert.equal((await sdk.getDocFromServer(sdk.doc(c.firestore(),'attendanceMeetings/historical'))).data().snapshot,'keep'));
+ assert.equal((await get('attendanceMeetings/historical')).snapshot,'keep');
+ console.log('REGISTERED_OPERATION_MEMBERSHIP_A_B_PRESERVED_ATTENDANCE');
  }finally{await env.cleanup();}
 });

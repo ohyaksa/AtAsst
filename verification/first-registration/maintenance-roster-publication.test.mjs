@@ -5,7 +5,7 @@ const require=createRequire(new URL('../attendance-draft-010/package.json',impor
 const {initializeTestEnvironment,assertFails}=require('@firebase/rules-unit-testing');
 const sdk=require('firebase/firestore');
 import '../../real-source-103.js';import '../../source-intake-105.js';
-import {maintenanceRosterPublicationRules} from './maintenance-roster-publication-rules.mjs';
+import {registeredOperationRules} from './registered-operation-rules.mjs';
 import {createMaintenanceFenceCandidate} from '../../atasst-maintenance-fence-candidate.mjs';
 import {createRosterPublicationCandidate} from '../../atasst-roster-publication-candidate.mjs';
 import {createRosterApplyCandidate} from '../../atasst-roster-apply-candidate.mjs';
@@ -17,7 +17,7 @@ import {emptyTalkState} from '../../public-talk-db-candidate.mjs';
 const project='demo-atasst-draft-010';
 test('A complete roster publication: materialized transfer and registration, source/talk/epoch and release, resume VERIFYING',async()=>{
  if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==project)throw Error('DEMO_ONLY');
- const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:maintenanceRosterPublicationRules({narrow:true})}});
+ const env=await initializeTestEnvironment({projectId:project,firestore:{host:'127.0.0.1',port:8080,rules:registeredOperationRules()}});
  try{
  const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),uid='u1',a=AtSourceIntake105;
  const person={person_id:'p1',display_name:'합성 성원',gender:'남자',group_id:'g1',group_name:'시험1',source_group_history:{},source_attendee_type:''};
@@ -46,6 +46,7 @@ test('A complete roster publication: materialized transfer and registration, sou
  await fence.acquire(move,{confirmed:true});
  console.log('NARROW fence acquired');
  // Newly composed ordinary reference and membership paths must be fenced.
+ await assertFails(sdk.getDocFromServer(ref('attendanceMeetings/historical')));
  await assertFails(sdk.getDocFromServer(ref('sourceImportState/current')));
  await assertFails(sdk.getDocFromServer(ref('publicTalkState/current')));
  await assertFails(sdk.getDocFromServer(ref('personGroupMemberships/m1')));
@@ -63,8 +64,7 @@ test('A complete roster publication: materialized transfer and registration, sou
  assert.equal((await membership.inspect('p1')).person.group_id,'g2');
  const actual=await reference.reader.load();assert.equal(actual.source.people[0].group_id,'g2');assert.equal(actual.talkSha,tr.sha256);
  assert.equal((await get('sourceImportBatches/'+raw.sha256)).payload_json,raw.payload_json);
- await assertFails(sdk.getDocFromServer(ref('attendanceMeetings/historical')));
- await env.withSecurityRulesDisabled(async c=>assert.equal((await sdk.getDocFromServer(sdk.doc(c.firestore(),'attendanceMeetings/historical'))).data().snapshot,'keep'));
+ assert.equal((await get('attendanceMeetings/historical')).snapshot,'keep');
  console.log('A transfer: released and readback confirmed');const add=await writer.preview({kind:'REGISTER_PERSON',personId:'p2',groupId:'g1',membershipId:'m3',effectiveDate:today,reason:'합성 등록',displayName:'합성 신규',gender:'여자',attendeeType:''});
  await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();await sdk.setDoc(sdk.doc(d,'sourceImportBatches/'+add.next.sourceRaw.sha256),{...add.next.sourceRaw,created_by:'old-master',created_at:stamp});});
  await fence.acquire(add,{confirmed:true});await apply().start({confirmed:true});await apply().advance({maxSteps:5});
@@ -80,7 +80,7 @@ test('A complete roster publication: materialized transfer and registration, sou
  const updated=await a.envelope(changed);
  const resumed=await reference.workflow.saveReference(updated,{sha256:fresh.sourceState.sha256,revision:fresh.sourceRevision});
  assert.equal(resumed.revision,4);
- console.log('NARROW ordinary reference resumed');
+ console.log('REGISTERED_OPERATION_ROSTER_RELEASED_ORDINARY_REFERENCE_RESUMED');
  assert.equal((await reference.reader.load()).talkSha,tr.sha256);
  assert.equal((await membership.inspect('p2')).person.display_name,'합성 신규');
  await env.withSecurityRulesDisabled(async c=>{const d=c.firestore(),read=async p=>(await sdk.getDocFromServer(sdk.doc(d,p))).data();assert.deepEqual(await read('people/p1'),linked);assert.deepEqual(await read('userAccounts/u1'),acct);assert.equal((await sdk.getDocsFromServer(sdk.collection(d,'userAccounts'))).size,1);assert.equal((await read('maintenanceRosterReceipts/'+move.operationId)).membershipEpoch,1);assert.equal((await read('maintenanceRosterReceipts/'+add.operationId)).membershipEpoch,2);});
