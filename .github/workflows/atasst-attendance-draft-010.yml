@@ -1,0 +1,78 @@
+name: AtAsst attendance draft 010
+on:
+  push:
+    paths:
+      - 'verification/RELEASE-1208.md'
+      - 'attendance-draft-engine.mjs'
+      - 'attendance-mode-store.mjs'
+      - 'attendance-ui-bridge.mjs'
+      - 'attendance-runtime.mjs'
+      - 'attendance-comparison.mjs'
+      - 'attendance-*.mjs'
+      - 'public-talk-db-candidate.mjs'
+      - 'atasst-final-excel-candidate.mjs'
+      - 'atasst-independent-excel-candidate.mjs'
+      - 'atasst-typed-appointment*.mjs'
+      - 'atasst-reference-direct-reader-candidate.mjs'
+      - 'atasst-independent-appointment-reader-candidate.mjs'
+      - 'atasst-reference-backup-candidate.mjs'
+      - 'atasst-spark-weekend-commit-candidate.mjs'
+      - 'atasst-public-talk-ui-candidate.mjs'
+      - 'atasst-unified-reference-workflow-candidate.mjs'
+      - 'source-intake-105.js'
+      - 'closed-stats-ui.mjs'
+      - 'server/**'
+      - 'index.html'
+      - 'real-source-103.js'
+      - 'verification/attendance-draft-010/**'
+      - '.github/workflows/atasst-attendance-draft-010.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  emulator:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [canonical, observations, source, runtime, guest, finalization, management, lifecycle, scale, admin-sdk, auth-runtime, membership, combined, v2, phone-preparation]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: verification/attendance-draft-010
+    env:
+      CI: 'true'
+      ATASST_DRAFT_CONFIRM: demo-atasst-draft-010
+      FIREBASE_CLI_DISABLE_USAGE_REPORTING: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+      - run: python3 test_firebase_readonly_preflight.py
+      - run: python3 test_release_mapping.py
+      - run: npm run test:domain
+      - run: npm run test:${{ matrix.suite }}
+      - name: Verify trusted epoch-bound manifest inventory
+        if: matrix.suite == 'admin-sdk'
+        run: ./node_modules/.bin/firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 "node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit manifest-epoch-inventory.test.mjs"
+      - name: Verify latest attendance and membership authority together
+        if: matrix.suite == 'combined'
+        run: ./node_modules/.bin/firebase emulators:exec --config firebase.membership-admin-lab.json --only firestore --project demo-atasst-security "node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit attendance-membership-authority.test.mjs"
+
+      - name: Verify attendance lifecycle workflow with combined Rules
+        if: matrix.suite == 'combined'
+        run: ./node_modules/.bin/firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 "node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit attendance-lifecycle-workflow.test.mjs"
+      - name: Verify staged reference and protected attendance link in an isolated database
+        if: matrix.suite == 'combined'
+        run: ./node_modules/.bin/firebase emulators:exec --config firebase.json --only firestore,auth --project demo-atasst-draft-010 "node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit reference-attendance-link.test.mjs"
+      - name: Verify first membership registration preflight without writes
+        if: matrix.suite == 'admin-sdk'
+        run: ./node_modules/.bin/firebase emulators:exec --config firebase.json --only firestore --project demo-atasst-draft-010 "node --test --test-concurrency=1 --test-timeout=120000 --test-force-exit initial-membership-preflight.test.mjs"

@@ -1,0 +1,28 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import '../../real-source-103.js';import '../../source-intake-105.js';
+import {talkBatchCandidate} from '../../atasst-spark-weekend-commit-candidate.mjs';
+import {emptyTalkState} from '../../public-talk-db-candidate.mjs';
+import {planRosterLifecycle} from '../../atasst-roster-lifecycle-candidate.mjs';
+test('new person and current transfer preview retain source, talk and accounts, reject future/same-day/stale changes',async()=>{
+ const a=AtSourceIntake105,today='2026-12-09',p={person_id:'p1',display_name:'합성 성원',gender:'남자',group_id:'g1',group_name:'시험1',source_group_history:{legacy:'preserve'},source_attendee_type:''};
+ const raw=await a.envelope({...a.blankInitialSource(),people:[p],seats:['left','center','right'].map((kind,i)=>({seat_id:'s'+i,kind,label:'S'+i,source_row:1,source_col:i+1,source_col_span:1}))});
+ const data=await AtRealSource103.decode(raw),tr=await talkBatchCandidate(emptyTalkState(Array.from({length:194},(_,i)=>({number:i+1,title:i<162?'합성 '+(i+1):'(사용하지 않음)',active:i<162}))));
+ const sourceState={raw,sha256:raw.sha256,revision:4,data},talkState={raw:tr,sha256:tr.sha256,revision:7,sourceSha:raw.sha256,sourceRevision:4};
+ const groups=[{group_id:'g1',group_name:'시험1',active_state:'ACTIVE'},{group_id:'g2',group_name:'시험2',active_state:'ACTIVE'},{group_id:'g3',group_name:'시험3',active_state:'INACTIVE'}];
+ const base={sourceState,talkState,activity:{schema:'spark-source-activity-v1',version:3,active_meeting_id:null,active_revision_id:null},membershipEpoch:{schema:'spark-membership-epoch-v1',version:2},registrationReady:true,groups,today,actorUid:'u1',operationId:'op1',confirmed:true};
+ const view={schema:'atasst-membership-view-v1',actorUid:'u1',person:data.people[0],groups,rows:[{membership_id:'m1',person_id:'p1',group_id:'g1',valid_from:'2024-01-01',valid_to:null,revision:1}],today,sourceSha:raw.sha256,sourceRevision:4,controlRevision:2,membershipEpoch:2,activityVersion:3};
+ const request={kind:'TRANSFER_CURRENT_GROUP',personId:'p1',groupId:'g2',membershipId:'m2',effectiveDate:today,reason:'합성 이동'};
+ const plan=await planRosterLifecycle({...base,view,request});assert.equal(plan.writes,0);assert.equal(plan.operationalWriteAllowed,false);assert.equal(plan.after[0].valid_to,today);assert.equal(plan.after[1].valid_from,today);assert.equal(plan.next.membershipEpoch,3);assert.equal(plan.next.controlRevision,3);assert.equal(plan.next.talkSha,tr.sha256);assert.equal(JSON.parse(plan.next.sourceRaw.payload_json).people[0].group_id,'g2');assert.deepEqual(JSON.parse(plan.next.sourceRaw.payload_json).people[0].source_group_history,data.people[0].source_group_history);
+ assert.equal(data.people[0].group_id,'g1');assert.equal(plan.personCreation,null);
+ await assert.rejects(planRosterLifecycle({...base,view,request:{...request,groupId:'g3'}}),/ROSTER_ACTIVE_GROUP_REQUIRED/);
+ await assert.rejects(planRosterLifecycle({...base,view,request:{...request,effectiveDate:'2026-12-10'}}),/ROSTER_REVIEW_REQUIRED/);
+ await assert.rejects(planRosterLifecycle({...base,view:{...view,rows:[{...view.rows[0],valid_from:today}]},request}),/ROSTER_CURRENT_OPEN_INTERVAL_REQUIRED/);
+ await assert.rejects(planRosterLifecycle({...base,view:{...view,membershipEpoch:1},request}),/ROSTER_VIEW_STALE/);
+ await assert.rejects(planRosterLifecycle({...base,view,request:{...request,membershipId:'m1'}}),/ROSTER_MEMBERSHIP_ID_EXISTS/);
+ const fresh={kind:'REGISTER_PERSON',personId:'p2',groupId:'g2',membershipId:'m3',effectiveDate:today,reason:'합성 등록',displayName:'합성 신규',gender:'여자',attendeeType:''};
+ const enrollment=await planRosterLifecycle({...base,request:fresh});assert.equal(enrollment.personCreation.person.is_active,true);assert.equal(Object.hasOwn(enrollment.personCreation.person,'user_account_uid'),false);assert.equal(enrollment.after.length,1);assert.equal(JSON.parse(enrollment.next.sourceRaw.payload_json).people.length,2);assert.deepEqual(JSON.parse(enrollment.next.sourceRaw.payload_json).people[0],data.people[0]);
+ await assert.rejects(planRosterLifecycle({...base,request:{...fresh,personId:'p1'}}),/ROSTER_NEW_PERSON_INVALID/);
+ await assert.rejects(planRosterLifecycle({...base,request:{...fresh,user_account_uid:'u1'}}),/ROSTER_NEW_PERSON_INVALID/);
+ await assert.rejects(planRosterLifecycle({...base,request:fresh,activity:{...base.activity,active_meeting_id:'busy'}}),/ROSTER_ACTIVITY_OR_EPOCH/);
+});

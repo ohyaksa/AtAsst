@@ -1,0 +1,20 @@
+name: AtAsst first registration preflight
+on:
+  push:
+    paths:
+      - 'atasst-first-registration-candidate.mjs'
+      - 'attendance-phone-inventory-candidate.mjs'
+      - 'verification/attendance-draft-010/first-registration-candidate.test.mjs'
+      - '.github/workflows/atasst-first-registration.yml'
+permissions:
+  contents: read
+jobs:
+  focused-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test verification/attendance-draft-010/first-registration-candidate.test.mjs

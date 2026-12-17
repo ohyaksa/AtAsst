@@ -1,0 +1,2 @@
+# AT-DEV-09 Excel browser roundtrip
+2026-12-08 KST. Actual browser download and upload of all four approved monthly formats, unchanged files produce no writes. Synthetic edited weekend XLSX applies exactly one assignee after official attendance close; replaying old workbook is rejected, and the meeting-time assignment remains intact. Test only, no production changes.

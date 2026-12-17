@@ -1,0 +1,56 @@
+import {test,before,after} from 'node:test';
+import assert from 'node:assert/strict';
+import {initializeApp,deleteApp} from 'firebase-admin/app';
+import * as types from 'firebase-admin/firestore';
+import {createHash} from 'node:crypto';
+import '../../real-source-103.js';
+import {emptyTalkState,planTalkChange,talkReports} from '../../public-talk-db-candidate.mjs';
+import {talkBatchCandidate} from '../../atasst-spark-weekend-commit-candidate.mjs';
+import {migrateStructuredTalkLab} from '../../server/structured-talk-migration-lab.mjs';
+import {publishManifestLab} from '../../server/manifest-publisher-lab.mjs';
+const src='demo-atasst-draft-010',dst='demo-atasst-structured-talk',day='2027-01-10',apps=[];let db,target,sourceRaw,talkRaw,state;
+const digest=s=>createHash('sha256').update(s).digest('hex');
+before(async()=>{
+ if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8080'||process.env.ATASST_DRAFT_CONFIRM!==src)throw Error('DEMO_ONLY');
+ for(const p of [src,dst])apps.push(initializeApp({projectId:p},p+'-physical'));
+ db=types.getFirestore(apps[0]);target=types.getFirestore(apps[1]);
+ const source={schema:'atasst-private-source-v1',people:[{person_id:'p1',display_name:'Synthetic',gender:'남자',group_id:'g1',group_name:'G1'}],vehicles:[],appointments:[],meeting_dates:[{date:day,meeting_type:'WEEKEND'}],seats:['left','center','right'].map((kind,i)=>({seat_id:'s'+i,kind,label:'S'+i,source_row:1,source_col:i+1,source_col_span:1}))};
+ const payload_json=JSON.stringify(source);sourceRaw={schema:source.schema,sha256:digest(payload_json),payload_json};
+ const topics=Array.from({length:194},(_,i)=>({number:i+1,title:i>=162?'(사용하지 않음)':'Synthetic '+(i+1),active:i<162})),input={date:day,topic_number:1,speaker_name:'Synthetic speaker',congregation:'Synthetic congregation'};
+ state=planTalkChange(emptyTalkState(topics),input,{meetingDates:source.meeting_dates,operationId:'one',speakerSelection:{kind:'NEW',id:'e1',confirmNew:true}}).state;
+ state=planTalkChange(state,{...input,topic_number:2,status:'HELD'},{meetingDates:source.meeting_dates,expectedRevision:1,operationId:'two',confirmed:true,speakerSelection:{kind:'EXISTING',id:'e1'}}).state;talkRaw=await talkBatchCandidate(state);
+ const b=db.batch(),add=(p,x)=>b.create(db.doc(p),x);
+ add('sourceImportState/current',{sha256:sourceRaw.sha256,revision:1});add('sourceImportBatches/'+sourceRaw.sha256,sourceRaw);
+ add('publicTalkState/current',{schema:'atasst-public-talk-pointer-v1',sha256:talkRaw.sha256,revision:2,catalog_sha256:talkRaw.catalog_sha256,source_sha256:sourceRaw.sha256,source_revision:1});
+ add('publicTalkVersionBatches/'+talkRaw.sha256,talkRaw);add('publicTalkCatalogAnchor/current',{schema:'atasst-public-talk-catalog-anchor-v1',sha256:talkRaw.catalog_sha256});add('sparkSourceActivity/current',{schema:'spark-source-activity-v1',version:0,active_meeting_id:null,active_revision_id:null});
+ add('groups/g1',{group_id:'g1'});add('people/p1',{person_id:'p1',is_active:true});
+ add('personMembershipControls/p1',{person_id:'p1',membership_revision:0});
+ add('personGroupMemberships/h1',{membership_id:'h1',person_id:'p1',group_id:'g1',valid_from:'2020-01-01',valid_to:null,revision:0});
+ await b.commit();
+});
+after(async()=>{for(const app of apps){await types.getFirestore(app).terminate();await deleteApp(app);}});
+const opts=()=>({sourceDb:db,targetDb:target,sourceProject:src,targetProject:dst,confirmed:true,quiescent:true});
+test('actual isolated structured talk writes and readback preserve every revision and derived statistic',async()=>{
+ const result=await migrateStructuredTalkLab(opts());
+ assert.equal(result.receipt.document_count,198);assert.equal(result.receipt.activation_allowed,false);
+ assert.deepEqual(result.reports,talkReports(state));
+ assert.equal((await target.doc('publicTalkHistory/'+day+'/versions/1').get()).data().row.topic_number,1);
+ assert.equal((await target.doc('publicTalkAssignments/'+day).get()).data().row.topic_number,2);
+ assert.deepEqual((await target.doc('talkMigrationLegacy/'+talkRaw.sha256).get()).data(),talkRaw);
+ assert.deepEqual((await db.doc('publicTalkVersionBatches/'+talkRaw.sha256).get()).data(),talkRaw);
+ assert.equal((await db.doc('publicTalkTopics/1').get()).exists,false);
+ await assert.rejects(migrateStructuredTalkLab(opts()),/TARGET_NOT_EMPTY/);
+ await assert.rejects(migrateStructuredTalkLab({...opts(),targetDb:db,targetProject:src}),/ISOLATED_CONFIRMATION/);
+});
+test('trusted manifest publication enumerates canonical roster/history and refuses missing or overlapping membership',async()=>{
+ const req={db,types,projectId:src,meetingDate:day,meetingType:'WEEKEND',expectedSourceSha:sourceRaw.sha256,expectedSourceRevision:1,confirmed:true};
+ const first=await publishManifestLab(req),again=await publishManifestLab(req);assert.equal(first.manifestSha,again.manifestSha);assert.equal(first.personCount,1);
+ const v=(await db.doc('sparkManifestVersions/'+first.manifestSha).get()).data();assert.equal(v.manifest.memberships[0].membership_id,'h1');
+ const p=(await db.doc('sparkDayManifestPointers/'+day).get()).data();assert.equal(p.manifest_sha256,first.manifestSha);
+ await db.doc('personGroupMemberships/h2').create({membership_id:'h2',person_id:'p1',group_id:'g1',valid_from:'2026-01-01',valid_to:null,revision:0});
+ try{await assert.rejects(publishManifestLab(req),/MEMBERSHIP_AT_MEETING_UNRESOLVED/)}finally{await db.doc('personGroupMemberships/h2').delete();}
+ await db.doc('personMembershipControls/p1').delete();
+ await assert.rejects(publishManifestLab(req),/MEMBERSHIP_CONTROL_MISSING/);
+ assert.equal((await db.doc('sparkDayManifestPointers/'+day).get()).data().manifest_sha256,first.manifestSha);
+ await assert.rejects(publishManifestLab({...req,expectedSourceRevision:2}),/SOURCE_STALE/);
+});

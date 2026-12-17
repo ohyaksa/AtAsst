@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - 'verification/RELEASE-1208.md'
       - 'verification/live-source-103/**'
       - '.github/workflows/atasst-live-source-103.yml'
 permissions:

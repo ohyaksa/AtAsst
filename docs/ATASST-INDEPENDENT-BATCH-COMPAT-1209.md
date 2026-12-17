@@ -1,0 +1,2 @@
+# AT-DEV-09 — single reassignment API compatibility
+PR #81 combined test 22 (two-day atomic write and stale denial) PASS; existing test 14 failed because the single-row return included an extra day field. Keep date in new batch API only; remove it from existing single-row response, preserving exact prior shape. Re-run on latest stacked candidate. No Rules or live changes.

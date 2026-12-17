@@ -1,0 +1,2 @@
+# AT-1209-PROJECTED-APPROVAL-FRESHNESS-001
+2026-12-08 KST. Check exact current Work source hash/revision before showing prepared approval, again after immutable batch/manifest verification, and inside the direct provision transaction. Do not retain stale approval in menu or enable provision after failed inspection; explicit refresh required. Existing mandatory security rule remains the authority. Add forged stale atomic bundle denial independent of browser checks. No live writes or Rules changes. Rollback: previous candidate.

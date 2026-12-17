@@ -1,0 +1,2 @@
+# AT-1209-INDEPENDENT-APPOINTMENT-BROWSER-001
+Synthetic projected browser fixture with two people, preprepared typed ordinary assignment. Reassign through actual monthly UI, verify unchanged attendance source version and pinned appointment revision, collect both people in all three modes, close, reassign again, read protected meeting-time appointment version and verify historical assignee remains. Separate old seven-mode fixtures unchanged. No production changes.

@@ -1,0 +1,20 @@
+name: AtAsst readonly inventory contract
+on:
+  push:
+    paths:
+      - 'operator/readonly_inventory.py'
+      - 'operator/test_readonly_inventory.py'
+      - '.github/workflows/atasst-readonly-inventory.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mock-readonly:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    defaults:
+      run:
+        working-directory: operator
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest -v test_readonly_inventory.py

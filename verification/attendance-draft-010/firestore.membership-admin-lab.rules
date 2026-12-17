@@ -1,0 +1,68 @@
+// ISOLATED DEMO CANDIDATE ONLY. NOT a production ruleset. G04/G06 remain blocked.
+// Every mutation must be tied to a newly-created audit; its create rule is the
+// sole authority gate. No other write grants exist in this standalone file.
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{db}/documents {
+  function safe(x) { return x is string && x.size() <= 120 && x.matches('^[A-Za-z0-9_-]+$'); }
+  function acct(u) { return /databases/$(db)/documents/userAccounts/$(u); }
+  function person(p) { return /databases/$(db)/documents/people/$(p); }
+  function group(g) { return /databases/$(db)/documents/groups/$(g); }
+  function ctrl(p) { return /databases/$(db)/documents/personMembershipControls/$(p); }
+  function src(m) { return /databases/$(db)/documents/personGroupMemberships/$(m); }
+  function audit(c) { return /databases/$(db)/documents/membershipCorrectionAudits/$(c); }
+  function parent(p) { return /databases/$(db)/documents/attendanceParticipants/$(p); }
+  function proj(p,m) { return /databases/$(db)/documents/attendanceParticipants/$(p)/groupMemberships/$(m); }
+  function groupPolicy(g) { return /databases/$(db)/documents/demoAdminGroupPolicies/$(g); }
+  function overridePolicy(u) { return /databases/$(db)/documents/demoAdminPersonalPolicies/$(u); }
+  function exact(d,ks) { return d.keys().hasAll(ks) && d.keys().hasOnly(ks); }
+  function linked(a,p) { return safe(a.person_id) && a.account_status == 'ACTIVE' && p.is_active == true && p.user_account_uid == request.auth.uid; }
+  function actor(a) { return linked(a,get(person(a.person_id)).data); }
+  function masterAccount(a) { return a.role == 'MASTER_ADMIN' && request.auth.token.firebase.sign_in_provider == 'google.com' && actor(a); }
+  function master() { return request.auth != null && masterAccount(get(acct(request.auth.uid)).data); }
+  function adminAccount(a) { return a.role == 'ADMIN' && request.auth.token.firebase.sign_in_provider == 'password' && actor(a); }
+  function policyValue(v) { return v in ['ALLOW','DENY','UNSET']; }
+  // Only this single fixture capability is in the immutable lab ceiling.
+  function adminPolicy(a,g,o) { return adminAccount(a) && exact(g,['attendance_read']) && exact(o,['attendance_read']) && policyValue(g.attendance_read) && policyValue(o.attendance_read) && o.attendance_read != 'DENY' && (o.attendance_read == 'ALLOW' || g.attendance_read == 'ALLOW'); }
+  function adminRead(a) { return safe(a.demo_policy_group_id) && adminPolicy(a,get(groupPolicy(a.demo_policy_group_id)).data,get(overridePolicy(request.auth.uid)).data); }
+  function canReadProjection() { return request.auth != null && (master() || adminRead(get(acct(request.auth.uid)).data)); }
+  function kstMidnight(t) { return t is timestamp && t.hours() == 15 && t.minutes() == 0 && t.seconds() == 0 && t.nanos() == 0; }
+  function revision(v) { return v is int && v >= 0 && v < 9007199254740991; }
+  function interval(m) { return kstMidnight(m.valid_from) && (m.valid_to == null || (kstMidnight(m.valid_to) && m.valid_from < m.valid_to)); }
+  function minimal(m) { return {'person_id':m.person_id,'group_id':m.group_id,'valid_from':m.valid_from,'valid_to':m.valid_to}; }
+  function snapshot(m) { return {'membership_id':m.membership_id,'person_id':m.person_id,'group_id':m.group_id,'valid_from':m.valid_from,'valid_to':m.valid_to,'revision':m.revision}; }
+  function sourceShape(m,id) { return exact(m,['membership_id','person_id','group_id','valid_from','valid_to','revision','last_correction_id','created_at','created_by_uid','updated_at','updated_by_uid','change_reason']) && safe(id) && m.membership_id == id && safe(m.person_id) && safe(m.group_id) && revision(m.revision) && interval(m); }
+  function reason(s) { return s is string && s.size() <= 1000 && s.matches('.*[^\\s].*'); }
+  function controlShape(c,p) { return exact(c,['person_id','membership_revision','last_correction_id','updated_at','updated_by_uid']) && c.person_id == p && revision(c.membership_revision); }
+  function controlTransition(a,b,p,c,e) { return controlShape(a,p) && controlShape(b,p) && b.membership_revision == a.membership_revision + 1 && b.last_correction_id == c && b.updated_at == request.time && b.updated_by_uid == request.auth.uid && e.person_id == p && e.correction_id == c && e.control_revision_before == a.membership_revision && e.control_revision_after == b.membership_revision && e.actor_uid == request.auth.uid && e.created_at == request.time; }
+  function controlUpdate(a,b,p,c) { return safe(c) && !exists(audit(c)) && controlTransition(a,b,p,c,getAfter(audit(c)).data); }
+  function commonSource(a,b,m,c,e) { return sourceShape(a,m) && sourceShape(b,m) && a.person_id == b.person_id && b.revision == a.revision + 1 && b.last_correction_id == c && b.updated_at == request.time && b.updated_by_uid == request.auth.uid && reason(b.change_reason) && e.reason == b.change_reason && e.person_id == b.person_id && e.correction_id == c && e.actor_uid == request.auth.uid && e.created_at == request.time && m in e.target_membership_ids && b.diff(a).affectedKeys().hasOnly(['group_id','valid_from','valid_to','revision','last_correction_id','updated_at','updated_by_uid','change_reason']); }
+  function validGroup(g) { let v=get(group(g)).data; return v.group_id == g && v.active_state in ['ACTIVE','INACTIVE']; }
+  function sourceA(a,b,e) { return e.correction_type == 'GROUP_REASSIGNMENT' && a.valid_to != null && a.valid_to <= request.time && a.valid_from == b.valid_from && a.valid_to == b.valid_to && a.group_id != b.group_id && validGroup(b.group_id); }
+  function sourceB(a,b,e) { return e.correction_type == 'PERIOD_BOUNDARY_ADJUSTMENT' && a.group_id == b.group_id && ((a.valid_from == b.valid_from && a.valid_to != b.valid_to) || (a.valid_from != b.valid_from && a.valid_to == b.valid_to)); }
+  function sourceUpdate(a,b,m,c) { let e=getAfter(audit(c)).data; return safe(c) && !exists(audit(c)) && commonSource(a,b,m,c,e) && (sourceA(a,b,e) || sourceB(a,b,e)) && get(proj(a.person_id,m)).data == minimal(a) && getAfter(proj(b.person_id,m)).data == minimal(b); }
+  function projectionUpdate(p,m,a,b) { let old=get(src(m)).data; let next=getAfter(src(m)).data; return old.person_id == p && next.person_id == p && old.membership_id == m && next.membership_id == m && next.revision == old.revision+1 && a == minimal(old) && b == minimal(next) && a != b; }
+  function auditShape(e,c) { return exact(e,['correction_id','person_id','correction_type','target_membership_ids','before_snapshot','after_snapshot','reason','actor_uid','created_at','control_revision_before','control_revision_after','schema_version','result_status']) && safe(c) && e.correction_id == c && safe(e.person_id) && e.actor_uid == request.auth.uid && e.created_at == request.time && reason(e.reason) && e.schema_version == 1 && e.result_status == 'APPLIED' && e.target_membership_ids is list && e.before_snapshot is list && e.after_snapshot is list && e.before_snapshot.size() == e.target_membership_ids.size() && e.after_snapshot.size() == e.target_membership_ids.size(); }
+  // The revision increment requires an actual source update. Its own update rule
+  // validates both record shapes and binds the person, actor and reason to this audit.
+  function auditSource(e,i,id,c) { let a=get(src(id)).data; let b=getAfter(src(id)).data; return safe(id) && b.last_correction_id == c && b.revision == a.revision+1 && e.before_snapshot[i] == snapshot(a) && e.after_snapshot[i] == snapshot(b); }
+  function auditA(e,c) { return e.correction_type == 'GROUP_REASSIGNMENT' && e.target_membership_ids.size() == 1 && auditSource(e,0,e.target_membership_ids[0],c); }
+  function boundary(e) { let a=e.before_snapshot[0]; let b=e.before_snapshot[1]; let x=e.after_snapshot[0]; let y=e.after_snapshot[1]; return a.valid_to == b.valid_from && x.valid_to == y.valid_from && x.valid_to != a.valid_to && kstMidnight(x.valid_to) && x.valid_to <= request.time && x.valid_to > a.valid_from && (b.valid_to == null || x.valid_to < b.valid_to) && x.valid_from == a.valid_from && y.valid_to == b.valid_to && x.group_id == a.group_id && y.group_id == b.group_id; }
+  function auditB(e,c) { return e.correction_type == 'PERIOD_BOUNDARY_ADJUSTMENT' && e.target_membership_ids.size() == 2 && e.target_membership_ids[0] != e.target_membership_ids[1] && auditSource(e,0,e.target_membership_ids[0],c) && auditSource(e,1,e.target_membership_ids[1],c) && boundary(e); }
+  function parentMatch(p) { let a=get(person(p)).data; let b=get(parent(p)).data; return exact(b,['display_name','is_active']) && b.display_name == a.display_name && b.is_active == a.is_active; }
+  // An increment and matching correction ID require controlUpdate on the same batch.
+  function changedControl(p,c) {
+   let before=get(ctrl(p)).data;
+   let after=getAfter(ctrl(p)).data;
+   return after.membership_revision == before.membership_revision + 1 && after.last_correction_id == c;
+  }
+  function auditCreate(e,c) { return master() && auditShape(e,c) && changedControl(e.person_id,c) && parentMatch(e.person_id) && (auditA(e,c) || auditB(e,c)); }
+  match /userAccounts/{u} { allow get: if request.auth != null && request.auth.uid == u && (masterAccount(resource.data) || adminAccount(resource.data)); }
+  match /personGroupMemberships/{m} { allow get,list: if master(); allow update: if request.auth != null && safe(request.resource.data.last_correction_id) && sourceUpdate(resource.data,request.resource.data,m,request.resource.data.last_correction_id); }
+  match /personMembershipControls/{p} { allow get: if master(); allow update: if request.auth != null && controlUpdate(resource.data,request.resource.data,p,request.resource.data.last_correction_id); }
+  match /membershipCorrectionAudits/{c} { allow get: if master(); allow create: if auditCreate(request.resource.data,c); }
+  match /groups/{g} { allow get,list: if master(); }
+  match /attendanceParticipants/{p} { allow get,list: if canReadProjection(); match /groupMemberships/{m} { allow get,list: if canReadProjection(); allow update: if request.auth != null && projectionUpdate(p,m,resource.data,request.resource.data); } }
+  match /{document=**} { allow read,write: if false; }
+ }
+}

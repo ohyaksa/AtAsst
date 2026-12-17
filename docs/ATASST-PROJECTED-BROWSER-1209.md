@@ -1,0 +1,2 @@
+# AT-1209-PROJECTED-BROWSER-001
+2026-12-08 KST. Add actual loopback browser scenario on a separate blank emulator, using trusted fixture initialization, a genuinely changed Work reference, and protected projected day preparation. Browser sees updated monthly appointment directly from Firestore, selects all three modes, creates today from preapproved source, records independent observations including guests and seat, validates and closes. No production access, no real users. Previous seven legacy-source scenarios unchanged. Test must pass before projected UI can be accepted.

@@ -1,0 +1,2 @@
+# AT-DEV-09 — separate independent month import boundary
+2026-12-08 KST. Annotated month Excel files must not be consumed by legacy generic reference replacement or restore menus. Default readXlsx rejects independent metadata; only independent monthly preview explicitly opts in, and it rejects files without monthly metadata. Browser test verifies generic route rejection before actual single-row import. No production activation or data change.

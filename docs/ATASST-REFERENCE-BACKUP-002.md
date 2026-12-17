@@ -1,0 +1,8 @@
+# AT-1208-REFERENCE-BACKUP-002 v1.0
+2026-12-07 KST. Extends approved logical Excel backup contract; no live enable.
+- Reference archive v2: exact legacy source JSON and public-talk logical state bytes, source and talk revisions/digests, bundle digest; 13 sheets (guide, six old source sheets, four talk sheets, two raw sheets). Visible values cross-checked against exact payloads; tamper and drift blocked. No signature or claim of authoritative readback; caller must supply verified consistent server snapshots.
+- Archive includes 194 titles, derived dates, speakers, current assignments and complete logical revision history. No Auth credentials. Current logical fields only; future physical actor/timestamp/catalog metadata require archive extension. Source unknown fields retained in raw bytes.
+- Recovery is a preparation plan for verified empty isolated demo targets only. No live mutation, no activation. Existing exact source v1 restore maintained. Expanded v2 archive explicitly blocked from old source-only restore UI.
+- Existing attendance, membership, accounts, Rules, actual Firestore audit and prior source batches are outside this reference archive. Full operational disaster backup/recovery still pending.
+- V2 weekend ordinary source-only path blocked even with blank public-talk tab; unified physical writer needed. Existing v1 compatibility retained. No production data, Rules, main, deployment, paid services or Cloudflare changes.
+- Browser regression covers raw preservation, history, visible mismatch, snapshot drift, live/nonempty/edited restore rejection. CI pending. Rollback discard branch.

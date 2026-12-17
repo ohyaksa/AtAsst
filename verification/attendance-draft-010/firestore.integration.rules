@@ -1,0 +1,104 @@
+// 1207-021 integration candidate based on 105; NOT deployed. Payload semantic validation is client-side; do not treat these as operational records.
+// Based on the previously verified live master-only rules. Review the actual deployed rules before use.
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function personPath(id) {return /databases/$(database)/documents/people/$(id);}
+  function validPerson(id, uid) {return id is string && id.size() > 0 && id.matches('^[^/]+$') && exists(personPath(id)) && get(personPath(id)).data.user_account_uid == uid && get(personPath(id)).data.is_active == true;}
+  function eligibleMaster(uid, account) {return request.auth != null && request.auth.uid == uid && request.auth.token.firebase.sign_in_provider == 'google.com' && account.role == 'MASTER_ADMIN' && account.account_status == 'ACTIVE' && validPerson(account.person_id, uid);}
+  function master() {return request.auth != null && eligibleMaster(request.auth.uid,get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data);}
+  match /userAccounts/{uid} {allow get: if eligibleMaster(uid, resource.data); allow list,create,update,delete: if false;}
+  match /migrationSources/seatattend-v0292-103 {allow get: if master(); allow list,create,update,delete: if false;}
+  function sha(v) { return v is string && v.matches('^[0-9a-f]{64}$'); }
+  function statePath() {return /databases/$(database)/documents/sourceImportState/current;}
+  function batchPath(v) {return /databases/$(database)/documents/sourceImportBatches/$(v);}
+  function pointer(p) {return p.keys().hasAll(['sha256','revision','updated_by','updated_at']) && p.keys().hasOnly(['sha256','revision','updated_by','updated_at']) && sha(p.sha256) && p.revision is int && p.revision >= 1 && p.updated_by == request.auth.uid && p.updated_at == request.time;}
+  function nextPointer(p) {return pointer(p) && !exists(batchPath(p.sha256)) && existsAfter(batchPath(p.sha256)) && getAfter(batchPath(p.sha256)).data.sha256 == p.sha256 && getAfter(batchPath(p.sha256)).data.created_by == request.auth.uid && getAfter(batchPath(p.sha256)).data.created_at == request.time;}
+  match /sourceImportState/current {
+   allow get: if master();
+   allow create: if master() && nextPointer(request.resource.data) && request.resource.data.revision == 1;
+   allow update: if master() && nextPointer(request.resource.data) && resource.data.revision is int && request.resource.data.revision == resource.data.revision + 1;
+   allow list,delete: if false;
+  }
+  match /sourceImportBatches/{digest} {
+   allow get: if master() && sha(digest);
+   allow create: if master() && sha(digest) && request.resource.data.keys().hasAll(['schema','sha256','payload_json','created_by','created_at']) && request.resource.data.keys().hasOnly(['schema','sha256','payload_json','created_by','created_at']) && request.resource.data.schema == 'atasst-private-source-v1' && request.resource.data.sha256 == digest && request.resource.data.payload_json is string && request.resource.data.payload_json.size() > 0 && request.resource.data.payload_json.size() <= 262143 && request.resource.data.created_by == request.auth.uid && request.resource.data.created_at == request.time && existsAfter(statePath()) && getAfter(statePath()).data.sha256 == digest && getAfter(statePath()).data.updated_by == request.auth.uid && getAfter(statePath()).data.updated_at == request.time;
+   allow list,update,delete: if false;
+  }
+  // Integration candidate: no canonical writes or meeting provisioning.
+  function mt(m){return /databases/$(database)/documents/attendanceMeetings/$(m);}
+  function rv(m,r){return /databases/$(database)/documents/attendanceMeetings/$(m)/attendanceRevisions/$(r);}
+  function safeId(x){return x is string && x.matches('^[A-Za-z0-9_-]{1,120}$');}
+  function activeOpen(m,r){return get(mt(m)).data.meeting_id==m && get(mt(m)).data.active_revision_id==r && get(mt(m)).data.get('pending_revision_id',null)==null && get(rv(m,r)).data.meeting_id==m && get(rv(m,r)).data.state=='OPEN';}
+  match /attendanceMeetings/{m}{allow get,list: if master(); allow create,update,delete: if false;
+    match /attendanceRevisions/{r}{allow get: if master(); allow list,create,update,delete: if false;
+      match /items/{p}{allow get,list: if master() && get(mt(m)).data.latest_finalized_revision_id==r && get(rv(m,r)).data.state=='CLOSED'; allow create,update,delete: if false;}
+    }
+  }
+  // Independent comparison inputs only; not canonical items or CLOSED records.
+  function observationRevision(m,r){return get(rv(m,r)).data;}
+  function om(m,r,n){return /databases/$(database)/documents/attendanceMeetings/$(m)/attendanceRevisions/$(r)/modeObservations/$(n);}
+  function oi(m,r,n,p){return /databases/$(database)/documents/attendanceMeetings/$(m)/attendanceRevisions/$(r)/modeObservations/$(n)/items/$(p);}
+  function ol(m,r,s){return /databases/$(database)/documents/attendanceMeetings/$(m)/attendanceRevisions/$(r)/modeObservations/mode3/seatLocks/$(s);}
+  function dayPath(date){return /databases/$(database)/documents/attendanceMeetingDays/$(date);}
+  function validObservationDay(meet,v,m,r){
+   let d=get(dayPath(meet.meeting_date)).data;
+   return d.date==meet.meeting_date && d.meeting_id==m && d.revision_id==r && d.meeting_type==meet.meeting_type && d.source_sha256==v.source_sha256;
+  }
+  function selectedMode(s,n){
+   return s is list && s.size()>0 && s.size()<=3 && s.hasOnly([1,2,3]) && s.toSet().size()==s.size() && ((n=='mode1' && 1 in s)||(n=='mode2' && 2 in s)||(n=='mode3' && 3 in s));
+  }
+  function pinnedCorrection(meet,v){
+   return v.get('pinned_source_sha256','')==v.source_sha256 && safeId(v.get('reopen_job_id','')) && safeId(v.get('source_revision_id','')) && meet.latest_finalized_revision_id==v.source_revision_id;
+  }
+  function observationOpen(m,r,n){
+   let meet=get(mt(m)).data;
+   let v=get(rv(m,r)).data;
+   return master() && meet.meeting_id==m && meet.active_revision_id==r && meet.get('pending_revision_id',null)==null && v.meeting_id==m && v.state=='OPEN'
+    && sha(v.source_sha256) && (get(statePath()).data.sha256==v.source_sha256 || pinnedCorrection(meet,v))
+    && v.roster_ids is list && v.roster_ids.size()<=150 && v.seat_ids is list && v.seat_ids.size()<=300
+    && selectedMode(v.selected_modes,n) && meet.meeting_date is string && meet.meeting_date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && validObservationDay(meet,v,m,r);
+  }
+  function sourceStillCurrent(m,r){return getAfter(statePath()).data==get(statePath()).data;}
+  function obsMeta(x,m,r){return x.source_sha256==observationRevision(m,r).source_sha256 && x.revision is int && x.revision>=1 && safeId(x.operation_id) && x.updated_by==request.auth.uid && x.updated_at==request.time;}
+  function countOK(v){return v is int && v>=0 && v<=9999;}
+  function guestShape(x,n){let g=x.get('guest_counts',null);return g==null ? n!='mode3' : (n in ['mode2','mode3'] && g is list && g.size()==12 && countOK(g[0]) && countOK(g[1]) && countOK(g[2]) && countOK(g[3]) && countOK(g[4]) && countOK(g[5]) && countOK(g[6]) && countOK(g[7]) && countOK(g[8]) && countOK(g[9]) && countOK(g[10]) && countOK(g[11]) && x.counts[0]==g[0]+g[2]+g[4]+g[6]+g[8]+g[10] && x.counts[1]==g[1]+g[3]+g[5]+g[7]+g[9]+g[11]);}
+  function countsShape(x,m,r,n){return x.keys().hasOnly(['counts','guest_counts','source_sha256','revision','operation_id','updated_by','updated_at']) && obsMeta(x,m,r) && x.counts is list && ((n=='mode1' && x.counts.size()==6 && countOK(x.counts[2]) && countOK(x.counts[3]) && countOK(x.counts[4]) && countOK(x.counts[5])) || (n in ['mode2','mode3'] && x.counts.size()==2)) && countOK(x.counts[0]) && countOK(x.counts[1]) && guestShape(x,n);}
+  function obsPerson(x,m,r,n,p){return x.keys().hasOnly(['person_id','status','position_id','source_sha256','revision','operation_id','updated_by','updated_at']) && obsMeta(x,m,r) && safeId(p) && x.person_id==p && p in observationRevision(m,r).roster_ids && x.status in ['IN_PERSON','ZOOM','ABSENT','UNSELECTED'] && ((n=='mode2' && x.position_id==null) || (n=='mode3' && ((x.status=='IN_PERSON' && safeId(x.position_id) && x.position_id in observationRevision(m,r).seat_ids) || (x.status!='IN_PERSON' && x.position_id==null))));}
+  function obsNext(x){return x.revision==resource.data.revision+1 && x.operation_id!=resource.data.operation_id && x.source_sha256==resource.data.source_sha256;}
+  function obsLockAfter(m,r,p,s){return s==null || (existsAfter(ol(m,r,s)) && getAfter(ol(m,r,s)).data.person_id==p && getAfter(ol(m,r,s)).data.position_id==s);}
+  function obsOldReleased(m,r,a,b){return a==null || a==b || !existsAfter(ol(m,r,a));}
+  match /attendanceMeetings/{m}/attendanceRevisions/{r}/modeObservations/{n}{
+   allow get: if observationOpen(m,r,n) && n in ['mode1','mode2','mode3'];
+   allow create: if observationOpen(m,r,n) && sourceStillCurrent(m,r) && countsShape(request.resource.data,m,r,n) && request.resource.data.revision==1;
+   allow update: if observationOpen(m,r,n) && sourceStillCurrent(m,r) && countsShape(request.resource.data,m,r,n) && obsNext(request.resource.data) && (resource.data.get('guest_counts',null)==null || request.resource.data.get('guest_counts',null)!=null);
+   allow list,delete: if false;
+   match /items/{p}{
+    allow get,list: if observationOpen(m,r,n) && n in ['mode2','mode3'];
+    allow create: if observationOpen(m,r,n) && sourceStillCurrent(m,r) && obsPerson(request.resource.data,m,r,n,p) && request.resource.data.revision==1 && obsLockAfter(m,r,p,request.resource.data.position_id);
+    allow update: if observationOpen(m,r,n) && sourceStillCurrent(m,r) && obsPerson(request.resource.data,m,r,n,p) && obsNext(request.resource.data) && obsOldReleased(m,r,resource.data.position_id,request.resource.data.position_id) && obsLockAfter(m,r,p,request.resource.data.position_id);
+    allow delete: if false;
+   }
+   match /seatLocks/{s}{
+    allow get: if observationOpen(m,r,n) && n=='mode3';
+    allow create: if observationOpen(m,r,n) && sourceStillCurrent(m,r) && n=='mode3' && safeId(s) && s in observationRevision(m,r).seat_ids
+     && request.resource.data.keys().hasOnly(['person_id','position_id','source_sha256','updated_by','updated_at'])
+     && safeId(request.resource.data.person_id) && request.resource.data.position_id==s && request.resource.data.source_sha256==observationRevision(m,r).source_sha256
+     && request.resource.data.updated_by==request.auth.uid && request.resource.data.updated_at==request.time
+     && getAfter(oi(m,r,n,request.resource.data.person_id)).data.position_id==s
+     && getAfter(oi(m,r,n,request.resource.data.person_id)).data.updated_at==request.time
+     && getAfter(oi(m,r,n,request.resource.data.person_id)).data.updated_by==request.auth.uid;
+    allow delete: if observationOpen(m,r,n) && sourceStillCurrent(m,r) && n=='mode3'
+     && getAfter(oi(m,r,n,resource.data.person_id)).data.position_id!=s
+     && getAfter(oi(m,r,n,resource.data.person_id)).data.updated_at==request.time
+     && getAfter(oi(m,r,n,resource.data.person_id)).data.updated_by==request.auth.uid;
+    allow list,update: if false;
+   }
+  }
+
+  // Candidate trusted date pointer: privileged provisioning only; never generated by clients.
+  match /attendanceMeetingDays/{date} {allow get: if master(); allow list,create,update,delete: if false;}
+
+  match /{document=**} {allow read,write: if false;}
+ }
+}

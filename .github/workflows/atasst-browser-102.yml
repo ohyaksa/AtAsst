@@ -3,13 +3,39 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - 'verification/RELEASE-1208.md'
       - 'index.html'
       - 'integrated-demo-099.html'
       - 'mode1-ui-100.*'
       - 'theme-102.css'
-      - 'source-intake-105.js'
-      - 'atasst-settings.js'
       - 'real-source-103.*'
+      - 'source-intake-105.js'
+      - 'public-talk-db-candidate.mjs'
+      - 'atasst-final-excel-candidate.mjs'
+      - 'atasst-independent-excel-candidate.mjs'
+      - 'atasst-reference-backup-candidate.mjs'
+      - 'atasst-reference-direct-reader-candidate.mjs'
+      - 'atasst-independent-appointment-reader-candidate.mjs'
+      - 'atasst-typed-appointment-candidate.mjs'
+      - 'atasst-typed-appointment-replay-candidate.mjs'
+      - 'source-partition-candidate.mjs'
+      - 'public-talk-physical-migration-candidate.mjs'
+      - 'verification/attendance-draft-010/attendance-membership-authority-rules-candidate.mjs'
+      - 'verification/attendance-draft-010/seed-release-lab.mjs'
+      - 'verification/attendance-draft-010/release-lab.mjs'
+      - 'verification/attendance-draft-010/local-server.mjs'
+      - 'atasst-public-talk-ui-candidate.mjs'
+      - 'atasst-unified-reference-workflow-candidate.mjs'
+      - 'atasst-spark-weekend-commit-candidate.mjs'
+      - 'atasst-*.js'
+      - 'attendance-*.mjs'
+      - 'closed-stats-ui.mjs'
+      - 'server/**/*.mjs'
+      - 'server/**/*.js'
+      - 'atasst-*.mjs'
+      - 'verification/attendance-draft-010/package*.json'
+      - 'verification/attendance-draft-010/firebase*.json'
+      - 'verification/attendance-draft-010/firestore*.rules'
       - 'verification/browser-102/**'
       - '.github/workflows/atasst-browser-102.yml'
 permissions:
@@ -17,7 +43,7 @@ permissions:
 jobs:
   browser-ui:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,3 +55,28 @@ jobs:
           "$RUNNER_TEMP/atasst-browser-102/node_modules/.bin/playwright" install --with-deps chromium
       - name: Test exact checked-out UI without network access to Firebase
         run: node verification/browser-102/browser.test.mjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Exercise the release menu with isolated Auth and Firestore
+        working-directory: verification/attendance-draft-010
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+          for module in app auth firestore; do
+            curl --fail --retry 3 "https://www.gstatic.com/firebasejs/11.10.0/firebase-${module}.js" -o "$RUNNER_TEMP/firebase-${module}.js"
+          done
+          node release-lab.mjs --check
+      - name: Exercise protected Spark lifecycle in a separate isolated database
+        working-directory: verification/attendance-draft-010
+        run: node release-lab.mjs --spark-check
+      - name: Verify all seven attendance UI mode combinations
+        working-directory: verification/attendance-draft-010
+        run: node release-lab.mjs --spark-combinations
+      - name: Verify preapproved updated reference in actual three-mode UI
+        working-directory: verification/attendance-draft-010
+        run: node release-lab.mjs --spark-projected-check
+      - name: Verify private phone plan review and missing-authority rejection
+        working-directory: verification/attendance-draft-010
+        run: node release-lab.mjs --phone-check

@@ -1,0 +1,20 @@
+name: AtAsst read-only Rules inspection
+on:
+  push:
+    paths:
+      - 'operator-rules-diagnostic/**'
+      - 'verification/first-registration/readonly-rules-inspection.test.mjs'
+      - '.github/workflows/atasst-readonly-rules-inspection.yml'
+permissions:
+  contents: read
+jobs:
+  inspection:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check operator-rules-diagnostic/app.mjs
+      - run: node --test verification/first-registration/readonly-rules-inspection.test.mjs
